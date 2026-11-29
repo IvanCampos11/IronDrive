@@ -5,7 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
   <title>{% block title %}IronDrive{% endblock %}</title>
+  <link rel="icon" href="/static/favicon.ico" sizes="48x48">
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+  <link rel="manifest" href="/static/manifest.json">
+  <meta name="theme-color" content="#f6f3f1" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#151210" media="(prefers-color-scheme: dark)">
+  <meta name="application-name" content="IronDrive">
+  <meta name="apple-mobile-web-app-title" content="IronDrive">
   <link rel="preload" href="/static/fonts/material-symbols-rounded.woff2?v=2255747ade" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/css/style.css?v={{ asset_v() }}">
   <script src="/static/js/theme.js?v={{ asset_v() }}"></script>

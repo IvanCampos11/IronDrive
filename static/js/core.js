@@ -135,7 +135,7 @@
     if (opts.error) s.appendChild(icon('error', 'text-[#ffb4ab] dark:text-danger'));
     s.appendChild(el('span', 'flex-1 py-1', message));
     if (opts.action) {
-      var a = el('button', 'btn-text btn-sm text-[#a8c2ff] dark:text-primary', opts.action.label);
+      var a = el('button', 'btn-text btn-sm text-[#ffb594] dark:text-primary', opts.action.label);
       a.type = 'button';
       a.addEventListener('click', function () { dismissSnack(s); opts.action.onClick(); });
       s.appendChild(a);

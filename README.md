@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/brand/banner.png" alt="IronDrive: self-hosted, encrypted file storage" width="720"></p>
+
 # IronDrive
 
 Self-hosted encrypted file storage in Rust.

@@ -696,8 +696,15 @@ pub async fn admin_scan(
     ))
 }
 
+/// GET /favicon.ico — browsers ask the site root regardless of <link> tags.
+#[get("/favicon.ico")]
+pub fn favicon() -> Redirect {
+    Redirect::permanent("/static/favicon.ico")
+}
+
 pub fn routes() -> Vec<Route> {
     routes![
+        favicon,
         notifications,
         dismiss_notification,
         files_info,
