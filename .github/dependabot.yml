@@ -1,29 +1,29 @@
 version: 2
+# Routine version-update PRs are switched off (open-pull-requests-limit: 0).
+# Dependabot security updates are enabled in the repo settings and still open
+# PRs for dependencies with known vulnerabilities; this file only sets their
+# target branch and labels. To get routine updates back, raise the limits.
 updates:
   - package-ecosystem: cargo
     directory: /
     target-branch: dev
     schedule:
       interval: weekly
-    labels: [dependencies]
-    groups:
-      # One PR per week for compatible updates; major versions arrive separately.
-      cargo-minor:
-        update-types: [minor, patch]
+    open-pull-requests-limit: 0
+    labels: [dependencies, security, semver-patch]
 
   - package-ecosystem: github-actions
     directory: /
     target-branch: dev
     schedule:
       interval: monthly
+    open-pull-requests-limit: 0
     labels: [dependencies, ci]
-    groups:
-      actions:
-        patterns: ["*"]
 
   - package-ecosystem: docker
     directory: /
     target-branch: dev
     schedule:
       interval: monthly
+    open-pull-requests-limit: 0
     labels: [dependencies]

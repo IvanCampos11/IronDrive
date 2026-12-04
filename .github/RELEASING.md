@@ -59,9 +59,19 @@ in `Cargo.toml` is only used for local builds.
 - Secret `RELEASE_TOKEN`: a fine-grained personal access token for this repo
   with **Contents: read and write**. Tags pushed with the default token don't
   trigger the release workflow, so this one is needed.
-- Create the labels above if they don't exist.
-- Optional: in branch protection for `dev` and `main`, require the CI checks
-  *Format*, *Clippy*, *Test* and *Compiled CSS is up to date*.
+- Labels above: created. `semver-*` are the version labels the workflows read.
+- Branch protection on `dev` and `main`: changes go through a PR, and the CI
+  checks *Format*, *Clippy*, *Test* and *Compiled CSS is up to date* must pass.
+  No review approval is required, so you can merge your own PRs. Admins can
+  bypass in an emergency.
+- Branches are deleted automatically after their PR is merged.
+
+## Dependency updates
+
+Routine Dependabot version updates are off. Dependabot **security** updates
+are on: when a dependency has a known vulnerability, a PR into `dev` arrives
+labelled `security` + `semver-patch`, so merging it cuts a patch pre-release.
+Promote it to `main` like any other change (or cherry-pick it as a hotfix).
 
 ## Trying the notes locally
 
