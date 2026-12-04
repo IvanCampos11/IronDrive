@@ -13,7 +13,7 @@ pub fn is_unique_violation(err: &sqlx::Error) -> bool {
                 .message()
                 .to_ascii_lowercase()
                 .contains("unique constraint")
-                || db_err.code().map_or(false, |c| c == "2067")
+                || db_err.code().is_some_and(|c| c == "2067")
         }
         _ => false,
     }
@@ -26,15 +26,14 @@ pub async fn init_pool(db_url: &str) -> Result<DbPool, sqlx::Error> {
     let options = SqliteConnectOptions::from_str(db_url)?
         .create_if_missing(true)
         .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
-        .busy_timeout(std::time::Duration::from_secs(5));
+        .busy_timeout(std::time::Duration::from_secs(5))
+        // Per-connection setting: must be on the connect options, not a
+        // one-off PRAGMA, or only one pooled connection would enforce FKs.
+        .foreign_keys(true);
 
     let pool = SqlitePoolOptions::new()
         .max_connections(5)
         .connect_with(options)
-        .await?;
-
-    sqlx::query("PRAGMA foreign_keys = ON;")
-        .execute(&pool)
         .await?;
 
     Ok(pool)
@@ -97,7 +96,7 @@ pub async fn run_migrations(pool: &DbPool) -> Result<(), sqlx::Error> {
 
     let migrations = tokio::task::spawn_blocking(read_migration_files)
         .await
-        .map_err(|e| sqlx::Error::Io(std::io::Error::new(std::io::ErrorKind::Other, e)))?
+        .map_err(|e| sqlx::Error::Io(std::io::Error::other(e)))?
         .map_err(sqlx::Error::Io)?;
 
     let mut applied_count: usize = 0;

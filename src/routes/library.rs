@@ -12,12 +12,13 @@ use crate::db::DbPool;
 use crate::errors::AppError;
 use crate::guards::SetupComplete;
 use crate::models::library::PersonalLibrary;
-use crate::services::fs_service::{self, FsEntry};
+use crate::routes::download::{stream_file, RangeHeader, StreamedDownload};
+use crate::services::fs_service::{self, FsEntry, TargetKind};
 use crate::services::unlock_state::UnlockState;
+use crate::services::{chunk_service, quota_service, trash_service};
+use crate::utils::format_bytes;
 
-// ---------------------------------------------------------------------------
-// Request / Response types
-// ---------------------------------------------------------------------------
+// Request and response types.
 
 #[derive(Deserialize)]
 pub struct MkdirRequest {
@@ -46,6 +47,10 @@ pub struct RenameResponse {
 #[derive(Serialize)]
 pub struct DeleteResponse {
     pub message: String,
+    /// Set when the entry went to the trash; pass it to the trash restore
+    /// endpoint to undo. Absent for `permanent=true` deletes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trash_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -59,6 +64,8 @@ pub struct UploadResponse {
     pub path: String,
     pub size: u64,
     pub disk_size: u64,
+    /// Plaintext SHA-256 hex digest. Computed on the fly for single-shot uploads;
+    /// empty for chunked uploads.
     pub checksum_sha256: String,
     pub mime_type: Option<String>,
     pub message: String,
@@ -77,37 +84,131 @@ pub struct UsageResponse {
     pub dir_count: u64,
 }
 
-/// Custom responder for file downloads. Sends the decrypted body with
-/// appropriate headers including `X-IronDrive-Integrity`.
-pub struct FileDownload {
-    pub data: Vec<u8>,
-    pub filename: String,
-    pub content_type: ContentType,
-    pub checksum_sha256: String,
+#[derive(Deserialize)]
+pub struct InitChunkUploadRequest {
+    pub path: String,
+    pub total_chunks: u32,
+    pub total_bytes: u64,
+    /// Advisory only — format-validated but not enforced server-side.
+    pub checksum_sha256: Option<String>,
 }
 
-impl<'r> Responder<'r, 'static> for FileDownload {
+#[derive(Serialize)]
+pub struct InitChunkUploadResponse {
+    pub upload_id: String,
+    pub chunk_size_bytes: u64,
+    pub total_chunks: u32,
+    pub total_bytes: u64,
+    pub expires_at: String,
+    pub message: String,
+}
+
+#[derive(Serialize)]
+pub struct ChunkUploadResponse {
+    pub upload_id: String,
+    pub chunk_index: u32,
+    pub received_chunks: u32,
+    pub total_chunks: u32,
+    pub message: String,
+}
+
+#[derive(Deserialize)]
+pub struct CompleteChunkUploadRequest {
+    pub upload_id: String,
+    pub verify: Option<bool>,
+}
+
+#[derive(Serialize)]
+pub struct CancelChunkUploadResponse {
+    pub upload_id: String,
+    pub message: String,
+}
+
+#[derive(Serialize)]
+pub struct InitChunkDownloadResponse {
+    pub token: String,
+    pub filename: String,
+    pub mime_type: Option<String>,
+    pub chunk_size_bytes: u64,
+    pub total_chunks: u32,
+    pub total_bytes: u64,
+    pub expires_at: String,
+}
+
+/// One plaintext chunk of a file. Always sent as an opaque attachment: the
+/// browser JS reassembles chunks into a Blob, so the real MIME type is never
+/// needed here, and serving it would let uploaded HTML/SVG render inline on
+/// our origin.
+pub struct FileChunkDownload {
+    pub data: Vec<u8>,
+    /// SHA-256 hex digest of this chunk, sent as `X-IronDrive-Chunk-Sha256`.
+    pub checksum_sha256: String,
+    pub chunk_index: u32,
+    pub total_chunks: u32,
+    pub total_bytes: u64,
+}
+
+impl<'r> Responder<'r, 'static> for FileChunkDownload {
     fn respond_to(self, _request: &'r Request<'_>) -> response::Result<'static> {
         let len = self.data.len();
 
         Response::build()
-            .header(self.content_type)
-            .header(Header::new("X-IronDrive-Integrity", self.checksum_sha256))
+            .header(ContentType::Binary)
+            .header(Header::new("Content-Disposition", "attachment"))
+            .header(Header::new("Content-Security-Policy", DOWNLOAD_CSP))
             .header(Header::new(
-                "Content-Disposition",
-                format!(
-                    "attachment; filename=\"{}\"",
-                    self.filename.replace('\"', "\\\"")
-                ),
+                "X-IronDrive-Chunk-Sha256",
+                self.checksum_sha256,
+            ))
+            .header(Header::new(
+                "X-IronDrive-Chunk-Index",
+                self.chunk_index.to_string(),
+            ))
+            .header(Header::new(
+                "X-IronDrive-Chunk-Total",
+                self.total_chunks.to_string(),
+            ))
+            .header(Header::new(
+                "X-IronDrive-Total-Bytes",
+                self.total_bytes.to_string(),
             ))
             .sized_body(len, std::io::Cursor::new(self.data))
             .ok()
     }
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+/// CSP for user file content: if a browser ever does render it, it runs in
+/// an opaque origin with no scripts, so it can't touch the app's cookies or DOM.
+pub const DOWNLOAD_CSP: &str = "sandbox; default-src 'none'";
+
+/// Build an RFC 6266 `attachment` header value: a plain-ASCII `filename`
+/// fallback plus an RFC 5987 `filename*` with the exact UTF-8 name. Control
+/// characters, quotes and backslashes never reach the header verbatim.
+pub fn content_disposition_attachment(filename: &str) -> String {
+    let fallback: String = filename
+        .chars()
+        .map(|c| {
+            if (c.is_ascii_graphic() && c != '"' && c != '\\') || c == ' ' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+
+    let mut encoded = String::with_capacity(filename.len() * 3);
+    for b in filename.bytes() {
+        if b.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&b) {
+            encoded.push(b as char);
+        } else {
+            encoded.push_str(&format!("%{b:02X}"));
+        }
+    }
+
+    format!("attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}")
+}
+
+// Helpers.
 
 /// Look up the user's personal library, returning 404 if they haven't set one up.
 async fn require_library(pool: &DbPool, user_id: &str) -> Result<PersonalLibrary, AppError> {
@@ -116,23 +217,7 @@ async fn require_library(pool: &DbPool, user_id: &str) -> Result<PersonalLibrary
         .ok_or(AppError::NotFound)
 }
 
-/// Parse a MIME string into a Rocket `ContentType`, falling back to
-/// `application/octet-stream`.
-fn parse_content_type(mime: Option<&str>) -> ContentType {
-    mime.and_then(|m| {
-        let parts: Vec<&str> = m.splitn(2, '/').collect();
-        if parts.len() == 2 {
-            Some(ContentType::new(parts[0].to_string(), parts[1].to_string()))
-        } else {
-            None
-        }
-    })
-    .unwrap_or(ContentType::Binary)
-}
-
-// ---------------------------------------------------------------------------
-// Routes
-// ---------------------------------------------------------------------------
+// Routes.
 
 /// GET /api/v1/library/list?path=<path>&integrity=<bool>
 ///
@@ -205,11 +290,8 @@ pub async fn upload(
     let lib = require_library(pool.inner(), &user.0.id).await?;
     let write_verify = verify.unwrap_or(false);
 
-    // Read the body up to the configured max upload size, but enforce a smaller
-    // hard cap for this non-chunked endpoint to avoid excessive RAM usage.
-    let max_bytes = config.max_upload_bytes;
-    let hard_cap_bytes: u64 = 50 * 1024 * 1024; // 50 MiB hard in-memory limit.
-    let allowed_bytes = std::cmp::min(max_bytes.bytes(), hard_cap_bytes.bytes());
+    // This endpoint buffers the body in memory, so it has its own smaller cap.
+    let allowed_bytes = config.direct_upload_limit().bytes();
     let stream = data
         .open(allowed_bytes)
         .into_bytes()
@@ -218,19 +300,30 @@ pub async fn upload(
 
     if !stream.is_complete() {
         return Err(AppError::Validation(format!(
-            "Upload exceeds the maximum allowed size of {} bytes.",
-            allowed_bytes
+            "Upload exceeds the maximum allowed size of {}.",
+            format_bytes(allowed_bytes.into())
         )));
     }
 
     let bytes = stream.into_inner();
 
-    let result = fs_service::upload_file(
+    quota_service::ensure_room(
+        pool.inner(),
+        config.inner(),
+        TargetKind::Library,
+        &lib.id,
+        quota_service::estimated_disk_size(bytes.len() as u64, config.chunk_size_bytes),
+        Some(&path),
+        None,
+    )
+    .await?;
+
+    let result = fs_service::upload_file_owned(
         config.inner(),
         unlock_state.inner(),
         &lib.id,
         &path,
-        &bytes,
+        bytes,
         write_verify,
     )
     .await?;
@@ -247,48 +340,63 @@ pub async fn upload(
 
 /// GET /api/v1/library/download?path=<path>
 ///
-/// Download a file from the user's personal library. Returns the decrypted
-/// file content with an `X-IronDrive-Integrity` header containing the
-/// SHA-256 hex digest of the plaintext.
+/// Download a file from the user's personal library. The decrypted content
+/// is streamed; `Range` requests are supported for resuming and seeking.
 #[get("/api/v1/library/download?<path>")]
 pub async fn download(
     pool: &State<DbPool>,
     config: &State<AppConfig>,
     unlock_state: &State<UnlockState>,
     user: SetupComplete,
+    range: RangeHeader,
     path: String,
-) -> Result<FileDownload, AppError> {
+) -> Result<StreamedDownload, AppError> {
     let lib = require_library(pool.inner(), &user.0.id).await?;
-
-    let result =
-        fs_service::download_file(config.inner(), unlock_state.inner(), &lib.id, &path).await?;
-
-    let content_type = parse_content_type(result.mime_type.as_deref());
-
-    Ok(FileDownload {
-        data: result.data,
-        filename: result.filename,
-        content_type,
-        checksum_sha256: result.checksum_sha256,
-    })
+    stream_file(
+        pool.inner(),
+        config.inner(),
+        unlock_state.inner(),
+        TargetKind::Library,
+        &lib.id,
+        &path,
+        &range,
+    )
+    .await
 }
 
 /// DELETE /api/v1/library/delete?path=<path>
 ///
 /// Delete a file or directory (recursively) from the user's personal library.
-#[delete("/api/v1/library/delete?<path>")]
+#[delete("/api/v1/library/delete?<path>&<permanent>")]
 pub async fn delete(
     pool: &State<DbPool>,
     config: &State<AppConfig>,
     user: SetupComplete,
     path: String,
+    permanent: Option<bool>,
 ) -> Result<Json<DeleteResponse>, AppError> {
     let lib = require_library(pool.inner(), &user.0.id).await?;
 
-    fs_service::delete_entry(config.inner(), &lib.id, &path).await?;
+    if permanent.unwrap_or(false) {
+        fs_service::delete_entry(config.inner(), &lib.id, &path).await?;
+        return Ok(Json(DeleteResponse {
+            message: "Entry deleted permanently.".into(),
+            trash_id: None,
+        }));
+    }
 
+    let item = trash_service::move_to_trash(
+        pool.inner(),
+        config.inner(),
+        TargetKind::Library,
+        &lib.id,
+        &path,
+        Some(&user.0.id),
+    )
+    .await?;
     Ok(Json(DeleteResponse {
-        message: "Entry deleted successfully.".into(),
+        message: "Moved to trash.".into(),
+        trash_id: Some(item.id),
     }))
 }
 
@@ -366,10 +474,244 @@ pub async fn usage(
     }))
 }
 
-// ---------------------------------------------------------------------------
-// Route collection
-// ---------------------------------------------------------------------------
+/// POST /api/v1/library/chunked/init
+///
+/// Start a chunked upload session for a large file.
+#[post("/api/v1/library/chunked/init", format = "json", data = "<body>")]
+pub async fn chunked_init_upload(
+    pool: &State<DbPool>,
+    config: &State<AppConfig>,
+    user: SetupComplete,
+    body: Json<InitChunkUploadRequest>,
+) -> Result<Json<InitChunkUploadResponse>, AppError> {
+    let lib = require_library(pool.inner(), &user.0.id).await?;
+
+    let result = chunk_service::init_upload(
+        pool.inner(),
+        config.inner(),
+        chunk_service::InitUploadParams {
+            user_id: user.0.id.clone(),
+            target_id: lib.id,
+            target_type: "library".to_string(),
+            target_path: body.path.clone(),
+            total_chunks: body.total_chunks,
+            total_bytes: body.total_bytes,
+            checksum_sha256: body.checksum_sha256.clone(),
+        },
+    )
+    .await?;
+
+    Ok(Json(InitChunkUploadResponse {
+        upload_id: result.upload_id,
+        chunk_size_bytes: result.chunk_size_bytes,
+        total_chunks: result.total_chunks,
+        total_bytes: result.total_bytes,
+        expires_at: result.expires_at,
+        message: "Chunked upload initialized.".into(),
+    }))
+}
+
+/// PUT /api/v1/library/chunked/upload/<upload_id>/<chunk_index>
+///
+/// Receive one chunk for an in-progress upload session.
+#[put(
+    "/api/v1/library/chunked/upload/<upload_id>/<chunk_index>",
+    data = "<data>"
+)]
+pub async fn chunked_receive_chunk(
+    pool: &State<DbPool>,
+    config: &State<AppConfig>,
+    user: SetupComplete,
+    upload_id: &str,
+    chunk_index: u32,
+    data: Data<'_>,
+) -> Result<Json<ChunkUploadResponse>, AppError> {
+    let lib = require_library(pool.inner(), &user.0.id).await?;
+
+    let allowed_bytes = (config.chunk_size_bytes + 1).bytes();
+    let stream = data
+        .open(allowed_bytes)
+        .into_bytes()
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to read chunk data: {e}")))?;
+
+    if !stream.is_complete() {
+        return Err(AppError::Validation(format!(
+            "Chunk exceeds the maximum chunk size of {} bytes.",
+            config.chunk_size_bytes
+        )));
+    }
+
+    let result = chunk_service::receive_chunk(
+        pool.inner(),
+        config.inner(),
+        &user.0.id,
+        &lib.id,
+        "library",
+        upload_id,
+        chunk_index,
+        &stream.into_inner(),
+    )
+    .await?;
+
+    Ok(Json(ChunkUploadResponse {
+        upload_id: result.upload_id,
+        chunk_index: result.chunk_index,
+        received_chunks: result.received_chunks,
+        total_chunks: result.total_chunks,
+        message: "Chunk received.".into(),
+    }))
+}
+
+/// POST /api/v1/library/chunked/complete
+///
+/// Assemble all uploaded chunks and persist the final encrypted file.
+#[post("/api/v1/library/chunked/complete", format = "json", data = "<body>")]
+pub async fn chunked_complete_upload(
+    pool: &State<DbPool>,
+    config: &State<AppConfig>,
+    unlock_state: &State<UnlockState>,
+    user: SetupComplete,
+    body: Json<CompleteChunkUploadRequest>,
+) -> Result<Json<UploadResponse>, AppError> {
+    let lib = require_library(pool.inner(), &user.0.id).await?;
+    let write_verify = body.verify.unwrap_or(false);
+
+    let result = chunk_service::complete_upload(
+        pool.inner(),
+        config.inner(),
+        unlock_state.inner(),
+        &user.0.id,
+        &lib.id,
+        "library",
+        &body.upload_id,
+        write_verify,
+    )
+    .await?;
+
+    Ok(Json(UploadResponse {
+        path: result.path,
+        size: result.size,
+        disk_size: result.disk_size,
+        checksum_sha256: result.checksum_sha256,
+        mime_type: result.mime_type,
+        message: "Chunked upload completed successfully.".into(),
+    }))
+}
+
+/// DELETE /api/v1/library/chunked/cancel?upload_id=<upload_id>
+///
+/// Cancel a chunked upload and remove all staging artifacts.
+#[delete("/api/v1/library/chunked/cancel?<upload_id>")]
+pub async fn chunked_cancel_upload(
+    pool: &State<DbPool>,
+    config: &State<AppConfig>,
+    user: SetupComplete,
+    upload_id: String,
+) -> Result<Json<CancelChunkUploadResponse>, AppError> {
+    let lib = require_library(pool.inner(), &user.0.id).await?;
+
+    chunk_service::cancel_upload(
+        pool.inner(),
+        config.inner(),
+        &user.0.id,
+        &lib.id,
+        "library",
+        &upload_id,
+    )
+    .await?;
+
+    Ok(Json(CancelChunkUploadResponse {
+        upload_id,
+        message: "Chunked upload canceled and cleaned up.".into(),
+    }))
+}
+
+/// GET /api/v1/library/chunked/download/init?path=<path>
+///
+/// Initialize a chunked download and return a short-lived token.
+#[get("/api/v1/library/chunked/download/init?<path>")]
+pub async fn chunked_init_download(
+    pool: &State<DbPool>,
+    config: &State<AppConfig>,
+    unlock_state: &State<UnlockState>,
+    user: SetupComplete,
+    path: String,
+) -> Result<Json<InitChunkDownloadResponse>, AppError> {
+    let lib = require_library(pool.inner(), &user.0.id).await?;
+
+    let result = chunk_service::init_download(
+        config.inner(),
+        unlock_state.inner(),
+        &user.0.id,
+        &lib.id,
+        TargetKind::Library,
+        &path,
+    )
+    .await?;
+
+    Ok(Json(InitChunkDownloadResponse {
+        token: result.token,
+        filename: result.filename,
+        mime_type: result.mime_type,
+        chunk_size_bytes: result.chunk_size_bytes,
+        total_chunks: result.total_chunks,
+        total_bytes: result.total_bytes,
+        expires_at: result.expires_at,
+    }))
+}
+
+/// GET /api/v1/library/chunked/download/chunk?token=<token>&index=<n>
+///
+/// Download one plaintext chunk from a token-authorized file.
+#[get("/api/v1/library/chunked/download/chunk?<token>&<index>")]
+pub async fn chunked_download_chunk(
+    pool: &State<DbPool>,
+    config: &State<AppConfig>,
+    unlock_state: &State<UnlockState>,
+    user: SetupComplete,
+    token: String,
+    index: u32,
+) -> Result<FileChunkDownload, AppError> {
+    let lib = require_library(pool.inner(), &user.0.id).await?;
+
+    let result = chunk_service::serve_chunk(
+        config.inner(),
+        unlock_state.inner(),
+        &user.0.id,
+        TargetKind::Library,
+        &lib.id,
+        &token,
+        index,
+    )
+    .await?;
+
+    Ok(FileChunkDownload {
+        data: result.data,
+        checksum_sha256: result.checksum_sha256,
+        chunk_index: result.chunk_index,
+        total_chunks: result.total_chunks,
+        total_bytes: result.total_bytes,
+    })
+}
+
+// Route collection.
 
 pub fn routes() -> Vec<Route> {
-    routes![list, mkdir, upload, download, delete, rename, info, usage]
+    routes![
+        list,
+        mkdir,
+        upload,
+        download,
+        delete,
+        rename,
+        info,
+        usage,
+        chunked_init_upload,
+        chunked_receive_chunk,
+        chunked_complete_upload,
+        chunked_cancel_upload,
+        chunked_init_download,
+        chunked_download_chunk,
+    ]
 }

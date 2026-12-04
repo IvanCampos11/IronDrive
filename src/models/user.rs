@@ -133,6 +133,61 @@ impl User {
         Ok(row)
     }
 
+    /// Search users whose username starts with `prefix`. Returns at most `limit` results.
+    pub async fn search_by_prefix(
+        pool: &DbPool,
+        prefix: &str,
+        limit: i64,
+    ) -> Result<Vec<User>, AppError> {
+        let pattern = format!("{}%", prefix);
+        let users = sqlx::query_as::<_, User>(
+            "SELECT id, username, email, role, quota_bytes, is_active, setup_complete, created_at, updated_at
+             FROM users WHERE username LIKE ? AND is_active = 1 ORDER BY username ASC LIMIT ?",
+        )
+        .bind(&pattern)
+        .bind(limit)
+        .fetch_all(pool)
+        .await?;
+
+        Ok(users)
+    }
+
+    /// Every account, oldest first (admin view).
+    pub async fn list_all(pool: &DbPool) -> Result<Vec<User>, AppError> {
+        Ok(sqlx::query_as::<_, User>(
+            "SELECT id, username, email, role, quota_bytes, is_active, setup_complete, created_at, updated_at
+             FROM users ORDER BY rowid",
+        )
+        .fetch_all(pool)
+        .await?)
+    }
+
+    pub async fn set_quota(
+        pool: &DbPool,
+        user_id: &str,
+        quota_bytes: i64,
+    ) -> Result<bool, AppError> {
+        let r = sqlx::query(
+            "UPDATE users SET quota_bytes = ?, updated_at = datetime('now') WHERE id = ?",
+        )
+        .bind(quota_bytes)
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+        Ok(r.rows_affected() > 0)
+    }
+
+    pub async fn set_active(pool: &DbPool, user_id: &str, active: bool) -> Result<bool, AppError> {
+        let r = sqlx::query(
+            "UPDATE users SET is_active = ?, updated_at = datetime('now') WHERE id = ?",
+        )
+        .bind(active)
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+        Ok(r.rows_affected() > 0)
+    }
+
     pub async fn mark_setup_complete(pool: &DbPool, user_id: &str) -> Result<(), AppError> {
         let result = sqlx::query(
             "UPDATE users SET setup_complete = 1, updated_at = datetime('now') WHERE id = ?",
@@ -148,6 +203,7 @@ impl User {
         Ok(())
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn is_admin(&self) -> bool {
         self.role == "admin"
     }

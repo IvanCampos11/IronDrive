@@ -1,3 +1,13 @@
+//! Encrypted filesystem operations for libraries and spaces.
+//!
+//! Every file operation resolves a safe path (via [`safe_join`]), fetches
+//! the data key from [`UnlockState`], then delegates to [`crypto_service`]
+//! for encrypt/decrypt. Spaces and personal libraries share the same
+//! underlying functions — they just differ in root directory and key lookup.
+//!
+//! The `*_space_*` functions mirror the personal-library functions but
+//! operate on `<data_dir>/spaces/<uuid>/` roots.
+
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -6,8 +16,8 @@ use tokio::fs;
 use crate::config::AppConfig;
 use crate::errors::AppError;
 use crate::services::crypto_service::{
-    self, encrypt_and_write_file, read_and_decrypt_file, verify_file_integrity, DataKey,
-    IntegrityStatus,
+    self, encrypt_and_write_file_owned, read_and_decrypt_file, stream_encrypt_chunks_to_file,
+    verify_file_integrity_async, DataKey, IntegrityStatus,
 };
 use crate::services::unlock_state::UnlockState;
 use crate::utils::mime::mime_from_filename;
@@ -49,12 +59,15 @@ pub struct UploadResult {
     pub path: String,
     pub size: u64,
     pub disk_size: u64,
+    /// Plaintext SHA-256 hex digest, computed on the fly for API responses.
+    /// Empty for streaming uploads (computing it would defeat the point).
     pub checksum_sha256: String,
     pub mime_type: Option<String>,
 }
 
 /// Result of [`download_file`].
 #[derive(Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct DownloadResult {
     /// Decrypted plaintext bytes.
     pub data: Vec<u8>,
@@ -92,12 +105,44 @@ fn library_root(config: &AppConfig, library_id: &str) -> PathBuf {
         .join(library_id)
 }
 
+/// Resolve the on-disk root directory for a space.
+fn space_root(config: &AppConfig, space_id: &str) -> PathBuf {
+    PathBuf::from(&config.data_dir)
+        .join("spaces")
+        .join(space_id)
+}
+
+/// Root directory of a library or space.
+pub(crate) fn root_of(config: &AppConfig, kind: TargetKind, target_id: &str) -> PathBuf {
+    match kind {
+        TargetKind::Library => library_root(config, target_id),
+        TargetKind::Space => space_root(config, target_id),
+    }
+}
+
 /// Retrieve the data key for a library from [`UnlockState`], returning
 /// [`AppError::Locked`] if it's not available.
 fn require_data_key(unlock_state: &UnlockState, library_id: &str) -> Result<DataKey, AppError> {
     unlock_state
         .get_library_key(library_id)
         .ok_or(AppError::Locked)
+}
+
+/// Like `require_data_key` but returns `None` instead of erroring when
+/// the library is locked. Used for integrity checks that can fall back
+/// to key-free mode.
+fn try_data_key(unlock_state: &UnlockState, library_id: &str) -> Option<DataKey> {
+    unlock_state.get_library_key(library_id)
+}
+
+/// Retrieve the data key for a space from [`UnlockState`].
+fn require_space_key(unlock_state: &UnlockState, space_id: &str) -> Result<DataKey, AppError> {
+    unlock_state.get_space_key(space_id).ok_or(AppError::Locked)
+}
+
+/// Like `require_space_key` but returns `None` instead of erroring.
+fn try_space_key(unlock_state: &UnlockState, space_id: &str) -> Option<DataKey> {
+    unlock_state.get_space_key(space_id)
 }
 
 /// Turn a canonical on-disk path back into a user-facing relative path
@@ -150,26 +195,156 @@ fn is_internal_file(name: &str) -> bool {
     name == INTERNAL_META_FILENAME
 }
 
-/// Compute the plaintext size from an encrypted blob length.
-/// Encrypted format: nonce(12) + ciphertext+tag(N+16) + sha256(32) = N + 60
-/// So plaintext = encrypted_len - 60, clamped to 0 for safety.
-const ENCRYPTION_OVERHEAD: u64 = 12 + 16 + 32; // 60 bytes
+/// Compute the plaintext size from an encrypted single-shot blob length.
+/// Format: SINGLE_MAGIC(3) + nonce(12) + ciphertext+tag(N+16) + file_hash(32) = N + 63
+/// So plaintext = encrypted_len - 63, clamped to 0 for safety.
+const ENCRYPTION_OVERHEAD: u64 = 3 + 12 + 16 + 32; // 63 bytes
 
 fn plaintext_size_from_disk(disk_size: u64) -> u64 {
     disk_size.saturating_sub(ENCRYPTION_OVERHEAD)
 }
 
+/// Plaintext size of an encrypted file, correct for both single-shot and
+/// STREAM formats. Falls back to the single-shot estimate if the file can't
+/// be parsed (e.g. corrupt), so listings still render.
+async fn plaintext_size_of(path: &Path, disk_size: u64) -> u64 {
+    match crypto_service::plaintext_size(path).await {
+        Ok(size) => size,
+        Err(e) => {
+            tracing::warn!(path = %path.display(), error = %e, "Could not read plaintext size");
+            plaintext_size_from_disk(disk_size)
+        }
+    }
+}
+
+/// Which kind of storage root a file lives in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetKind {
+    Library,
+    Space,
+}
+
+impl TargetKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TargetKind::Library => "library",
+            TargetKind::Space => "space",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "library" => Some(TargetKind::Library),
+            "space" => Some(TargetKind::Space),
+            _ => None,
+        }
+    }
+}
+
+/// Whether anything (file or folder) exists at `user_path` in a library or space.
+pub async fn entry_exists(
+    config: &AppConfig,
+    kind: TargetKind,
+    target_id: &str,
+    user_path: &str,
+) -> Result<bool, AppError> {
+    let root = match kind {
+        TargetKind::Library => library_root(config, target_id),
+        TargetKind::Space => space_root(config, target_id),
+    };
+    let path = safe_join_async(root, user_path.to_string()).await?;
+    Ok(fs::try_exists(&path).await.unwrap_or(false))
+}
+
+/// An existing encrypted file, resolved and ready to read — nothing decrypted yet.
+pub struct ReadableFile {
+    pub path: PathBuf,
+    pub data_key: DataKey,
+    pub filename: String,
+    pub mime_type: Option<String>,
+    pub plaintext_size: u64,
+}
+
+/// On-disk size of the file at `user_path`, or `None` if there's no file there.
+pub async fn existing_file_size(
+    config: &AppConfig,
+    kind: TargetKind,
+    target_id: &str,
+    user_path: &str,
+) -> Option<u64> {
+    let root = match kind {
+        TargetKind::Library => library_root(config, target_id),
+        TargetKind::Space => space_root(config, target_id),
+    };
+    let path = safe_join_async(root, user_path.to_string()).await.ok()?;
+    let meta = fs::metadata(&path).await.ok()?;
+    meta.is_file().then_some(meta.len())
+}
+
+/// Resolve `user_path` inside a library or space to an existing file and its
+/// data key, without reading or decrypting the file body.
+pub async fn resolve_readable_file(
+    config: &AppConfig,
+    unlock_state: &UnlockState,
+    kind: TargetKind,
+    target_id: &str,
+    user_path: &str,
+) -> Result<ReadableFile, AppError> {
+    if user_path.is_empty() {
+        return Err(AppError::Validation("File path must not be empty.".into()));
+    }
+
+    let (data_key, root) = match kind {
+        TargetKind::Library => (
+            require_data_key(unlock_state, target_id)?,
+            library_root(config, target_id),
+        ),
+        TargetKind::Space => (
+            require_space_key(unlock_state, target_id)?,
+            space_root(config, target_id),
+        ),
+    };
+    let path = safe_join_async(root, user_path.to_string()).await?;
+
+    let meta = fs::metadata(&path).await.map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            AppError::NotFound
+        } else {
+            AppError::Internal(format!("Cannot read file metadata: {e}"))
+        }
+    })?;
+    if meta.is_dir() {
+        return Err(AppError::Validation(
+            "The specified path is a directory, not a file.".into(),
+        ));
+    }
+
+    let plaintext_size = crypto_service::plaintext_size(&path).await?;
+    let filename = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+
+    Ok(ReadableFile {
+        mime_type: mime_from_filename(&filename),
+        filename,
+        path,
+        data_key,
+        plaintext_size,
+    })
+}
+
 /// Async wrapper for [`safe_join`] — moves the blocking path validation
 /// (which calls `std::fs::canonicalize` and `std::fs::symlink_metadata`)
 /// onto a blocking thread pool.
-async fn safe_join_async(root: PathBuf, user_path: String) -> Result<PathBuf, AppError> {
+pub(crate) async fn safe_join_async(root: PathBuf, user_path: String) -> Result<PathBuf, AppError> {
     tokio::task::spawn_blocking(move || safe_join(&root, &user_path))
         .await
         .map_err(|e| AppError::Internal(format!("Path validation task failed: {e}")))?
 }
 
 /// Async wrapper for [`std::fs::canonicalize`].
-async fn canonicalize_async(path: PathBuf) -> Result<PathBuf, AppError> {
+pub(crate) async fn canonicalize_async(path: PathBuf) -> Result<PathBuf, AppError> {
     tokio::task::spawn_blocking(move || {
         std::fs::canonicalize(&path)
             .map_err(|e| AppError::Internal(format!("Cannot resolve path: {e}")))
@@ -193,8 +368,10 @@ pub async fn list_directory(
     user_path: &str,
     check_integrity: bool,
 ) -> Result<Vec<FsEntry>, AppError> {
+    // Try to get the data key. If locked, integrity checks fall back to
+    // key-free file hash only (instead of erroring).
     let data_key = if check_integrity {
-        Some(require_data_key(unlock_state, library_id)?)
+        try_data_key(unlock_state, library_id)
     } else {
         None
     };
@@ -256,7 +433,7 @@ pub async fn list_directory(
         let size = if is_dir {
             None
         } else {
-            Some(plaintext_size_from_disk(entry_meta.len()))
+            Some(plaintext_size_of(&dir_entry.path(), entry_meta.len()).await)
         };
 
         let mime_type = if is_dir {
@@ -271,17 +448,8 @@ pub async fn list_directory(
         let rel_path = relative_display_path(&canonical_root, &entry_path);
 
         let integrity = if check_integrity && !is_dir {
-            if let Some(ref dk) = data_key {
-                match fs::read(&entry_path).await {
-                    Ok(blob) => {
-                        let status = verify_file_integrity(dk, &blob);
-                        Some(format_integrity_status(&status))
-                    }
-                    Err(e) => Some(format!("error: {e}")),
-                }
-            } else {
-                None
-            }
+            let status = verify_file_integrity_async(data_key.as_ref(), &entry_path).await;
+            Some(format_integrity_status(&status))
         } else {
             None
         };
@@ -353,12 +521,36 @@ pub async fn create_directory(
 /// The `data` is the plaintext file content. It will be encrypted with
 /// the library's data key and written to disk, followed by an optional
 /// write-verify pass.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn upload_file(
     config: &AppConfig,
     unlock_state: &UnlockState,
     library_id: &str,
     user_path: &str,
     data: &[u8],
+    write_verify: bool,
+) -> Result<UploadResult, AppError> {
+    upload_file_owned(
+        config,
+        unlock_state,
+        library_id,
+        user_path,
+        data.to_vec(),
+        write_verify,
+    )
+    .await
+}
+
+/// Upload (encrypt and write) a file into a library using owned plaintext.
+///
+/// This variant allows callers which already own large buffers (e.g. chunked
+/// upload assembly) to avoid creating an additional full-size copy.
+pub async fn upload_file_owned(
+    config: &AppConfig,
+    unlock_state: &UnlockState,
+    library_id: &str,
+    user_path: &str,
+    data: Vec<u8>,
     write_verify: bool,
 ) -> Result<UploadResult, AppError> {
     if user_path.is_empty() {
@@ -376,13 +568,14 @@ pub async fn upload_file(
             .map_err(|e| AppError::Internal(format!("Failed to create parent directories: {e}")))?;
     }
 
-    // Compute checksum before encryption.
-    let checksum = crypto_service::sha256_bytes(data);
+    // Compute plaintext SHA-256 for the API response (not stored on disk).
+    let checksum = crypto_service::sha256_bytes(&data);
     let checksum_hex = hex::encode(checksum);
+    let plaintext_size = data.len() as u64;
 
     // Encrypt and write. If target is a directory, tokio::fs::write will fail
     // with an appropriate error.
-    match encrypt_and_write_file(&data_key, data, &target, write_verify).await {
+    match encrypt_and_write_file_owned(&data_key, data, &target, write_verify).await {
         Ok(()) => {}
         Err(e) => {
             // Check if the target is a directory — that's a user-facing conflict.
@@ -409,16 +602,124 @@ pub async fn upload_file(
 
     Ok(UploadResult {
         path: user_path.to_string(),
-        size: data.len() as u64,
+        size: plaintext_size,
         disk_size: disk_meta.len(),
         checksum_sha256: checksum_hex,
         mime_type: mime_from_filename(&filename),
     })
 }
 
-/// Download (read and decrypt) a file from a library.
+/// Upload (encrypt and write) a file into a library directly from chunk staging files.
 ///
-/// Returns the decrypted plaintext along with integrity metadata.
+/// Streaming path for large chunked uploads: chunk files are read, encrypted,
+/// and written segment-by-segment without assembling the full plaintext into
+/// memory. RAM usage is bounded to O(chunk_size).
+pub async fn upload_file_streaming(
+    config: &AppConfig,
+    unlock_state: &UnlockState,
+    library_id: &str,
+    user_path: &str,
+    chunk_paths: &[std::path::PathBuf],
+    total_plaintext_bytes: u64,
+    write_verify: bool,
+) -> Result<UploadResult, AppError> {
+    if user_path.is_empty() {
+        return Err(AppError::Validation("File path must not be empty.".into()));
+    }
+
+    let data_key = require_data_key(unlock_state, library_id)?;
+    let root = library_root(config, library_id);
+    let target = safe_join_async(root, user_path.to_string()).await?;
+
+    // Ensure parent directory exists.
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)
+            .await
+            .map_err(|e| AppError::Internal(format!("Failed to create parent directories: {e}")))?;
+    }
+
+    stream_encrypt_chunks_to_file(
+        &data_key,
+        chunk_paths,
+        total_plaintext_bytes,
+        &target,
+        write_verify,
+    )
+    .await?;
+
+    let disk_meta = fs::metadata(&target)
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to stat written file: {e}")))?;
+
+    let filename = target
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+
+    Ok(UploadResult {
+        path: user_path.to_string(),
+        size: total_plaintext_bytes,
+        disk_size: disk_meta.len(),
+        checksum_sha256: String::new(),
+        mime_type: mime_from_filename(&filename),
+    })
+}
+
+/// Streaming chunked upload into a space (mirrors `upload_file_streaming` for libraries).
+pub async fn upload_space_file_streaming(
+    config: &AppConfig,
+    unlock_state: &UnlockState,
+    space_id: &str,
+    user_path: &str,
+    chunk_paths: &[std::path::PathBuf],
+    total_plaintext_bytes: u64,
+    write_verify: bool,
+) -> Result<UploadResult, AppError> {
+    if user_path.is_empty() {
+        return Err(AppError::Validation("File path must not be empty.".into()));
+    }
+
+    let data_key = require_space_key(unlock_state, space_id)?;
+    let root = space_root(config, space_id);
+    let target = safe_join_async(root, user_path.to_string()).await?;
+
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)
+            .await
+            .map_err(|e| AppError::Internal(format!("Failed to create parent directories: {e}")))?;
+    }
+
+    stream_encrypt_chunks_to_file(
+        &data_key,
+        chunk_paths,
+        total_plaintext_bytes,
+        &target,
+        write_verify,
+    )
+    .await?;
+
+    let disk_meta = fs::metadata(&target)
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to stat written file: {e}")))?;
+
+    let filename = target
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+
+    Ok(UploadResult {
+        path: user_path.to_string(),
+        size: total_plaintext_bytes,
+        disk_size: disk_meta.len(),
+        checksum_sha256: String::new(),
+        mime_type: mime_from_filename(&filename),
+    })
+}
+
+/// Download (read and decrypt) a whole file from a library into memory.
+/// Request handlers stream instead (see `routes::download`); this is kept
+/// for tests that check round trips.
+#[cfg_attr(not(test), allow(dead_code))]
 pub async fn download_file(
     config: &AppConfig,
     unlock_state: &UnlockState,
@@ -612,7 +913,7 @@ pub async fn get_entry_info(
     let size = if is_dir {
         None
     } else {
-        Some(plaintext_size_from_disk(meta.len()))
+        Some(plaintext_size_of(&target, meta.len()).await)
     };
 
     let name = target
@@ -631,14 +932,9 @@ pub async fn get_entry_info(
     let rel_path = relative_display_path(&canonical_root, &target);
 
     let integrity = if check_integrity && !is_dir {
-        let dk = require_data_key(unlock_state, library_id)?;
-        match fs::read(&target).await {
-            Ok(blob) => {
-                let status = verify_file_integrity(&dk, &blob);
-                Some(format_integrity_status(&status))
-            }
-            Err(e) => Some(format!("error: {e}")),
-        }
+        let dk = try_data_key(unlock_state, library_id);
+        let status = verify_file_integrity_async(dk.as_ref(), &target).await;
+        Some(format_integrity_status(&status))
     } else {
         None
     };
@@ -751,13 +1047,457 @@ pub async fn calculate_usage(
 }
 
 // ---------------------------------------------------------------------------
+// Space-specific public API
+// ---------------------------------------------------------------------------
+// These mirror the library functions above but resolve the root directory
+// under `data_dir/spaces/<id>` and use space keys from `UnlockState`.
+// ---------------------------------------------------------------------------
+
+/// List the contents of a directory inside a space.
+pub async fn list_space_directory(
+    config: &AppConfig,
+    unlock_state: &UnlockState,
+    space_id: &str,
+    user_path: &str,
+    check_integrity: bool,
+) -> Result<Vec<FsEntry>, AppError> {
+    let data_key = if check_integrity {
+        try_space_key(unlock_state, space_id)
+    } else {
+        None
+    };
+
+    let root = space_root(config, space_id);
+
+    let canonical_root = canonicalize_async(root.clone()).await?;
+    let target = if user_path.is_empty() {
+        canonical_root.clone()
+    } else {
+        safe_join_async(root, user_path.to_string()).await?
+    };
+
+    let meta = fs::metadata(&target).await.map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            AppError::NotFound
+        } else {
+            AppError::Internal(format!("Cannot read directory metadata: {e}"))
+        }
+    })?;
+
+    if !meta.is_dir() {
+        return Err(AppError::Validation(
+            "The specified path is not a directory.".into(),
+        ));
+    }
+
+    let mut entries = Vec::new();
+    let mut read_dir = fs::read_dir(&target)
+        .await
+        .map_err(|e| AppError::Internal(format!("Cannot read directory: {e}")))?;
+
+    while let Some(dir_entry) = read_dir
+        .next_entry()
+        .await
+        .map_err(|e| AppError::Internal(format!("Error reading directory entry: {e}")))?
+    {
+        let file_name = dir_entry.file_name();
+        let name = file_name.to_string_lossy().to_string();
+
+        if is_internal_file(&name) || name.starts_with('.') {
+            continue;
+        }
+
+        let entry_meta = dir_entry
+            .metadata()
+            .await
+            .map_err(|e| AppError::Internal(format!("Cannot read metadata for '{name}': {e}")))?;
+
+        let is_dir = entry_meta.is_dir();
+        let disk_size = if is_dir { None } else { Some(entry_meta.len()) };
+        let size = if is_dir {
+            None
+        } else {
+            Some(plaintext_size_of(&dir_entry.path(), entry_meta.len()).await)
+        };
+        let mime_type = if is_dir {
+            None
+        } else {
+            mime_from_filename(&name)
+        };
+        let modified = entry_meta.modified().ok().map(format_system_time);
+        let entry_path = dir_entry.path();
+        let rel_path = relative_display_path(&canonical_root, &entry_path);
+
+        let integrity = if check_integrity && !is_dir {
+            let status = verify_file_integrity_async(data_key.as_ref(), &entry_path).await;
+            Some(format_integrity_status(&status))
+        } else {
+            None
+        };
+
+        entries.push(FsEntry {
+            name,
+            path: rel_path,
+            is_dir,
+            size,
+            disk_size,
+            mime_type,
+            modified,
+            integrity,
+        });
+    }
+
+    entries.sort_by_cached_key(|e| (!e.is_dir, e.name.to_lowercase()));
+    Ok(entries)
+}
+
+/// Create a directory (with parents) inside a space.
+pub async fn create_space_directory(
+    config: &AppConfig,
+    space_id: &str,
+    user_path: &str,
+) -> Result<String, AppError> {
+    if user_path.is_empty() {
+        return Err(AppError::Validation(
+            "Directory path must not be empty.".into(),
+        ));
+    }
+
+    let root = space_root(config, space_id);
+    let target = safe_join_async(root, user_path.to_string()).await?;
+
+    match fs::create_dir_all(&target).await {
+        Ok(()) => {}
+        Err(e) => {
+            if let Ok(meta) = fs::metadata(&target).await {
+                if !meta.is_dir() {
+                    return Err(AppError::Conflict(
+                        "A file already exists at this path.".into(),
+                    ));
+                }
+            } else {
+                return Err(AppError::Internal(format!(
+                    "Failed to create directory: {e}"
+                )));
+            }
+        }
+    }
+
+    Ok(user_path.to_string())
+}
+
+/// Upload (encrypt and write) a file into a space, taking ownership of the buffer.
+pub async fn upload_space_file_owned(
+    config: &AppConfig,
+    unlock_state: &UnlockState,
+    space_id: &str,
+    user_path: &str,
+    data: Vec<u8>,
+    write_verify: bool,
+) -> Result<UploadResult, AppError> {
+    if user_path.is_empty() {
+        return Err(AppError::Validation("File path must not be empty.".into()));
+    }
+
+    let data_key = require_space_key(unlock_state, space_id)?;
+    let root = space_root(config, space_id);
+    let target = safe_join_async(root, user_path.to_string()).await?;
+
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)
+            .await
+            .map_err(|e| AppError::Internal(format!("Failed to create parent directories: {e}")))?;
+    }
+
+    let checksum = crypto_service::sha256_bytes(&data);
+    let checksum_hex = hex::encode(checksum);
+    let plaintext_size = data.len() as u64;
+
+    match encrypt_and_write_file_owned(&data_key, data, &target, write_verify).await {
+        Ok(()) => {}
+        Err(e) => {
+            if let Ok(meta) = fs::metadata(&target).await {
+                if meta.is_dir() {
+                    return Err(AppError::Conflict(
+                        "A directory already exists at this path.".into(),
+                    ));
+                }
+            }
+            return Err(e);
+        }
+    }
+
+    let disk_meta = fs::metadata(&target)
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to stat written file: {e}")))?;
+
+    let filename = target
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+
+    Ok(UploadResult {
+        path: user_path.to_string(),
+        size: plaintext_size,
+        disk_size: disk_meta.len(),
+        checksum_sha256: checksum_hex,
+        mime_type: mime_from_filename(&filename),
+    })
+}
+
+/// Delete a file or directory (recursively) from a space.
+pub async fn delete_space_entry(
+    config: &AppConfig,
+    space_id: &str,
+    user_path: &str,
+) -> Result<(), AppError> {
+    if user_path.is_empty() {
+        return Err(AppError::Validation("Cannot delete the space root.".into()));
+    }
+
+    let root = space_root(config, space_id);
+    let target = safe_join_async(root.clone(), user_path.to_string()).await?;
+
+    let meta = fs::metadata(&target).await.map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            AppError::NotFound
+        } else {
+            AppError::Internal(format!("Cannot read entry metadata: {e}"))
+        }
+    })?;
+
+    let canonical_root = canonicalize_async(root).await?;
+    let canonical_target = canonicalize_async(target.clone()).await?;
+    if !canonical_target.starts_with(&canonical_root) || canonical_target == canonical_root {
+        return Err(AppError::Validation("Path escapes the space root.".into()));
+    }
+
+    tracing::info!(
+        space_id = space_id,
+        path = user_path,
+        is_dir = meta.is_dir(),
+        "Deleting space entry"
+    );
+
+    if meta.is_dir() {
+        fs::remove_dir_all(&target)
+            .await
+            .map_err(|e| AppError::Internal(format!("Failed to remove directory: {e}")))?;
+    } else {
+        fs::remove_file(&target)
+            .await
+            .map_err(|e| AppError::Internal(format!("Failed to remove file: {e}")))?;
+    }
+
+    Ok(())
+}
+
+/// Rename or move an entry within a space.
+pub async fn rename_space_entry(
+    config: &AppConfig,
+    space_id: &str,
+    old_path: &str,
+    new_path: &str,
+) -> Result<RenameResult, AppError> {
+    if old_path.is_empty() {
+        return Err(AppError::Validation("Cannot rename the space root.".into()));
+    }
+    if new_path.is_empty() {
+        return Err(AppError::Validation("New path must not be empty.".into()));
+    }
+
+    let root = space_root(config, space_id);
+    let source = safe_join_async(root.clone(), old_path.to_string()).await?;
+    let dest = safe_join_async(root, new_path.to_string()).await?;
+
+    if !fs::try_exists(&source).await.unwrap_or(false) {
+        return Err(AppError::NotFound);
+    }
+
+    if fs::try_exists(&dest).await.unwrap_or(false) {
+        return Err(AppError::Conflict(
+            "An entry already exists at the destination path.".into(),
+        ));
+    }
+
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).await.map_err(|e| {
+            AppError::Internal(format!(
+                "Failed to create destination parent directories: {e}"
+            ))
+        })?;
+    }
+
+    fs::rename(&source, &dest)
+        .await
+        .map_err(|e| AppError::Internal(format!("Failed to rename entry: {e}")))?;
+
+    Ok(RenameResult {
+        old_path: old_path.to_string(),
+        new_path: new_path.to_string(),
+    })
+}
+
+/// Get info about a single file or directory in a space.
+pub async fn get_space_entry_info(
+    config: &AppConfig,
+    unlock_state: &UnlockState,
+    space_id: &str,
+    user_path: &str,
+    check_integrity: bool,
+) -> Result<FsEntry, AppError> {
+    let root = space_root(config, space_id);
+
+    let canonical_root = canonicalize_async(root.clone()).await?;
+    let target = if user_path.is_empty() {
+        canonical_root.clone()
+    } else {
+        safe_join_async(root, user_path.to_string()).await?
+    };
+
+    let meta = fs::metadata(&target).await.map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            AppError::NotFound
+        } else {
+            AppError::Internal(format!("Cannot read entry metadata: {e}"))
+        }
+    })?;
+
+    let is_dir = meta.is_dir();
+    let disk_size = if is_dir { None } else { Some(meta.len()) };
+    let size = if is_dir {
+        None
+    } else {
+        Some(plaintext_size_of(&target, meta.len()).await)
+    };
+
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+
+    let mime_type = if is_dir {
+        None
+    } else {
+        mime_from_filename(&name)
+    };
+
+    let modified = meta.modified().ok().map(format_system_time);
+    let rel_path = relative_display_path(&canonical_root, &target);
+
+    let integrity = if check_integrity && !is_dir {
+        let dk = try_space_key(unlock_state, space_id);
+        let status = verify_file_integrity_async(dk.as_ref(), &target).await;
+        Some(format_integrity_status(&status))
+    } else {
+        None
+    };
+
+    Ok(FsEntry {
+        name,
+        path: rel_path,
+        is_dir,
+        size,
+        disk_size,
+        mime_type,
+        modified,
+        integrity,
+    })
+}
+
+/// Calculate disk usage for a space or subtree.
+pub async fn calculate_space_usage(
+    config: &AppConfig,
+    space_id: &str,
+    user_path: &str,
+) -> Result<UsageResult, AppError> {
+    let root = space_root(config, space_id);
+
+    let target = if user_path.is_empty() {
+        canonicalize_async(root.clone()).await?
+    } else {
+        safe_join_async(root, user_path.to_string()).await?
+    };
+
+    let meta = fs::metadata(&target).await.map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            AppError::NotFound
+        } else {
+            AppError::Internal(format!("Cannot read entry metadata: {e}"))
+        }
+    })?;
+
+    if !meta.is_dir() {
+        return Ok(UsageResult {
+            disk_bytes: meta.len(),
+            file_count: 1,
+            dir_count: 0,
+        });
+    }
+
+    let mut stack = vec![target];
+    let mut disk_bytes: u64 = 0;
+    let mut file_count: u64 = 0;
+    let mut dir_count: u64 = 0;
+
+    while let Some(dir) = stack.pop() {
+        let mut read_dir = match fs::read_dir(&dir).await {
+            Ok(rd) => rd,
+            Err(e) => {
+                tracing::warn!(
+                    path = %dir.display(),
+                    error = %e,
+                    "Skipping unreadable directory during usage calculation"
+                );
+                continue;
+            }
+        };
+
+        while let Ok(Some(entry)) = read_dir.next_entry().await {
+            let name = entry.file_name();
+            let name_str = name.to_string_lossy();
+
+            if is_internal_file(&name_str) || name_str.starts_with('.') {
+                continue;
+            }
+
+            let entry_meta = match entry.metadata().await {
+                Ok(m) => m,
+                Err(e) => {
+                    tracing::warn!(
+                        path = %entry.path().display(),
+                        error = %e,
+                        "Skipping unreadable entry during usage calculation"
+                    );
+                    continue;
+                }
+            };
+
+            if entry_meta.is_dir() {
+                dir_count = dir_count.saturating_add(1);
+                stack.push(entry.path());
+            } else if entry_meta.is_file() {
+                file_count = file_count.saturating_add(1);
+                disk_bytes = disk_bytes.saturating_add(entry_meta.len());
+            }
+        }
+    }
+
+    Ok(UsageResult {
+        disk_bytes,
+        file_count,
+        dir_count,
+    })
+}
+
+// ---------------------------------------------------------------------------
 // Integrity formatting
 // ---------------------------------------------------------------------------
 
 fn format_integrity_status(status: &IntegrityStatus) -> String {
     match status {
         IntegrityStatus::Ok => "ok".to_string(),
-        IntegrityStatus::ChecksumMismatch => "checksum_mismatch".to_string(),
+        IntegrityStatus::FileHashMismatch => "file_hash_mismatch".to_string(),
         IntegrityStatus::DecryptionFailed(msg) => format!("decryption_failed: {msg}"),
     }
 }
@@ -787,6 +1527,9 @@ mod tests {
             max_parallel_chunks: 4,
             integrity_scan_enabled: false,
             integrity_scan_interval_hours: 168,
+            registration_enabled: true,
+            secure_cookies: false,
+            trash_retention_days: 30,
         }
     }
 
@@ -840,8 +1583,8 @@ mod tests {
 
     #[test]
     fn plaintext_size_normal() {
-        assert_eq!(plaintext_size_from_disk(160), 100);
-        assert_eq!(plaintext_size_from_disk(60), 0); // minimum encrypted file
+        assert_eq!(plaintext_size_from_disk(163), 100);
+        assert_eq!(plaintext_size_from_disk(63), 0); // minimum encrypted file (empty plaintext)
     }
 
     #[test]
@@ -1010,7 +1753,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(upload.size, 0);
-        assert!(upload.disk_size > 0); // nonce + tag + checksum
+        assert!(upload.disk_size > 0); // magic + nonce + tag + file_hash
 
         let download = download_file(&config, &unlock_state, &lib_id, "empty.bin")
             .await
@@ -1606,9 +2349,9 @@ mod tests {
             .join(&lib_id)
             .join("tampered.txt");
         let mut blob = fs::read(&file_path).await.unwrap();
-        // Flip a byte in the ciphertext area (after the 12-byte nonce).
+        // Flip a byte in the ciphertext area (after magic + nonce).
         if blob.len() > 20 {
-            blob[15] ^= 0xFF;
+            blob[16] ^= 0xFF;
         }
         fs::write(&file_path, &blob).await.unwrap();
 
@@ -1618,9 +2361,9 @@ mod tests {
 
         assert!(info.integrity.is_some());
         let status = info.integrity.unwrap();
-        // Could be decryption_failed or checksum_mismatch depending on where the bit flip lands.
+        // File hash check catches the tamper before decryption is even attempted.
         assert!(
-            status.contains("decryption_failed") || status.contains("checksum_mismatch"),
+            status.contains("file_hash_mismatch") || status.contains("decryption_failed"),
             "expected failure status, got: {status}"
         );
     }
@@ -2021,10 +2764,10 @@ mod tests {
     }
 
     #[test]
-    fn format_integrity_checksum_mismatch() {
+    fn format_integrity_file_hash_mismatch() {
         assert_eq!(
-            format_integrity_status(&IntegrityStatus::ChecksumMismatch),
-            "checksum_mismatch"
+            format_integrity_status(&IntegrityStatus::FileHashMismatch),
+            "file_hash_mismatch"
         );
     }
 

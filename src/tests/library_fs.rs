@@ -4,7 +4,7 @@
 //! and exercise the HTTP endpoints end-to-end:
 //!
 //! - List / Info / Usage on empty library
-//! - Upload → Download roundtrip (including checksum verification)
+//! - Upload → Download roundtrip (including integrity header verification)
 //! - Mkdir, Rename, Delete
 //! - Path traversal rejection at the HTTP layer
 //! - Auth / setup guards
@@ -13,7 +13,6 @@
 
 use rocket::http::{ContentType, Header, Status};
 use rocket::local::asynchronous::Client;
-use rocket_dyn_templates::Template;
 use rocket::serde::json::serde_json;
 use serde_json::Value;
 
@@ -76,6 +75,9 @@ async fn test_client(tmp: &tempfile::TempDir) -> Client {
         max_parallel_chunks: 4,
         integrity_scan_enabled: false,
         integrity_scan_interval_hours: 168,
+        registration_enabled: true,
+        secure_cookies: false,
+        trash_retention_days: 30,
     };
 
     let db_url = format!("sqlite:{}/irondrive.db?mode=rwc", db_dir.display());
@@ -111,7 +113,7 @@ async fn test_client(tmp: &tempfile::TempDir) -> Client {
                 crate::catch_500,
             ],
         )
-        .attach(Template::fairing());
+        .attach(crate::templates_fairing());
 
     Client::tracked(rocket)
         .await
@@ -1311,11 +1313,11 @@ async fn users_cannot_see_each_others_files() {
 }
 
 // ---------------------------------------------------------------------------
-// Tests — Checksum verification on download
+// Tests — Integrity header verification on download
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-async fn download_checksum_matches_known_sha256() {
+async fn download_integrity_header_matches_known_sha256() {
     let tmp = tempfile::tempdir().unwrap();
     let client = test_client(&tmp).await;
     let pw = alice_password();
@@ -1359,7 +1361,7 @@ async fn download_checksum_matches_known_sha256() {
 }
 
 #[tokio::test]
-async fn upload_and_download_checksums_match() {
+async fn upload_and_download_integrity_values_match() {
     let tmp = tempfile::tempdir().unwrap();
     let client = test_client(&tmp).await;
     let pw = alice_password();
