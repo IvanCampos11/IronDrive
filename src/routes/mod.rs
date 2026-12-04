@@ -1,10 +1,12 @@
 pub mod auth;
 pub mod download;
+pub mod encryption;
 pub mod groups;
 pub mod health;
 pub mod integrity;
 pub mod library;
 pub mod pages;
+pub mod security_pages;
 pub mod spaces;
 pub mod trash;
 pub mod ui;
@@ -24,6 +26,8 @@ pub fn all_routes() -> Vec<Route> {
     routes.extend(ui::routes());
     routes.extend(trash::routes());
     routes.extend(download::routes());
+    routes.extend(encryption::routes());
+    routes.extend(security_pages::routes());
     routes
 }
 

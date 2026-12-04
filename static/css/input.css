@@ -19,7 +19,7 @@
   font-weight: 400;
   /* block: never flash ligature names like "folder" as text */
   font-display: block;
-  src: url("/static/fonts/material-symbols-rounded.woff2?v=11a399e25e") format("woff2");
+  src: url("/static/fonts/material-symbols-rounded.woff2?v=2255747ade") format("woff2");
 }
 
 /* ---------------------------------------------------------------------------
@@ -28,48 +28,48 @@
 @layer base {
   :root {
     color-scheme: light;
-    --c-bg: 241 244 249;
+    --c-bg: 246 243 241;
     --c-surface: 255 255 255;
-    --c-surface-2: 237 241 247;
-    --c-surface-3: 225 231 241;
-    --c-fg: 29 33 41;
-    --c-muted: 84 92 107;
-    --c-subtle: 128 137 152;
-    --c-outline: 218 223 231;
-    --c-primary: 37 89 214;
+    --c-surface-2: 242 237 233;
+    --c-surface-3: 233 225 220;
+    --c-fg: 33 27 24;
+    --c-muted: 96 86 80;
+    --c-subtle: 141 130 123;
+    --c-outline: 228 219 213;
+    --c-primary: 183 65 14;
     --c-on-primary: 255 255 255;
-    --c-primary-container: 214 227 255;
-    --c-on-primary-container: 8 38 104;
-    --c-danger: 186 38 38;
-    --c-danger-container: 253 226 224;
-    --c-on-danger-container: 120 18 18;
+    --c-primary-container: 255 220 204;
+    --c-on-primary-container: 88 26 0;
+    --c-danger: 190 24 60;
+    --c-danger-container: 255 218 223;
+    --c-on-danger-container: 110 0 26;
     --c-success: 24 128 72;
-    --c-warning: 176 106 0;
-    --c-inverse: 46 50 58;
-    --c-on-inverse: 240 242 246;
+    --c-warning: 166 110 0;
+    --c-inverse: 50 43 39;
+    --c-on-inverse: 246 240 236;
   }
 
   :root.dark {
     color-scheme: dark;
-    --c-bg: 17 19 23;
-    --c-surface: 27 30 36;
-    --c-surface-2: 36 40 48;
-    --c-surface-3: 47 52 62;
-    --c-fg: 228 231 236;
-    --c-muted: 168 175 188;
-    --c-subtle: 124 132 146;
-    --c-outline: 52 57 67;
-    --c-primary: 168 194 255;
-    --c-on-primary: 10 40 110;
-    --c-primary-container: 33 58 120;
-    --c-on-primary-container: 219 229 255;
-    --c-danger: 255 180 171;
-    --c-danger-container: 105 20 20;
-    --c-on-danger-container: 255 218 214;
+    --c-bg: 21 18 16;
+    --c-surface: 31 27 25;
+    --c-surface-2: 42 36 33;
+    --c-surface-3: 54 47 43;
+    --c-fg: 238 231 227;
+    --c-muted: 184 172 165;
+    --c-subtle: 139 128 121;
+    --c-outline: 62 54 50;
+    --c-primary: 255 181 148;
+    --c-on-primary: 88 30 0;
+    --c-primary-container: 124 46 12;
+    --c-on-primary-container: 255 220 204;
+    --c-danger: 255 150 162;
+    --c-danger-container: 112 18 38;
+    --c-on-danger-container: 255 218 223;
     --c-success: 120 214 155;
-    --c-warning: 245 190 100;
-    --c-inverse: 228 231 236;
-    --c-on-inverse: 36 40 48;
+    --c-warning: 240 192 104;
+    --c-inverse: 238 231 227;
+    --c-on-inverse: 42 36 33;
   }
 
   html {
@@ -190,6 +190,23 @@
   }
   .field-hint {
     @apply mt-1.5 text-xs text-subtle;
+  }
+
+  /* Radio cards: pick one of a few options with a sentence each. */
+  .choice {
+    @apply flex gap-3 p-4 rounded-xl border border-outline bg-surface cursor-pointer
+           transition-colors hover:border-muted
+           has-[:checked]:border-primary has-[:checked]:bg-primary/[0.06]
+           has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary;
+  }
+  .choice > input[type="radio"] {
+    @apply mt-0.5 w-4 h-4 flex-shrink-0 cursor-pointer accent-primary;
+  }
+  .choice-title {
+    @apply font-medium text-fg;
+  }
+  .choice-text {
+    @apply mt-0.5 text-[13px] text-muted;
   }
 
   .check {
