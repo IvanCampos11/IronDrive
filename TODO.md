@@ -1,8 +1,10 @@
 # IronDrive TODO
 
+> New work is tracked in [GitHub issues](https://github.com/IvanCampos11/IronDrive/issues) (#43 onwards), labelled `semver-major`, `semver-minor` or `semver-patch`. This file is kept as a history of the earlier backlog.
+
 ## Status Snapshot
 
-- Current version: 0.7.0
+- Current version: 0.8.0
 - Working areas: auth, personal libraries, groups, spaces, integrity, background jobs, server-rendered UI, quotas, trash, streaming downloads, encryption tiers
 - Biggest gaps: quotas for group-owned spaces, structured request logging, share links
 

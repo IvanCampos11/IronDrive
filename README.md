@@ -9,43 +9,71 @@ IronDrive is a web app that gives you personal libraries, shared spaces, groups,
 ## What Works Today
 
 - Auth and sessions
-  - Register, login, logout
+  - Register, login, logout, with login rate limiting
   - Session token model with hashed token storage
   - Setup gating for first login
 - Personal libraries
   - One library per user
   - Browse, upload, download, mkdir, rename/move, delete
-  - Chunked upload/download
+  - Chunked uploads and streaming, resumable downloads for files of any size
+  - Download folders or several items as a zip
+  - Trash with Undo (items are removed for good after a retention period)
+- Encryption
+  - Encrypted at rest with integrity checks
+  - Encryption tiers: `server`, `failsafe_user` and `pure_user`, with one or two passwords
+  - Lock/unlock, password changes re-wrap keys, admin-triggered recovery for failsafe users
 - Spaces
   - Space CRUD
   - Access control for users and groups (`read`, `write`, `admin`)
-  - File operation parity with personal libraries
-  - Chunked upload/download in page flows
+  - Members-only (keys sealed to each member) and password-protected spaces
+  - File operation parity with personal libraries, in the API and the pages
 - Groups
   - Group CRUD
   - Membership and role management
+- Storage limits
+  - Per-user quotas enforced on every write path, including in-progress uploads
+  - Storage page showing what uses your space
+- Admin
+  - Users, quotas, enable/disable, integrity scans
 - Integrity and background services
-  - File hash checks and integrity events
-  - User notifications endpoint for integrity events
-  - Background workers for integrity scan, expired sessions, and chunk cleanup
+  - File hash checks, integrity events and notifications
+  - Background workers for integrity scan, expired sessions, chunk and trash cleanup
 - Frontend
   - Server-rendered pages with Tera + HTMX
   - CSRF protection for state-changing actions
 
 ## Not Done Yet
 
-- User-managed encryption tiers are not active in runtime setup/lock/unlock flows.
-- Quota enforcement is not complete on all write paths.
-- Space chunked API parity is incomplete (page flows exist; API route parity still pending).
+- Share links for people without an account ([#46](https://github.com/IvanCampos11/IronDrive/issues/46)).
+- Raising a tier or space protection re-wraps keys but doesn't re-encrypt files with a new data key ([#47](https://github.com/IvanCampos11/IronDrive/issues/47)).
+- Group-owned spaces don't count toward any quota ([#48](https://github.com/IvanCampos11/IronDrive/issues/48)).
+- No browser-side (end-to-end) encryption; encryption happens on the server ([#44](https://github.com/IvanCampos11/IronDrive/issues/44)).
+
+The roadmap lives in [GitHub issues](https://github.com/IvanCampos11/IronDrive/issues), labelled by the version bump each change needs.
 
 ## Quick Start
 
-### Requirements
+### Docker (recommended)
+
+Releases are published as a `linux/amd64` image at `ghcr.io/ivancampos11/irondrive`
+(`:latest` for the newest stable release, `:edge` for pre-releases, or a version like `:0.8`).
+
+```bash
+curl -O https://raw.githubusercontent.com/IvanCampos11/IronDrive/main/docker-compose.yml
+echo "IRONDRIVE_SECRET_KEY=$(openssl rand -base64 32)" > .env
+docker compose up -d
+```
+
+Then open `http://localhost:8000`. Back up `.env` (see the security note below).
+
+### From source
+
+#### Requirements
 
 - Rust (stable)
 - OpenSSL (for generating a secret key)
 
-### Setup
+#### Setup
 
 ```bash
 git clone https://github.com/IvanCampos11/IronDrive.git
@@ -68,7 +96,7 @@ First boot will:
 3. Bootstrap/load encryption key state.
 4. Start background workers.
 
-### Optional Dev Command
+#### Optional Dev Command
 
 If you want Tailwind watch + server in one command:
 
