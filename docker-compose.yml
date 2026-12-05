@@ -1,6 +1,6 @@
 services:
   irondrive:
-    image: ghcr.io/ivancampos11/irondrive:${IRONDRIVE_IMAGE_TAG:-dev}
+    image: ghcr.io/ivancampos11/irondrive:${IRONDRIVE_IMAGE_TAG:-latest}
     container_name: irondrive
     user: "${PUID:-1000}:${PGID:-1000}"
     restart: unless-stopped
