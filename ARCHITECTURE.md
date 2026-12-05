@@ -1,7 +1,7 @@
 # IronDrive Architecture
 
-> Version: 0.7.0  
-> Last updated: 2026-11-26
+> Version: 0.8.0  
+> Last updated: 2026-12-05
 
 ## 1) Current State
 
