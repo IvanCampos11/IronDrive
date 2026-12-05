@@ -18,7 +18,7 @@ dev ──────── merge ─▶ main ─▶ v0.8.0        stable relea
    users, plus bullets if useful. The *PR release notes* check shows a
    preview of how the entry will look in the release.
 3. **Merge.** A pre-release tag `vX.Y.Z-rc.N` is created, which builds
-   binaries, a Docker image (`:edge`) and a GitHub pre-release.
+   a Docker image (`:edge`) and a GitHub pre-release.
 4. **When dev is ready, open a PR from `dev` into `main`** (no label needed) and
    merge it. The pending version is released as stable `vX.Y.Z`. The
    "Release notes" section of *this* PR becomes the release's introduction,
@@ -44,11 +44,15 @@ Anything in a PR's **Upgrade notes** section is collected under
 
 ## What each release publishes
 
-- `ghcr.io/<owner>/irondrive` images for amd64 and arm64, with SBOM and
-  build provenance.
-- `irondrive-<tag>-<target>.tar.gz` for Linux (x86_64, arm64) and macOS
-  (Apple Silicon, Intel), with `SHA256SUMS` and provenance attestations
-  (`gh attestation verify <file> --repo <owner>/IronDrive`).
+- A `ghcr.io/<owner>/irondrive` image for linux/amd64, with SBOM and build
+  provenance (`gh attestation verify oci://ghcr.io/<owner>/irondrive:<tag> --repo <owner>/IronDrive`).
+- A GitHub release with the generated notes. No standalone binaries are
+  published; run the image, or build from source with `cargo build --release`.
+
+arm64 images were dropped because they were built under emulation and took
+about an hour per release. To bring them back, add `linux/arm64` to
+`platforms` in `release.yml` (and `docker/setup-qemu-action`), or build them
+natively on an `ubuntu-24.04-arm` runner.
 
 The version shown on `/health` and in Settings comes from the tag: release
 builds stamp it into `Cargo.toml` before compiling. The version committed
