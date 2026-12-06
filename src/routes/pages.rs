@@ -1313,6 +1313,18 @@ pub async fn chunked_complete_upload(
     })))
 }
 
+/// GET /files/chunked/progress?upload_id=<id> — encryption progress of a
+/// chunked upload whose `complete` request is running.
+#[get("/files/chunked/progress?<upload_id>")]
+pub async fn chunked_upload_progress(
+    user: SessionSetupComplete,
+    upload_id: String,
+) -> rocket::serde::json::Json<serde_json::Value> {
+    rocket::serde::json::Json(crate::services::upload_progress::progress_json(
+        &upload_id, &user.0.id,
+    ))
+}
+
 /// DELETE /files/chunked/cancel?upload_id=<id> — cancels a chunked upload.
 #[delete("/files/chunked/cancel?<upload_id>")]
 pub async fn chunked_cancel_upload(
@@ -3277,6 +3289,20 @@ pub async fn space_chunked_complete_upload(
     })))
 }
 
+/// GET /spaces/<space_id>/chunked/progress?upload_id=<id> — encryption progress
+/// of a chunked upload into a space.
+#[get("/spaces/<_space_id>/chunked/progress?<upload_id>")]
+pub async fn space_chunked_upload_progress(
+    writer: SessionSpaceWriter,
+    _space_id: &str,
+    upload_id: String,
+) -> rocket::serde::json::Json<serde_json::Value> {
+    rocket::serde::json::Json(crate::services::upload_progress::progress_json(
+        &upload_id,
+        &writer.user.id,
+    ))
+}
+
 /// DELETE /spaces/<space_id>/chunked/cancel?upload_id=<id> — cancel chunked upload in a space.
 #[delete("/spaces/<space_id>/chunked/cancel?<upload_id>")]
 pub async fn space_chunked_cancel_upload(
@@ -3341,6 +3367,7 @@ pub fn routes() -> Vec<Route> {
         chunked_init_upload,
         chunked_receive_chunk,
         chunked_complete_upload,
+        chunked_upload_progress,
         chunked_cancel_upload,
         download_file,
         usage_sidebar,
@@ -3379,6 +3406,7 @@ pub fn routes() -> Vec<Route> {
         space_chunked_init_upload,
         space_chunked_receive_chunk,
         space_chunked_complete_upload,
+        space_chunked_upload_progress,
         space_chunked_cancel_upload,
     ]
 }

@@ -806,6 +806,23 @@ pub async fn chunked_complete_upload(
     }))
 }
 
+/// GET /api/v1/spaces/<_id>/files/chunked/progress?upload_id=<id>
+///
+/// Encryption progress of a chunked upload while its `complete` request runs:
+/// `{"active": true, "done_bytes", "total_bytes", "elapsed_ms"}`, or
+/// `{"active": false}` before it starts and after it finishes.
+#[get("/api/v1/spaces/<_id>/files/chunked/progress?<upload_id>")]
+pub async fn chunked_upload_progress(
+    _id: &str,
+    writer: SpaceWriter,
+    upload_id: String,
+) -> Json<serde_json::Value> {
+    Json(crate::services::upload_progress::progress_json(
+        &upload_id,
+        &writer.user.id,
+    ))
+}
+
 /// DELETE /api/v1/spaces/<id>/files/chunked/cancel?upload_id=<upload_id>
 #[delete("/api/v1/spaces/<_id>/files/chunked/cancel?<upload_id>")]
 pub async fn chunked_cancel_upload(
@@ -918,6 +935,7 @@ pub fn routes() -> Vec<Route> {
         chunked_init_upload,
         chunked_receive_chunk,
         chunked_complete_upload,
+        chunked_upload_progress,
         chunked_cancel_upload,
         chunked_init_download,
         chunked_download_chunk,
