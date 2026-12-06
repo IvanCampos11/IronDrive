@@ -16,8 +16,9 @@ use tokio::fs;
 use crate::config::AppConfig;
 use crate::errors::AppError;
 use crate::services::crypto_service::{
-    self, encrypt_and_write_file_owned, read_and_decrypt_file, stream_encrypt_chunks_to_file,
-    verify_file_integrity_async, DataKey, IntegrityStatus,
+    self, encrypt_and_write_file_owned, read_and_decrypt_file,
+    stream_encrypt_chunks_to_file_with_progress, verify_file_integrity_async, DataKey,
+    IntegrityStatus,
 };
 use crate::services::unlock_state::UnlockState;
 use crate::utils::mime::mime_from_filename;
@@ -622,6 +623,7 @@ pub async fn upload_file_streaming(
     chunk_paths: &[std::path::PathBuf],
     total_plaintext_bytes: u64,
     write_verify: bool,
+    progress: Option<&crate::services::upload_progress::Tracker>,
 ) -> Result<UploadResult, AppError> {
     if user_path.is_empty() {
         return Err(AppError::Validation("File path must not be empty.".into()));
@@ -638,12 +640,13 @@ pub async fn upload_file_streaming(
             .map_err(|e| AppError::Internal(format!("Failed to create parent directories: {e}")))?;
     }
 
-    stream_encrypt_chunks_to_file(
+    stream_encrypt_chunks_to_file_with_progress(
         &data_key,
         chunk_paths,
         total_plaintext_bytes,
         &target,
         write_verify,
+        progress,
     )
     .await?;
 
@@ -674,6 +677,7 @@ pub async fn upload_space_file_streaming(
     chunk_paths: &[std::path::PathBuf],
     total_plaintext_bytes: u64,
     write_verify: bool,
+    progress: Option<&crate::services::upload_progress::Tracker>,
 ) -> Result<UploadResult, AppError> {
     if user_path.is_empty() {
         return Err(AppError::Validation("File path must not be empty.".into()));
@@ -689,12 +693,13 @@ pub async fn upload_space_file_streaming(
             .map_err(|e| AppError::Internal(format!("Failed to create parent directories: {e}")))?;
     }
 
-    stream_encrypt_chunks_to_file(
+    stream_encrypt_chunks_to_file_with_progress(
         &data_key,
         chunk_paths,
         total_plaintext_bytes,
         &target,
         write_verify,
+        progress,
     )
     .await?;
 

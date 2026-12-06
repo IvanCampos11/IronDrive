@@ -14,3 +14,4 @@ pub mod recovery_service;
 pub mod space_service;
 pub mod trash_service;
 pub mod unlock_state;
+pub mod upload_progress;
