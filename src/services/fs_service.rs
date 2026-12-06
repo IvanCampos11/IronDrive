@@ -615,6 +615,7 @@ pub async fn upload_file_owned(
 /// Streaming path for large chunked uploads: chunk files are read, encrypted,
 /// and written segment-by-segment without assembling the full plaintext into
 /// memory. RAM usage is bounded to O(chunk_size).
+#[allow(clippy::too_many_arguments)]
 pub async fn upload_file_streaming(
     config: &AppConfig,
     unlock_state: &UnlockState,
@@ -669,6 +670,7 @@ pub async fn upload_file_streaming(
 }
 
 /// Streaming chunked upload into a space (mirrors `upload_file_streaming` for libraries).
+#[allow(clippy::too_many_arguments)]
 pub async fn upload_space_file_streaming(
     config: &AppConfig,
     unlock_state: &UnlockState,

@@ -695,6 +695,7 @@ async fn write_single_shot_file(
 /// Chunks are read one at a time so peak RAM is bounded to one chunk buffer.
 /// `write_verify` re-reads the file and checks the file hash (no key needed).
 /// The file is written to a temp path and atomically renamed over `dest`.
+#[cfg(test)]
 pub async fn stream_encrypt_chunks_to_file(
     data_key: &DataKey,
     chunk_paths: &[std::path::PathBuf],
