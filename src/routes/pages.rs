@@ -569,8 +569,11 @@ pub async fn files_page(
 
     // Format entries for display
     let flagged = flagged_paths(pool.inner(), "library", &lib.id).await;
-    let display_entries: Vec<serde_json::Value> =
-        entries.iter().map(|e| entry_view(e, &flagged)).collect();
+    let checks = passed_checks(pool.inner(), "library", &lib.id).await;
+    let display_entries: Vec<serde_json::Value> = entries
+        .iter()
+        .map(|e| entry_view(e, &flagged, &checks))
+        .collect();
 
     let csrf_token = ensure_csrf_token(cookies);
 
@@ -623,8 +626,11 @@ pub async fn files_partial(
     let breadcrumbs = build_breadcrumbs(user_path);
 
     let flagged = flagged_paths(pool.inner(), "library", &lib.id).await;
-    let display_entries: Vec<serde_json::Value> =
-        entries.iter().map(|e| entry_view(e, &flagged)).collect();
+    let checks = passed_checks(pool.inner(), "library", &lib.id).await;
+    let display_entries: Vec<serde_json::Value> = entries
+        .iter()
+        .map(|e| entry_view(e, &flagged, &checks))
+        .collect();
 
     Ok(Template::render(
         "browser/listing",
@@ -1997,7 +2003,11 @@ pub(crate) fn icon_glyph(kind: &str) -> &'static str {
 }
 
 /// Template view-model for one directory entry (see templates/browser/item).
-pub(crate) fn entry_view(e: &fs_service::FsEntry, flagged: &[String]) -> serde_json::Value {
+pub(crate) fn entry_view(
+    e: &fs_service::FsEntry,
+    flagged: &[String],
+    checks: &std::collections::HashMap<String, String>,
+) -> serde_json::Value {
     let icon = file_icon(&e.name, e.is_dir, e.mime_type.as_deref());
     // "file": this file has an open integrity alert; "inside": a folder containing one.
     let prefix = format!("{}/", e.path);
@@ -2019,7 +2029,24 @@ pub(crate) fn entry_view(e: &fs_service::FsEntry, flagged: &[String]) -> serde_j
         "icon": icon,
         "glyph": icon_glyph(icon),
         "problem": problem,
+        // Time of the last passed integrity check, if it still applies.
+        "checked_at": if e.is_dir || problem.is_some() {
+            None
+        } else {
+            crate::services::integrity_service::current_check(checks.get(&e.path), e.modified.as_deref())
+        },
     })
+}
+
+/// Last passed integrity check per file in a library or space.
+async fn passed_checks(
+    pool: &DbPool,
+    target_type: &str,
+    target_id: &str,
+) -> std::collections::HashMap<String, String> {
+    crate::services::integrity_service::passed_checks(pool, target_type, target_id)
+        .await
+        .unwrap_or_default()
 }
 
 /// Paths with open integrity alerts in a library or space.
@@ -2355,8 +2382,11 @@ pub async fn space_browser_page(
     let breadcrumbs = build_breadcrumbs(user_path);
 
     let flagged = flagged_paths(pool.inner(), "space", space_id).await;
-    let display_entries: Vec<serde_json::Value> =
-        entries.iter().map(|e| entry_view(e, &flagged)).collect();
+    let checks = passed_checks(pool.inner(), "space", space_id).await;
+    let display_entries: Vec<serde_json::Value> = entries
+        .iter()
+        .map(|e| entry_view(e, &flagged, &checks))
+        .collect();
 
     let can_write =
         reader.space.user_permission == "write" || reader.space.user_permission == "admin";
@@ -2411,8 +2441,11 @@ pub async fn space_browser_partial(
     let breadcrumbs = build_breadcrumbs(user_path);
 
     let flagged = flagged_paths(pool.inner(), "space", space_id).await;
-    let display_entries: Vec<serde_json::Value> =
-        entries.iter().map(|e| entry_view(e, &flagged)).collect();
+    let checks = passed_checks(pool.inner(), "space", space_id).await;
+    let display_entries: Vec<serde_json::Value> = entries
+        .iter()
+        .map(|e| entry_view(e, &flagged, &checks))
+        .collect();
 
     let can_write =
         reader.space.user_permission == "write" || reader.space.user_permission == "admin";

@@ -285,7 +285,9 @@
 
     if (e.target.closest('.item-check')) {
       if (e.target.matches('.check')) {
-        e.preventDefault();
+        // No preventDefault here: cancelling a checkbox click makes the browser
+        // restore the box's old state *after* this handler, so the tick would
+        // stop matching the selection. renderSelection() sets it instead.
         if (e.shiftKey && anchorPath) selectRange(item, true); else toggle(item);
         focusItem(item);
       }
@@ -1210,7 +1212,27 @@
     nodes.push(dl);
 
     if (!info.is_dir) {
-      var check = ID.el('button', 'btn-outline w-full mt-5');
+      // Last integrity result, kept with the file (not just a toast).
+      var status = ID.el('div', 'mt-5 flex items-center gap-2 p-3 rounded-xl text-[13px] '
+        + (info.problems && info.problems.length ? 'bg-danger-container text-on-danger-container'
+          : info.last_check ? 'bg-success/10 text-success' : 'bg-surface-2 text-muted'));
+      if (info.problems && info.problems.length) {
+        status.appendChild(ID.icon('error', 'ms-fill'));
+        status.appendChild(document.createTextNode('Last check found a problem'));
+      } else if (info.last_check) {
+        status.appendChild(ID.icon('verified', 'ms-fill'));
+        var when = ID.el('time', '', info.last_check);
+        when.setAttribute('datetime', info.last_check);
+        var txt = ID.el('span', '');
+        txt.appendChild(document.createTextNode('Integrity check passed '));
+        txt.appendChild(when);
+        status.appendChild(txt);
+      } else {
+        status.appendChild(ID.icon('help'));
+        status.appendChild(document.createTextNode('Not checked since it was last changed'));
+      }
+      nodes.push(status);
+      var check = ID.el('button', 'btn-outline w-full mt-3');
       check.type = 'button';
       check.appendChild(ID.icon('verified_user'));
       check.appendChild(document.createTextNode('Check integrity'));
@@ -1230,7 +1252,9 @@
     ID.request(BASE + '/verify?path=' + encodeURIComponent(path), { method: 'POST' }).then(function (res) {
       ID.toast(res.message, { error: !res.ok });
       detailsCache.delete(path);
-      if (!res.ok || res.resolved) { ID.refreshAlerts(); refresh([path]); } else updateDetails(true);
+      if (!res.ok || res.resolved) ID.refreshAlerts();
+      // Re-render the row (its badge) and the details panel (its status).
+      refresh([path]);
     }).catch(function (err) {
       ID.toast(err.message, { error: true });
     }).finally(function () {

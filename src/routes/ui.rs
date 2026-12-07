@@ -253,7 +253,16 @@ async fn entry_details(
         .collect();
 
     let parent = parent_path(path);
+    let last_check = if entry.is_dir {
+        None
+    } else {
+        let checks = integrity_service::passed_checks(pool, kind.as_str(), target_id).await?;
+        integrity_service::current_check(checks.get(path), entry.modified.as_deref())
+            .map(str::to_string)
+    };
+
     Ok(json!({
+        "last_check": last_check,
         "name": entry.name,
         "path": entry.path,
         "is_dir": entry.is_dir,
@@ -343,6 +352,7 @@ async fn verify_entry(
     }
     let status = entry.integrity.unwrap_or_default();
     if status == "ok" {
+        integrity_service::record_check_passed(pool, kind.as_str(), target_id, path).await?;
         // A clean check resolves any earlier alert (e.g. the file was restored).
         let resolved =
             integrity_service::resolve_events_for_path(pool, kind.as_str(), target_id, path)
@@ -371,6 +381,7 @@ async fn verify_entry(
         "manual_check",
     )
     .await?;
+    integrity_service::clear_check(pool, kind.as_str(), target_id, path).await?;
     Ok(json!({ "ok": false, "message": integrity_service::describe_event_type(event_type) }))
 }
 
