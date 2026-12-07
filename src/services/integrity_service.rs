@@ -212,6 +212,76 @@ fn space_root(config: &AppConfig, space_id: &str) -> PathBuf {
         .join(space_id)
 }
 
+// ---------------------------------------------------------------------------
+// Last passed check per file
+// ---------------------------------------------------------------------------
+
+/// Remember that `path` just passed an integrity check.
+pub async fn record_check_passed(
+    pool: &DbPool,
+    target_type: &str,
+    target_id: &str,
+    path: &str,
+) -> Result<(), AppError> {
+    sqlx::query(
+        "INSERT INTO file_checks (target_type, target_id, path, checked_at)
+         VALUES (?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+         ON CONFLICT (target_type, target_id, path)
+         DO UPDATE SET checked_at = excluded.checked_at",
+    )
+    .bind(target_type)
+    .bind(target_id)
+    .bind(path)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Forget a file's last passed check (it just failed one).
+pub async fn clear_check(
+    pool: &DbPool,
+    target_type: &str,
+    target_id: &str,
+    path: &str,
+) -> Result<(), AppError> {
+    sqlx::query("DELETE FROM file_checks WHERE target_type = ? AND target_id = ? AND path = ?")
+        .bind(target_type)
+        .bind(target_id)
+        .bind(path)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Path → time of its last passed check, for every file in a library or space.
+/// Callers should ignore a check older than the file's modified time.
+pub async fn passed_checks(
+    pool: &DbPool,
+    target_type: &str,
+    target_id: &str,
+) -> Result<std::collections::HashMap<String, String>, AppError> {
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT path, checked_at FROM file_checks WHERE target_type = ? AND target_id = ?",
+    )
+    .bind(target_type)
+    .bind(target_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// The check time if it still applies to a file modified at `modified`.
+pub fn current_check<'a>(
+    checked_at: Option<&'a String>,
+    modified: Option<&str>,
+) -> Option<&'a str> {
+    let checked = checked_at?.as_str();
+    match modified {
+        Some(m) if m > checked => None,
+        _ => Some(checked),
+    }
+}
+
 /// Walk all files under a library, verify each, and record failures.
 pub async fn scan_library(
     pool: &DbPool,
@@ -296,7 +366,14 @@ async fn scan_directory(
                 files_scanned += 1;
 
                 match status {
-                    IntegrityStatus::Ok => {}
+                    IntegrityStatus::Ok => {
+                        let rel = relative_path(root, &file_path);
+                        if let Err(e) =
+                            record_check_passed(pool, target_type, target_id, &rel).await
+                        {
+                            tracing::warn!(file = %rel, error = %e, "Failed to record passed check");
+                        }
+                    }
                     IntegrityStatus::FileHashMismatch => {
                         let rel = relative_path(root, &file_path);
                         if let Err(e) = record_event(
@@ -424,4 +501,31 @@ pub async fn scan_everything(
         "Integrity scan: complete"
     );
     total
+}
+
+#[cfg(test)]
+mod check_status_tests {
+    use super::current_check;
+
+    #[test]
+    fn check_counts_only_if_newer_than_the_file() {
+        let checked = "2026-12-07T10:00:00Z".to_string();
+        assert_eq!(
+            current_check(Some(&checked), Some("2026-12-07T09:59:59Z")),
+            Some("2026-12-07T10:00:00Z")
+        );
+        assert_eq!(
+            current_check(Some(&checked), Some("2026-12-07T10:00:00Z")),
+            Some("2026-12-07T10:00:00Z")
+        );
+        assert_eq!(
+            current_check(Some(&checked), Some("2026-12-07T10:00:01Z")),
+            None
+        );
+        assert_eq!(
+            current_check(Some(&checked), None),
+            Some("2026-12-07T10:00:00Z")
+        );
+        assert_eq!(current_check(None, Some("2026-12-07T09:00:00Z")), None);
+    }
 }

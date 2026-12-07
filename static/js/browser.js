@@ -250,6 +250,14 @@
     renderSelection();
   }
 
+  /** Tiles per row in the grid group containing `item` (Up/Down move a row). */
+  function gridColumns(item) {
+    var group = item.parentElement ? Array.prototype.slice.call(item.parentElement.children) : [item];
+    var top = group.length ? group[0].offsetTop : 0;
+    var n = group.filter(function (i) { return i.offsetTop === top; }).length;
+    return Math.max(1, n);
+  }
+
   function selectRange(item, additive) {
     var list = visibleItems();
     var a = list.findIndex(function (i) { return pathOf(i) === anchorPath; });
@@ -285,7 +293,9 @@
 
     if (e.target.closest('.item-check')) {
       if (e.target.matches('.check')) {
-        e.preventDefault();
+        // No preventDefault here: cancelling a checkbox click makes the browser
+        // restore the box's old state *after* this handler, so the tick would
+        // stop matching the selection. renderSelection() sets it instead.
         if (e.shiftKey && anchorPath) selectRange(item, true); else toggle(item);
         focusItem(item);
       }
@@ -308,11 +318,12 @@
 
     var link = e.target.closest('a.item-name');
     var modified = e.ctrlKey || e.metaKey || e.shiftKey;
-    if (link && !modified) {
-      // Folders navigate via hx-get on the link; files download through us.
-      if (!isDir(item)) { e.preventDefault(); downloadItems([item]); }
-      return;
-    }
+    // Folder names navigate (hx-get on the link). A click on a *file* name
+    // selects it like the rest of the row/card, so Shift/Ctrl-click ranges
+    // work from it; double-click, Enter or the Download button download it.
+    // (Previously it downloaded right away without selecting, which left the
+    // range anchor on some earlier item.)
+    if (link && !modified && isDir(item)) return;
     if (link) e.preventDefault();
 
     if (coarsePointer.matches && !modified && selection.size === 0) { openItem(item); return; }
@@ -363,7 +374,8 @@
     }
     var idx = list.indexOf(item);
     var grid = viewMode === 'grid';
-    var step = { ArrowDown: 1, ArrowUp: -1, ArrowRight: grid ? 1 : 0, ArrowLeft: grid ? -1 : 0 }[e.key];
+    var cols = grid ? gridColumns(item) : 1;
+    var step = { ArrowDown: cols, ArrowUp: -cols, ArrowRight: grid ? 1 : 0, ArrowLeft: grid ? -1 : 0 }[e.key];
     if (step) {
       e.preventDefault();
       var next = list[Math.max(0, Math.min(list.length - 1, idx + step))];
@@ -816,6 +828,80 @@
     }, activeUploads || queue.length ? 1500 : 250);
   }
 
+  // Speed and time-left estimates -------------------------------------------
+
+  /** "45s", "3m 12s", "1h 05m". */
+  function formatDuration(seconds) {
+    seconds = Math.max(0, Math.round(seconds));
+    if (seconds < 60) return seconds + 's';
+    var m = Math.floor(seconds / 60), s = seconds % 60;
+    if (m < 60) return m + 'm ' + (s < 10 ? '0' : '') + s + 's';
+    var h = Math.floor(m / 60); m %= 60;
+    return h + 'h ' + (m < 10 ? '0' : '') + m + 'm';
+  }
+
+  /**
+   * Smoothed rate over a sliding window, so one slow or fast moment doesn't
+   * make the estimate jump around. Feed it the running total of bytes.
+   */
+  function rateMeter(windowMs) {
+    var samples = [];
+    return {
+      add: function (bytes) {
+        var now = performance.now();
+        samples.push([now, bytes]);
+        while (samples.length > 2 && now - samples[0][0] > windowMs) samples.shift();
+      },
+      /** Bytes per second, or 0 until there's at least ~1s of data. */
+      rate: function () {
+        if (samples.length < 2) return 0;
+        var a = samples[0], b = samples[samples.length - 1];
+        var dt = (b[0] - a[0]) / 1000;
+        return dt >= 1 ? Math.max(0, (b[1] - a[1]) / dt) : 0;
+      },
+    };
+  }
+
+  /** "12 MB of 80 MB · 8.4 MB/s · 9s left" (speed and time once known). */
+  function progressText(done, total, rate) {
+    var text = ID.formatBytes(done) + ' of ' + ID.formatBytes(total);
+    if (rate > 0) {
+      text += ' · ' + ID.formatBytes(rate) + '/s';
+      if (done < total) text += ' · ' + formatDuration((total - done) / rate) + ' left';
+    }
+    return text;
+  }
+
+  /**
+   * While chunked/complete encrypts the file on the server, poll its progress
+   * and show a countdown. Returns a stop() function.
+   */
+  function watchEncryption(job, ctx) {
+    var stopped = false;
+    var meter = rateMeter(5000);
+    var timer = null;
+    function poll() {
+      if (stopped || ctx.isAborted()) return;
+      ID.request(BASE + '/chunked/progress?upload_id=' + encodeURIComponent(job.uploadId))
+        .then(function (p) {
+          if (stopped || !p || !p.active) return;
+          meter.add(p.done_bytes);
+          var rate = meter.rate();
+          // Before the meter has a window, fall back to the average so far.
+          if (!rate && p.elapsed_ms > 500) rate = p.done_bytes / (p.elapsed_ms / 1000);
+          var text = 'Encrypting… ' + Math.floor(100 * p.done_bytes / Math.max(1, p.total_bytes)) + '%';
+          if (rate > 0 && p.done_bytes < p.total_bytes) {
+            text += ' · ' + formatDuration((p.total_bytes - p.done_bytes) / rate) + ' left';
+          }
+          ctx.t.progress(p.done_bytes / Math.max(1, p.total_bytes), text);
+        })
+        .catch(function () { /* progress is best-effort */ })
+        .finally(function () { if (!stopped) timer = setTimeout(poll, 700); });
+    }
+    timer = setTimeout(poll, 400);
+    return function stop() { stopped = true; clearTimeout(timer); };
+  }
+
   function xhrSend(method, url, body, ctx, onProgress) {
     return new Promise(function (resolve, reject) {
       if (ctx.isAborted()) { reject(new Error('Cancelled')); return; }
@@ -842,9 +928,12 @@
 
   function uploadSingle(job, ctx) {
     var size = job.file.size;
+    var meter = rateMeter(5000);
     ctx.t.progress(0, 'Uploading…');
     return xhrSend('POST', BASE + '/upload?path=' + encodeURIComponent(job.dest), job.file, ctx, function (loaded) {
-      ctx.t.progress(loaded / size, ID.formatBytes(loaded) + ' of ' + ID.formatBytes(size));
+      meter.add(loaded);
+      ctx.t.progress(loaded / size, progressText(loaded, size, meter.rate()));
+      // Small files (one chunk at most) encrypt in a moment: no countdown needed.
       if (loaded >= size) ctx.t.processing('Encrypting…');
     });
   }
@@ -857,11 +946,19 @@
     var next = 0;
     ctx.t.progress(0, 'Starting…');
 
+    var meter = rateMeter(8000);
+    var lastPaint = 0;
+
     function report() {
       var sent = committed;
       Object.keys(inflight).forEach(function (k) { sent += inflight[k]; });
       sent = Math.min(sent, file.size);
-      ctx.t.progress(sent / file.size, ID.formatBytes(sent) + ' of ' + ID.formatBytes(file.size));
+      meter.add(sent);
+      // Repaint at most ~4 times a second so the numbers stay readable.
+      var now = performance.now();
+      if (now - lastPaint < 250 && sent < file.size) return;
+      lastPaint = now;
+      ctx.t.progress(sent / file.size, progressText(sent, file.size, meter.rate()));
     }
 
     function sendChunk(idx, attempt) {
@@ -903,7 +1000,9 @@
       })
       .then(function () {
         ctx.t.processing('Encrypting…');
-        return ID.request(BASE + '/chunked/complete', { method: 'POST', json: { upload_id: job.uploadId, verify: false } });
+        var stop = watchEncryption(job, ctx);
+        return ID.request(BASE + '/chunked/complete', { method: 'POST', json: { upload_id: job.uploadId, verify: false } })
+          .finally(stop);
       })
       .catch(function (err) {
         if (job.uploadId && !ctx.isAborted()) {
@@ -1120,6 +1219,21 @@
       dl.appendChild(row('Modified', t));
     }
     if (info.mime_type) dl.appendChild(row('Media type', info.mime_type));
+    // Last integrity result, kept with the file. Damaged files already show
+    // the red box above, so this only covers "passed" and "not checked".
+    if (!info.is_dir && !(info.problems && info.problems.length)) {
+      var integrity = ID.el('span', 'inline-flex items-center gap-1');
+      if (info.last_check) {
+        integrity.appendChild(ID.icon('check_circle', 'ms-fill text-success text-[16px]'));
+        var when = ID.el('time', '', info.last_check);
+        when.setAttribute('datetime', info.last_check);
+        integrity.appendChild(when);
+      } else {
+        integrity.className = 'text-muted';
+        integrity.textContent = 'Not checked yet';
+      }
+      dl.appendChild(row('Integrity check', integrity));
+    }
     nodes.push(dl);
 
     if (!info.is_dir) {
@@ -1143,7 +1257,9 @@
     ID.request(BASE + '/verify?path=' + encodeURIComponent(path), { method: 'POST' }).then(function (res) {
       ID.toast(res.message, { error: !res.ok });
       detailsCache.delete(path);
-      if (!res.ok || res.resolved) { ID.refreshAlerts(); refresh([path]); } else updateDetails(true);
+      if (!res.ok || res.resolved) ID.refreshAlerts();
+      // Re-render the row (its badge) and the details panel (its status).
+      refresh([path]);
     }).catch(function (err) {
       ID.toast(err.message, { error: true });
     }).finally(function () {
@@ -1200,10 +1316,15 @@
     var vx1 = vx0 + w;
     var vy1 = vy0 + h;
     selection = new Set(band.base);
+    var first = null;
     visibleItems().forEach(function (i) {
       var r = i.getBoundingClientRect();
-      if (r.right > vx0 && r.left < vx1 && r.bottom > vy0 && r.top < vy1) selection.add(pathOf(i));
+      if (r.right > vx0 && r.left < vx1 && r.bottom > vy0 && r.top < vy1) {
+        selection.add(pathOf(i));
+        if (!first) first = i;
+      }
     });
+    if (first) anchorPath = pathOf(first);
     renderSelection();
   }
 

@@ -695,12 +695,34 @@ async fn write_single_shot_file(
 /// Chunks are read one at a time so peak RAM is bounded to one chunk buffer.
 /// `write_verify` re-reads the file and checks the file hash (no key needed).
 /// The file is written to a temp path and atomically renamed over `dest`.
+#[cfg(test)]
 pub async fn stream_encrypt_chunks_to_file(
     data_key: &DataKey,
     chunk_paths: &[std::path::PathBuf],
     total_plaintext_bytes: u64,
     dest: &Path,
     write_verify: bool,
+) -> Result<(), AppError> {
+    stream_encrypt_chunks_to_file_with_progress(
+        data_key,
+        chunk_paths,
+        total_plaintext_bytes,
+        dest,
+        write_verify,
+        None,
+    )
+    .await
+}
+
+/// Same as [`stream_encrypt_chunks_to_file`], reporting each encrypted chunk's
+/// plaintext size to `progress` so the client can show time remaining.
+pub async fn stream_encrypt_chunks_to_file_with_progress(
+    data_key: &DataKey,
+    chunk_paths: &[std::path::PathBuf],
+    total_plaintext_bytes: u64,
+    dest: &Path,
+    write_verify: bool,
+    progress: Option<&crate::services::upload_progress::Tracker>,
 ) -> Result<(), AppError> {
     write_atomically(dest, |tmp| async move {
         write_stream_file(
@@ -709,6 +731,7 @@ pub async fn stream_encrypt_chunks_to_file(
             total_plaintext_bytes,
             &tmp,
             write_verify,
+            progress,
         )
         .await
     })
@@ -721,6 +744,7 @@ async fn write_stream_file(
     total_plaintext_bytes: u64,
     dest: &Path,
     write_verify: bool,
+    progress: Option<&crate::services::upload_progress::Tracker>,
 ) -> Result<(), AppError> {
     // Random 7-byte external stream nonce.
     let mut stream_nonce = [0u8; STREAM_NONCE_LEN];
@@ -755,7 +779,8 @@ async fn write_stream_file(
         let mut buf = tokio::fs::read(path)
             .await
             .map_err(|_| AppError::Validation(format!("Missing chunk {}.", i)))?;
-        bytes_read += buf.len() as u64;
+        let plain_len = buf.len() as u64;
+        bytes_read += plain_len;
 
         let is_last = i + 1 == total;
         if is_last {
@@ -787,6 +812,9 @@ async fn write_stream_file(
             .await
             .map_err(|e| AppError::Internal(format!("Failed to write segment body: {e}")))?;
         hasher.update(&buf);
+        if let Some(p) = progress {
+            p.add(plain_len);
+        }
     }
 
     if bytes_read != total_plaintext_bytes {

@@ -22,6 +22,7 @@ Usage:
 Set GITHUB_TOKEN to avoid the API's anonymous rate limit.
 """
 import argparse
+from pathlib import Path
 import json
 import os
 import re
@@ -216,12 +217,11 @@ def render(tag, repo, prev, prs, direct):
     if not any(groups.values()) and not direct and not highlights:
         out.append("No user-facing changes.\n")
 
-    image = f"ghcr.io/{owner.lower()}/irondrive"
-    out.append("## Install\n")
-    out.append(f"```sh\ndocker pull {image}:{tag.removeprefix('v')}\n```\n")
-    out.append("Or download an archive for your platform below, unpack it and run `./irondrive` "
-               "from inside the folder (see `.env.example` for settings). "
-               "Verify downloads with `sha256sum -c SHA256SUMS`.\n")
+    install = Path(".github/release_install.md")
+    if install.exists():
+        out.append("## Install\n")
+        out.append(install.read_text().format(tag=tag, version=tag.removeprefix("v"),
+                                              owner=owner.lower(), repo=repo).strip() + "\n")
 
     others = sorted({p["author"] for p in prs if p["author"].lower() != owner.lower()})
     if others:

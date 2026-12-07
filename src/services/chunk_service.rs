@@ -14,7 +14,7 @@ use crate::db::DbPool;
 use crate::errors::AppError;
 use crate::services::fs_service::{self, TargetKind, UploadResult};
 use crate::services::unlock_state::UnlockState;
-use crate::services::{crypto_service, quota_service};
+use crate::services::{crypto_service, quota_service, upload_progress};
 use crate::utils::format_bytes;
 
 const DOWNLOAD_TOKEN_VERSION: &str = "v1";
@@ -534,6 +534,8 @@ pub async fn complete_upload(
 
     // Streaming encrypt: reads each chunk file, encrypts segment-by-segment,
     // and writes the STREAM format. RAM stays bounded to one chunk.
+    // The tracker lets the client poll progress (`upload_progress::snapshot`).
+    let tracker = upload_progress::start(upload_id, user_id, total_bytes);
     let upload = if target_type == "space" {
         fs_service::upload_space_file_streaming(
             config,
@@ -543,6 +545,7 @@ pub async fn complete_upload(
             &chunk_paths,
             total_bytes,
             write_verify,
+            Some(&tracker),
         )
         .await?
     } else {
@@ -554,10 +557,12 @@ pub async fn complete_upload(
             &chunk_paths,
             total_bytes,
             write_verify,
+            Some(&tracker),
         )
         .await?
     };
 
+    drop(tracker);
     let _ = tokio::fs::remove_dir_all(staging_dir(config, upload_id)).await;
     let _ = sqlx::query("DELETE FROM chunked_uploads WHERE id = ?")
         .bind(upload_id)

@@ -569,8 +569,11 @@ pub async fn files_page(
 
     // Format entries for display
     let flagged = flagged_paths(pool.inner(), "library", &lib.id).await;
-    let display_entries: Vec<serde_json::Value> =
-        entries.iter().map(|e| entry_view(e, &flagged)).collect();
+    let checks = passed_checks(pool.inner(), "library", &lib.id).await;
+    let display_entries: Vec<serde_json::Value> = entries
+        .iter()
+        .map(|e| entry_view(e, &flagged, &checks))
+        .collect();
 
     let csrf_token = ensure_csrf_token(cookies);
 
@@ -623,8 +626,11 @@ pub async fn files_partial(
     let breadcrumbs = build_breadcrumbs(user_path);
 
     let flagged = flagged_paths(pool.inner(), "library", &lib.id).await;
-    let display_entries: Vec<serde_json::Value> =
-        entries.iter().map(|e| entry_view(e, &flagged)).collect();
+    let checks = passed_checks(pool.inner(), "library", &lib.id).await;
+    let display_entries: Vec<serde_json::Value> = entries
+        .iter()
+        .map(|e| entry_view(e, &flagged, &checks))
+        .collect();
 
     Ok(Template::render(
         "browser/listing",
@@ -1313,6 +1319,18 @@ pub async fn chunked_complete_upload(
     })))
 }
 
+/// GET /files/chunked/progress?upload_id=<id> — encryption progress of a
+/// chunked upload whose `complete` request is running.
+#[get("/files/chunked/progress?<upload_id>")]
+pub async fn chunked_upload_progress(
+    user: SessionSetupComplete,
+    upload_id: String,
+) -> rocket::serde::json::Json<serde_json::Value> {
+    rocket::serde::json::Json(crate::services::upload_progress::progress_json(
+        &upload_id, &user.0.id,
+    ))
+}
+
 /// DELETE /files/chunked/cancel?upload_id=<id> — cancels a chunked upload.
 #[delete("/files/chunked/cancel?<upload_id>")]
 pub async fn chunked_cancel_upload(
@@ -1985,7 +2003,11 @@ pub(crate) fn icon_glyph(kind: &str) -> &'static str {
 }
 
 /// Template view-model for one directory entry (see templates/browser/item).
-pub(crate) fn entry_view(e: &fs_service::FsEntry, flagged: &[String]) -> serde_json::Value {
+pub(crate) fn entry_view(
+    e: &fs_service::FsEntry,
+    flagged: &[String],
+    checks: &std::collections::HashMap<String, String>,
+) -> serde_json::Value {
     let icon = file_icon(&e.name, e.is_dir, e.mime_type.as_deref());
     // "file": this file has an open integrity alert; "inside": a folder containing one.
     let prefix = format!("{}/", e.path);
@@ -2007,7 +2029,24 @@ pub(crate) fn entry_view(e: &fs_service::FsEntry, flagged: &[String]) -> serde_j
         "icon": icon,
         "glyph": icon_glyph(icon),
         "problem": problem,
+        // Time of the last passed integrity check, if it still applies.
+        "checked_at": if e.is_dir || problem.is_some() {
+            None
+        } else {
+            crate::services::integrity_service::current_check(checks.get(&e.path), e.modified.as_deref())
+        },
     })
+}
+
+/// Last passed integrity check per file in a library or space.
+async fn passed_checks(
+    pool: &DbPool,
+    target_type: &str,
+    target_id: &str,
+) -> std::collections::HashMap<String, String> {
+    crate::services::integrity_service::passed_checks(pool, target_type, target_id)
+        .await
+        .unwrap_or_default()
 }
 
 /// Paths with open integrity alerts in a library or space.
@@ -2343,8 +2382,11 @@ pub async fn space_browser_page(
     let breadcrumbs = build_breadcrumbs(user_path);
 
     let flagged = flagged_paths(pool.inner(), "space", space_id).await;
-    let display_entries: Vec<serde_json::Value> =
-        entries.iter().map(|e| entry_view(e, &flagged)).collect();
+    let checks = passed_checks(pool.inner(), "space", space_id).await;
+    let display_entries: Vec<serde_json::Value> = entries
+        .iter()
+        .map(|e| entry_view(e, &flagged, &checks))
+        .collect();
 
     let can_write =
         reader.space.user_permission == "write" || reader.space.user_permission == "admin";
@@ -2399,8 +2441,11 @@ pub async fn space_browser_partial(
     let breadcrumbs = build_breadcrumbs(user_path);
 
     let flagged = flagged_paths(pool.inner(), "space", space_id).await;
-    let display_entries: Vec<serde_json::Value> =
-        entries.iter().map(|e| entry_view(e, &flagged)).collect();
+    let checks = passed_checks(pool.inner(), "space", space_id).await;
+    let display_entries: Vec<serde_json::Value> = entries
+        .iter()
+        .map(|e| entry_view(e, &flagged, &checks))
+        .collect();
 
     let can_write =
         reader.space.user_permission == "write" || reader.space.user_permission == "admin";
@@ -3277,6 +3322,20 @@ pub async fn space_chunked_complete_upload(
     })))
 }
 
+/// GET /spaces/<space_id>/chunked/progress?upload_id=<id> — encryption progress
+/// of a chunked upload into a space.
+#[get("/spaces/<_space_id>/chunked/progress?<upload_id>")]
+pub async fn space_chunked_upload_progress(
+    writer: SessionSpaceWriter,
+    _space_id: &str,
+    upload_id: String,
+) -> rocket::serde::json::Json<serde_json::Value> {
+    rocket::serde::json::Json(crate::services::upload_progress::progress_json(
+        &upload_id,
+        &writer.user.id,
+    ))
+}
+
 /// DELETE /spaces/<space_id>/chunked/cancel?upload_id=<id> — cancel chunked upload in a space.
 #[delete("/spaces/<space_id>/chunked/cancel?<upload_id>")]
 pub async fn space_chunked_cancel_upload(
@@ -3341,6 +3400,7 @@ pub fn routes() -> Vec<Route> {
         chunked_init_upload,
         chunked_receive_chunk,
         chunked_complete_upload,
+        chunked_upload_progress,
         chunked_cancel_upload,
         download_file,
         usage_sidebar,
@@ -3379,6 +3439,7 @@ pub fn routes() -> Vec<Route> {
         space_chunked_init_upload,
         space_chunked_receive_chunk,
         space_chunked_complete_upload,
+        space_chunked_upload_progress,
         space_chunked_cancel_upload,
     ]
 }
