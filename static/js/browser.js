@@ -250,6 +250,14 @@
     renderSelection();
   }
 
+  /** Tiles per row in the grid group containing `item` (Up/Down move a row). */
+  function gridColumns(item) {
+    var group = item.parentElement ? Array.prototype.slice.call(item.parentElement.children) : [item];
+    var top = group.length ? group[0].offsetTop : 0;
+    var n = group.filter(function (i) { return i.offsetTop === top; }).length;
+    return Math.max(1, n);
+  }
+
   function selectRange(item, additive) {
     var list = visibleItems();
     var a = list.findIndex(function (i) { return pathOf(i) === anchorPath; });
@@ -310,11 +318,12 @@
 
     var link = e.target.closest('a.item-name');
     var modified = e.ctrlKey || e.metaKey || e.shiftKey;
-    if (link && !modified) {
-      // Folders navigate via hx-get on the link; files download through us.
-      if (!isDir(item)) { e.preventDefault(); downloadItems([item]); }
-      return;
-    }
+    // Folder names navigate (hx-get on the link). A click on a *file* name
+    // selects it like the rest of the row/card, so Shift/Ctrl-click ranges
+    // work from it; double-click, Enter or the Download button download it.
+    // (Previously it downloaded right away without selecting, which left the
+    // range anchor on some earlier item.)
+    if (link && !modified && isDir(item)) return;
     if (link) e.preventDefault();
 
     if (coarsePointer.matches && !modified && selection.size === 0) { openItem(item); return; }
@@ -365,7 +374,8 @@
     }
     var idx = list.indexOf(item);
     var grid = viewMode === 'grid';
-    var step = { ArrowDown: 1, ArrowUp: -1, ArrowRight: grid ? 1 : 0, ArrowLeft: grid ? -1 : 0 }[e.key];
+    var cols = grid ? gridColumns(item) : 1;
+    var step = { ArrowDown: cols, ArrowUp: -cols, ArrowRight: grid ? 1 : 0, ArrowLeft: grid ? -1 : 0 }[e.key];
     if (step) {
       e.preventDefault();
       var next = list[Math.max(0, Math.min(list.length - 1, idx + step))];
@@ -1306,10 +1316,15 @@
     var vx1 = vx0 + w;
     var vy1 = vy0 + h;
     selection = new Set(band.base);
+    var first = null;
     visibleItems().forEach(function (i) {
       var r = i.getBoundingClientRect();
-      if (r.right > vx0 && r.left < vx1 && r.bottom > vy0 && r.top < vy1) selection.add(pathOf(i));
+      if (r.right > vx0 && r.left < vx1 && r.bottom > vy0 && r.top < vy1) {
+        selection.add(pathOf(i));
+        if (!first) first = i;
+      }
     });
+    if (first) anchorPath = pathOf(first);
     renderSelection();
   }
 

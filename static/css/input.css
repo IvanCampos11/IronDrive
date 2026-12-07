@@ -542,8 +542,16 @@
   .listing[data-view="grid"] .item[data-is-dir="false"] {
     @apply flex flex-col-reverse p-2 pt-0;
   }
+  /* File cards: the checkbox takes the small icon's place next to the name
+     (the preview below already shows the file type), so they never overlap. */
   .listing[data-view="grid"] .item[data-is-dir="false"] .item-main {
-    @apply flex items-center gap-3 h-12 pl-2 pr-9;
+    @apply flex items-center gap-3 h-12 pl-9 pr-9;
+  }
+  .listing[data-view="grid"] .item[data-is-dir="false"] .item-icon {
+    @apply hidden;
+  }
+  .listing[data-view="grid"] .item[data-is-dir="false"] .item-check {
+    @apply top-[15px] left-3;
   }
   .listing[data-view="grid"] .item[data-is-dir="false"] .item-preview {
     @apply flex items-center justify-center h-36 rounded-lg bg-surface;
