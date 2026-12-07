@@ -16,7 +16,7 @@
       {% endif %}
       {% if entry.problem == "file" %}<span class="item-flag" title="This file is damaged — see Alerts"><span class="ms ms-fill text-danger text-[18px]">error</span><span class="sr-only">Damaged file</span></span>
       {% elif entry.problem == "inside" %}<span class="item-flag" title="Contains a damaged file"><span class="ms text-warning text-[18px]">warning</span><span class="sr-only">Contains a damaged file</span></span>
-      {% elif entry.checked_at %}<span class="item-flag item-verified" title="Integrity check passed" data-checked-at="{{ entry.checked_at }}"><span class="ms ms-fill text-success text-[16px]">verified</span><span class="sr-only">Integrity check passed</span></span>{% endif %}
+      {% elif entry.checked_at %}<span class="item-flag item-verified" title="Integrity check passed" data-checked-at="{{ entry.checked_at }}"><span class="ms ms-fill text-success text-[16px]">check_circle</span><span class="sr-only">Integrity check passed</span></span>{% endif %}
       </div>
       <span class="item-sub text-xs text-muted truncate">{% if entry.raw_modified %}<time datetime="{{ entry.raw_modified }}">{{ entry.modified }}</time>{% endif %}{% if not entry.is_dir and entry.size %} · {{ entry.size }}{% endif %}</span>
     </div>
