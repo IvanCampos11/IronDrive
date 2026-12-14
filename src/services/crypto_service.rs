@@ -1,10 +1,9 @@
 use std::path::Path;
 
 use aes_gcm::aead::stream::{DecryptorBE32, EncryptorBE32};
-use aes_gcm::aead::{Aead, AeadInPlace, KeyInit, OsRng};
+use aes_gcm::aead::{Aead, AeadInPlace, KeyInit};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use base64::Engine;
-use rand::RngCore;
 use sha2::{Digest, Sha256};
 use sqlx::Row;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -148,7 +147,7 @@ pub async fn bootstrap_master_key(
 /// Generate a random 256-bit data key for a new library or space.
 pub fn generate_data_key() -> DataKey {
     let mut key = [0u8; KEY_LEN];
-    OsRng.fill_bytes(&mut key);
+    crate::utils::rng::fill(&mut key);
     DataKey { key }
 }
 
@@ -175,7 +174,7 @@ pub(crate) fn aes_gcm_wrap(
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(wrapping_key));
 
     let mut nonce_bytes = [0u8; NONCE_LEN];
-    OsRng.fill_bytes(&mut nonce_bytes);
+    crate::utils::rng::fill(&mut nonce_bytes);
     let nonce = Nonce::from_slice(&nonce_bytes);
 
     let ciphertext = cipher
@@ -247,7 +246,7 @@ fn decode_secret_key(secret_key_b64: &str) -> Result<[u8; KEY_LEN], AppError> {
 
 fn generate_master_key() -> MasterKey {
     let mut key = [0u8; KEY_LEN];
-    OsRng.fill_bytes(&mut key);
+    crate::utils::rng::fill(&mut key);
     MasterKey { key }
 }
 
@@ -295,7 +294,7 @@ pub fn encrypt_file_bytes(data_key: &DataKey, plaintext: &[u8]) -> Result<Vec<u8
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(data_key.as_bytes()));
 
     let mut nonce_bytes = [0u8; NONCE_LEN];
-    OsRng.fill_bytes(&mut nonce_bytes);
+    crate::utils::rng::fill(&mut nonce_bytes);
     let nonce = Nonce::from_slice(&nonce_bytes);
 
     let ciphertext_and_tag = cipher
@@ -614,7 +613,7 @@ async fn write_single_shot_file(
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(data_key.as_bytes()));
 
     let mut nonce_bytes = [0u8; NONCE_LEN];
-    OsRng.fill_bytes(&mut nonce_bytes);
+    crate::utils::rng::fill(&mut nonce_bytes);
     let nonce = Nonce::from_slice(&nonce_bytes);
 
     let tag = cipher
@@ -748,7 +747,7 @@ async fn write_stream_file(
 ) -> Result<(), AppError> {
     // Random 7-byte external stream nonce.
     let mut stream_nonce = [0u8; STREAM_NONCE_LEN];
-    OsRng.fill_bytes(&mut stream_nonce);
+    crate::utils::rng::fill(&mut stream_nonce);
 
     let mut out = tokio::fs::File::create(dest)
         .await
@@ -1389,7 +1388,7 @@ mod tests {
 
     fn test_secret_key() -> String {
         let mut bytes = [0u8; KEY_LEN];
-        OsRng.fill_bytes(&mut bytes);
+        crate::utils::rng::fill(&mut bytes);
         base64::engine::general_purpose::STANDARD.encode(bytes)
     }
 
@@ -1427,10 +1426,10 @@ mod tests {
     #[test]
     fn wrap_unwrap_roundtrip() {
         let mut wrapping_key = [0u8; KEY_LEN];
-        OsRng.fill_bytes(&mut wrapping_key);
+        crate::utils::rng::fill(&mut wrapping_key);
 
         let mut plaintext = [0u8; KEY_LEN];
-        OsRng.fill_bytes(&mut plaintext);
+        crate::utils::rng::fill(&mut plaintext);
 
         let blob = aes_gcm_wrap(&wrapping_key, &plaintext).unwrap();
         assert_eq!(blob.len(), WRAPPED_KEY_LEN);
@@ -1442,15 +1441,15 @@ mod tests {
     #[test]
     fn unwrap_with_wrong_key_fails() {
         let mut wrapping_key = [0u8; KEY_LEN];
-        OsRng.fill_bytes(&mut wrapping_key);
+        crate::utils::rng::fill(&mut wrapping_key);
 
         let mut plaintext = [0u8; KEY_LEN];
-        OsRng.fill_bytes(&mut plaintext);
+        crate::utils::rng::fill(&mut plaintext);
 
         let blob = aes_gcm_wrap(&wrapping_key, &plaintext).unwrap();
 
         let mut wrong_key = [0u8; KEY_LEN];
-        OsRng.fill_bytes(&mut wrong_key);
+        crate::utils::rng::fill(&mut wrong_key);
 
         assert!(aes_gcm_unwrap(&wrong_key, &blob).is_err());
     }
@@ -1458,10 +1457,10 @@ mod tests {
     #[test]
     fn unwrap_with_tampered_blob_fails() {
         let mut wrapping_key = [0u8; KEY_LEN];
-        OsRng.fill_bytes(&mut wrapping_key);
+        crate::utils::rng::fill(&mut wrapping_key);
 
         let mut plaintext = [0u8; KEY_LEN];
-        OsRng.fill_bytes(&mut plaintext);
+        crate::utils::rng::fill(&mut plaintext);
 
         let mut blob = aes_gcm_wrap(&wrapping_key, &plaintext).unwrap();
         blob[NONCE_LEN + 5] ^= 0xFF;
@@ -1482,10 +1481,10 @@ mod tests {
     #[test]
     fn wrap_produces_unique_blobs_for_same_key() {
         let mut wrapping_key = [0u8; KEY_LEN];
-        OsRng.fill_bytes(&mut wrapping_key);
+        crate::utils::rng::fill(&mut wrapping_key);
 
         let mut plaintext = [0u8; KEY_LEN];
-        OsRng.fill_bytes(&mut plaintext);
+        crate::utils::rng::fill(&mut plaintext);
 
         let blob1 = aes_gcm_wrap(&wrapping_key, &plaintext).unwrap();
         let blob2 = aes_gcm_wrap(&wrapping_key, &plaintext).unwrap();
@@ -1614,7 +1613,7 @@ mod tests {
     fn file_encrypt_decrypt_roundtrip_large() {
         let key = generate_data_key();
         let mut plaintext = vec![0u8; 1024 * 1024];
-        OsRng.fill_bytes(&mut plaintext);
+        crate::utils::rng::fill(&mut plaintext);
 
         let blob = encrypt_file_bytes(&key, &plaintext).unwrap();
         let recovered = decrypt_file_bytes(&key, &blob).unwrap();
@@ -1770,7 +1769,7 @@ mod tests {
     async fn sha256_file_large() {
         // Larger than HASH_BUF_SIZE to exercise the streaming loop.
         let mut data = vec![0u8; HASH_BUF_SIZE * 3 + 42];
-        OsRng.fill_bytes(&mut data);
+        crate::utils::rng::fill(&mut data);
         let expected = sha256_bytes(&data);
 
         let mut tmp = NamedTempFile::new().unwrap();
@@ -1863,7 +1862,7 @@ mod tests {
     async fn verify_file_hash_large_file() {
         // Larger-than-buffer file to exercise the streaming loop
         let mut content = vec![0u8; HASH_BUF_SIZE * 2 + 77];
-        OsRng.fill_bytes(&mut content);
+        crate::utils::rng::fill(&mut content);
         let blob = make_hashed_blob(&content);
 
         let mut tmp = NamedTempFile::new().unwrap();

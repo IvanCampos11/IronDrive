@@ -70,9 +70,9 @@ impl<'r> FromRequest<'r> for CsrfXhr {
 }
 
 fn generate_token() -> String {
-    use rand::Rng;
-    rand::thread_rng()
-        .sample_iter(&rand::distributions::Alphanumeric)
+    use rand::RngExt;
+    rand::rng()
+        .sample_iter(rand::distr::Alphanumeric)
         .take(TOKEN_LEN)
         .map(char::from)
         .collect()
