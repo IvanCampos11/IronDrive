@@ -17,13 +17,19 @@ pub const USAGE: &str = "\
 Usage:
   irondrive                          Start the server
   irondrive backup                   Write an encrypted database backup to
-                                     IRONDRIVE_BACKUP_DIR now
+                                     IRONDRIVE_BACKUP_DIR now (and copy it to
+                                     the IRONDRIVE_BACKUP_S3_* bucket)
   irondrive backup <dir> [--with-files] [--with-secret-key]
                                      Export a plain copy into a new or empty
                                      folder: db/irondrive.db, and with
                                      --with-files the encrypted files under
                                      data/; --with-secret-key adds
                                      data/.secret_key
+  irondrive backup remote            List the archives in the bucket
+  irondrive backup fetch <archive|latest> [<dir>]
+                                     Download an archive from the bucket
+                                     (still encrypted) into <dir>, default
+                                     the current folder
   irondrive backup decrypt <archive> <output.db>
                                      Decrypt a backup archive (needs the key
                                      it was made with) and check the result
@@ -48,6 +54,13 @@ pub async fn main(args: &[String]) -> i32 {
         ["backup", "decrypt", archive, output] => {
             decrypt(Path::new(archive), Path::new(output)).await
         }
+        ["backup", "remote"] => list_remote().await,
+        ["backup", "fetch", name] => fetch(name, Path::new(".")).await,
+        ["backup", "fetch", name, dir] => fetch(name, Path::new(dir)).await,
+        ["backup", "remote" | "fetch", ..] => Err(
+            "usage: irondrive backup remote | irondrive backup fetch <archive|latest> [<dir>]"
+                .into(),
+        ),
         ["backup", "decrypt", ..] => {
             Err("usage: irondrive backup decrypt <archive> <output.db>".into())
         }
@@ -113,6 +126,80 @@ async fn backup_now() -> Result<(), String> {
         archive.path.display(),
         crate::utils::format_bytes(archive.size_bytes),
         config.archive_keys(&app).describe()
+    );
+    match archive.offsite {
+        Some(offsite) if offsite.ok => {
+            println!("Copied to {}.", offsite.detail);
+            Ok(())
+        }
+        Some(offsite) => Err(format!("off-site {}", offsite.detail)),
+        None => Ok(()),
+    }
+}
+
+fn bucket_config() -> Result<super::s3::S3Config, String> {
+    let app = AppConfig::from_env_without_generating();
+    BackupConfig::from_env(&app)
+        .s3
+        .ok_or_else(|| "no bucket configured (set IRONDRIVE_BACKUP_S3_BUCKET and friends)".into())
+}
+
+async fn remote_archives(config: &super::s3::S3Config) -> Result<Vec<String>, String> {
+    let config = config.clone();
+    let names = tokio::task::spawn_blocking(move || {
+        use super::s3::Store;
+        super::s3::Bucket::new(&config).list()
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("could not list the bucket: {e}"))?;
+    Ok(super::newest_first(names))
+}
+
+async fn list_remote() -> Result<(), String> {
+    let config = bucket_config()?;
+    let names = remote_archives(&config).await?;
+    if names.is_empty() {
+        println!("No archives in {}.", config.describe());
+    }
+    for name in names {
+        println!("{name}");
+    }
+    Ok(())
+}
+
+async fn fetch(name: &str, dir: &Path) -> Result<(), String> {
+    let config = bucket_config()?;
+    let name = if name == "latest" {
+        remote_archives(&config)
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| format!("no archives in {}", config.describe()))?
+    } else {
+        name.to_string()
+    };
+    if name.contains(['/', '\\']) || !super::is_archive_name(&name) {
+        return Err(format!(
+            "{name} is not an archive name (irondrive-YYYYMMDD-HHMMSS.db.enc)"
+        ));
+    }
+    let dest = dir.join(&name);
+    if dest.exists() {
+        return Err(format!("{} already exists", dest.display()));
+    }
+    let (bucket, key, path) = (config.clone(), name.clone(), dest.clone());
+    tokio::task::spawn_blocking(move || {
+        use super::s3::Store;
+        super::s3::Bucket::new(&bucket).get_file(&key, &path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("could not download {name}: {e}"))?;
+    println!(
+        "Downloaded {} (still encrypted). Next: irondrive backup decrypt {} irondrive.db",
+        dest.display(),
+        dest.display()
     );
     Ok(())
 }

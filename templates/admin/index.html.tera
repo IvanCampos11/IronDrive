@@ -40,7 +40,14 @@
         {% elif last_backup.ok %}<span class="ms ms-fill text-success">check_circle</span><span>Last backup <time datetime="{{ last_backup.at }}">{{ last_backup.at }}</time> · {{ last_backup.size }}</span>
         {% else %}<span class="ms ms-fill text-danger">error</span><span>Last backup failed <time datetime="{{ last_backup.at }}">{{ last_backup.at }}</time> · {{ last_backup.detail }}</span>{% endif %}
       </p>
-      <p class="mt-1 text-[13px] text-muted">The database and its wrapped keys, encrypted with <code class="font-mono text-xs">{{ backup_key }}</code>, written to <code class="font-mono text-xs">{{ backup_dir }}</code> ({{ backup_count }} there now{% if backup_keep == 0 %}, all kept{% else %}, newest {{ backup_keep }} kept{% endif %}). Files aren't included: back up the data folder separately (it's already encrypted).</p>
+      {% if backup_offsite %}
+      <p class="mt-1 flex items-center gap-2" data-backup-offsite>
+        {% if last_backup and last_backup.offsite and last_backup.offsite.ok %}<span class="ms ms-fill text-success">cloud</span><span>Copied off-site to <code class="font-mono text-xs">{{ last_backup.offsite.detail }}</code></span>
+        {% elif last_backup and last_backup.offsite %}<span class="ms ms-fill text-danger">cloud</span><span>Off-site {{ last_backup.offsite.detail }}</span>
+        {% else %}<span class="ms text-muted">cloud</span><span>No off-site copy yet. Backups are copied to <code class="font-mono text-xs">{{ backup_offsite }}</code>.</span>{% endif %}
+      </p>
+      {% endif %}
+      <p class="mt-1 text-[13px] text-muted">The database and its wrapped keys, encrypted with <code class="font-mono text-xs">{{ backup_key }}</code>, written to <code class="font-mono text-xs">{{ backup_dir }}</code> ({{ backup_count }} there now{% if backup_keep == 0 %}, all kept{% else %}, newest {{ backup_keep }} kept{% endif %}). {% if backup_interval_hours == 0 %}Scheduled backups are off{% elif backup_interval_hours % 24 == 0 %}Runs every {% if backup_interval_hours == 24 %}day{% else %}{{ backup_interval_hours / 24 }} days{% endif %}{% else %}Runs every {{ backup_interval_hours }} hour{% if backup_interval_hours != 1 %}s{% endif %}{% endif %}{% if backup_offsite %}; each archive is also copied to <code class="font-mono text-xs">{{ backup_offsite }}</code>, newest {% if backup_keep == 0 %}all{% else %}{{ backup_keep }}{% endif %} kept there{% endif %}. Files aren't included: back up the data folder separately (it's already encrypted).</p>
     </div>
   </section>
 

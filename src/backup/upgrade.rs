@@ -94,11 +94,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let app = test_app_config(tmp.path().to_str().unwrap());
         tokio::fs::create_dir_all(&app.db_dir).await.unwrap();
-        let config = BackupConfig {
-            dir: tmp.path().join("backups"),
-            keep: 7,
-            passphrase: None,
-        };
+        let config = BackupConfig::for_tests(tmp.path().join("backups"));
         let pool = crate::db::init_pool(&app.db_url()).await.unwrap();
 
         // Fresh database: nothing to back up.

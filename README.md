@@ -124,6 +124,11 @@ Most important variables:
 - `IRONDRIVE_CHUNK_SIZE`
 - `IRONDRIVE_INTEGRITY_SCAN_ENABLED`
 - `IRONDRIVE_BACKUP_DIR`, `IRONDRIVE_BACKUP_KEEP`, `IRONDRIVE_BACKUP_PASSPHRASE`
+- `IRONDRIVE_BACKUP_INTERVAL_HOURS` (default 24, 0 = off)
+- Off-site copies: `IRONDRIVE_BACKUP_S3_BUCKET`, `IRONDRIVE_BACKUP_S3_ENDPOINT`,
+  `IRONDRIVE_BACKUP_S3_REGION`, `IRONDRIVE_BACKUP_S3_PREFIX`,
+  `IRONDRIVE_BACKUP_S3_ACCESS_KEY_ID`, `IRONDRIVE_BACKUP_S3_SECRET_ACCESS_KEY`,
+  `IRONDRIVE_BACKUP_S3_ALLOW_HTTP`
 
 ## Security Note
 
@@ -134,9 +139,12 @@ Most important variables:
 
 ## Backups
 
-`irondrive backup` (or **Back up now** on the admin page) writes an encrypted
-snapshot of the database, which holds every wrapped key. Files are already
-encrypted and are backed up separately. `irondrive backup <folder>` exports a
+IronDrive writes an encrypted snapshot of the database, which holds every
+wrapped key, every `IRONDRIVE_BACKUP_INTERVAL_HOURS` (default daily), on
+**Back up now** on the admin page, and on `irondrive backup`. With
+`IRONDRIVE_BACKUP_S3_*` set, each archive is also uploaded to an
+S3-compatible bucket. Files are already encrypted and are backed up
+separately. `irondrive backup <folder>` exports a
 plain copy for moving servers. See [docs/RESTORE.md](docs/RESTORE.md) for what
 to back up and how to restore.
 

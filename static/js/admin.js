@@ -66,6 +66,8 @@
         ID.toast(res.message, res.ok ? undefined : { error: true });
         var status = document.querySelector('[data-backup-status] span:last-child');
         if (status) status.textContent = res.ok ? 'Last backup just now \u00b7 ' + res.message : res.message;
+        var offsite = document.querySelector('[data-backup-offsite] span:last-child');
+        if (offsite && res.offsite) offsite.textContent = res.offsite.ok ? 'Copied off-site to ' + res.offsite.detail : 'Off-site ' + res.offsite.detail;
       }).catch(function (err) {
         ID.toast(err.message, { error: true });
       }).then(function () {

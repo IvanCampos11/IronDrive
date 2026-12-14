@@ -26,10 +26,16 @@ into `irondrive-YYYYMMDD-HHMMSS.db.enc` in `IRONDRIVE_BACKUP_DIR` (default
 `$IRONDRIVE_DB_DIR/backups`). The newest `IRONDRIVE_BACKUP_KEEP` (default 7)
 are kept.
 
+- **On a schedule**, every `IRONDRIVE_BACKUP_INTERVAL_HOURS` (default 24;
+  `0` turns it off). The schedule counts from the last backup, whoever
+  started it, so a manual backup pushes the next scheduled one back. The
+  first one runs a couple of minutes after startup if there is none yet, and
+  a failed one is retried after an hour.
 - **Admin page → Backups → Back up now**, which also shows the last backup's
   time and result.
-- **`irondrive backup`** on the command line, for example from cron:
-  `docker exec irondrive irondrive backup`.
+- **`irondrive backup`** on the command line:
+  `docker exec irondrive irondrive backup`. It exits with an error if the
+  backup or its off-site upload fails.
 
 Archives are encrypted with a key derived from `IRONDRIVE_SECRET_KEY`, or with
 `IRONDRIVE_BACKUP_PASSPHRASE` when it is set. A passphrase makes an archive
@@ -38,8 +44,40 @@ someone who must not be able to combine them with the secret key, but it is
 one more secret to keep.
 
 The default folder is on the same disk as the database. Copy archives
-somewhere else (they are safe to store anywhere), or point
-`IRONDRIVE_BACKUP_DIR` at another disk.
+somewhere else (they are safe to store anywhere), point
+`IRONDRIVE_BACKUP_DIR` at another disk, or turn on off-site copies.
+
+### Off-site copies
+
+With a bucket configured, every archive is uploaded right after it is
+written, then the bucket folder is pruned to the newest
+`IRONDRIVE_BACKUP_KEEP` archives (other objects in it are left alone). Only
+the encrypted archive leaves the server; pre-upgrade snapshots and exports
+are never uploaded. Any S3-compatible service works: AWS S3, Backblaze B2,
+Cloudflare R2, Wasabi, MinIO, Garage.
+
+| Variable | |
+| --- | --- |
+| `IRONDRIVE_BACKUP_S3_BUCKET` | Bucket name. Setting it turns off-site copies on. |
+| `IRONDRIVE_BACKUP_S3_ACCESS_KEY_ID`, `IRONDRIVE_BACKUP_S3_SECRET_ACCESS_KEY` | A key allowed to put, get, list and delete objects in the bucket. Required with a bucket. |
+| `IRONDRIVE_BACKUP_S3_ENDPOINT` | The service's S3 endpoint, e.g. `https://s3.eu-central-003.backblazeb2.com`. Leave unset for AWS S3. |
+| `IRONDRIVE_BACKUP_S3_REGION` | Default `us-east-1`. Cloudflare R2 uses `auto`. |
+| `IRONDRIVE_BACKUP_S3_PREFIX` | Folder inside the bucket, e.g. `irondrive`. |
+| `IRONDRIVE_BACKUP_S3_ALLOW_HTTP` | `true` to allow an `http://` endpoint (a MinIO on the same private network). |
+
+Custom endpoints are addressed path-style (`<endpoint>/<bucket>/<key>`).
+HTTPS certificates are checked against the Mozilla root list built into
+IronDrive, so a server with a private CA isn't supported.
+
+If the upload fails, the local archive is still kept, the admin page shows
+the error next to the last backup, and the next backup tries again. Use a
+bucket with versioning or object lock if a stolen key must not be able to
+delete old archives; IronDrive only deletes the archives beyond
+`IRONDRIVE_BACKUP_KEEP`.
+
+Archives in the bucket are as safe to store as local ones: without the
+secret key (or the backup passphrase) they can't be read. Don't put
+`IRONDRIVE_SECRET_KEY` in the same bucket.
 
 ### Full export
 
@@ -85,6 +123,19 @@ start the previous image tag.
 
 1. **Get the pieces:** the newest database archive (or export), the secret
    key, the backup passphrase if archives use one, and your file backup.
+   To get an archive from the bucket, set the same `IRONDRIVE_BACKUP_S3_*`
+   variables and run:
+   ```sh
+   irondrive backup remote                      # list archives, newest first
+   irondrive backup fetch latest                # or fetch irondrive-YYYYMMDD-HHMMSS.db.enc [<dir>]
+   ```
+   With Docker:
+   ```sh
+   docker run --rm --env-file .env -v "$PWD":/work -w /work \
+     ghcr.io/ivancampos11/irondrive:<tag> backup fetch latest
+   ```
+   Any other S3 tool works too (`aws s3 cp`, `rclone copy`, the provider's
+   web console); the object is the same encrypted file.
 2. **Decrypt the archive** with the key it was made with:
    ```sh
    export IRONDRIVE_SECRET_KEY='…'              # or IRONDRIVE_BACKUP_PASSPHRASE='…'
@@ -124,8 +175,8 @@ start the previous image tag.
    before. Anything done after the database backup (new accounts, new
    libraries or spaces, sharing changes) is missing.
 
-Off-site copies of the files themselves (S3-compatible storage) are tracked
-separately and not part of database backups.
+Off-site copies cover the database only. Copy the files themselves with a
+file-level tool (they are already encrypted).
 
 ## Drill log
 
