@@ -179,8 +179,13 @@ fn decrypt_inner(src: &Path, dest: &Path, keys: &ArchiveKeys) -> Result<(), Arch
         return Err(ArchiveError::UnsupportedVersion(fixed[4]));
     }
     let source = fixed[5];
-    let mut salt = vec![0u8; fixed[6] as usize];
-    read_exact_or(&mut input, &mut salt, ArchiveError::Damaged)?;
+    // The salt is stored in the archive header (random per archive).
+    let salt_len = usize::from(fixed[6]);
+    let mut salt = Vec::with_capacity(salt_len);
+    (&mut input).take(salt_len as u64).read_to_end(&mut salt)?;
+    if salt.len() != salt_len {
+        return Err(ArchiveError::Damaged);
+    }
     let mut wrapped = [0u8; WRAPPED_LEN];
     read_exact_or(&mut input, &mut wrapped, ArchiveError::Damaged)?;
     let mut nonce = [0u8; STREAM_NONCE_LEN];
