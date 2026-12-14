@@ -209,9 +209,15 @@ pub struct Bucket {
 
 impl Bucket {
     pub fn new(config: &S3Config) -> Self {
+        // rustls deprecates its ring provider because it has no post-quantum
+        // key exchange. The alternative (aws-lc-rs) needs a C/cmake build;
+        // classical X25519/ECDHE is fine for uploading archives that are
+        // already encrypted.
+        #[allow(deprecated)]
+        let provider = rustls::crypto::ring::default_provider();
         let tls = ureq::tls::TlsConfig::builder()
             .provider(ureq::tls::TlsProvider::Rustls)
-            .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+            .unversioned_rustls_crypto_provider(Arc::new(provider))
             .build();
         let agent = ureq::Agent::config_builder()
             .tls_config(tls)
