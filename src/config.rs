@@ -62,8 +62,20 @@ impl AppConfig {
     /// Load configuration from environment variables.
     pub fn from_env() -> Self {
         let data_dir = env_or("IRONDRIVE_DATA_DIR", "./data");
+        Self::from_env_with_key(resolve_secret_key(&data_dir))
+    }
+
+    /// Like [`from_env`](Self::from_env), but never generates or writes a
+    /// secret key: for command-line tools that must not change the data
+    /// directory. `secret_key` is empty when none is configured.
+    pub fn from_env_without_generating() -> Self {
+        let data_dir = env_or("IRONDRIVE_DATA_DIR", "./data");
+        Self::from_env_with_key(existing_secret_key(&data_dir).unwrap_or_default())
+    }
+
+    fn from_env_with_key(secret_key: String) -> Self {
+        let data_dir = env_or("IRONDRIVE_DATA_DIR", "./data");
         let db_dir = env_or("IRONDRIVE_DB_DIR", "./db");
-        let secret_key = resolve_secret_key(&data_dir);
 
         Self {
             secret_key,
@@ -188,6 +200,20 @@ fn resolve_secret_key(data_dir: &str) -> String {
     tracing::warn!("==========================================================");
 
     key
+}
+
+/// The configured secret key (env var, then `<data_dir>/.secret_key`), if any.
+fn existing_secret_key(data_dir: &str) -> Option<String> {
+    if let Ok(key) = env::var("IRONDRIVE_SECRET_KEY") {
+        let trimmed = key.trim();
+        if !trimmed.is_empty() && trimmed != PLACEHOLDER_KEY {
+            return Some(trimmed.to_string());
+        }
+    }
+    fs::read_to_string(Path::new(data_dir).join(SECRET_KEY_FILENAME))
+        .ok()
+        .map(|contents| contents.trim().to_string())
+        .filter(|key| !key.is_empty())
 }
 
 /// Generate a random 32-byte key, returned as base64.

@@ -82,6 +82,36 @@ fn read_migration_files() -> Result<Vec<MigrationFile>, std::io::Error> {
     Ok(migrations)
 }
 
+/// Migration files in `migrations/` that `_migrations` doesn't list yet.
+/// `None` for a database that has never been migrated (a fresh install).
+pub async fn pending_migrations(pool: &DbPool) -> Result<Option<Vec<String>>, sqlx::Error> {
+    let has_table: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '_migrations'",
+    )
+    .fetch_optional(pool)
+    .await?;
+    if has_table.is_none() {
+        return Ok(None);
+    }
+    let applied: Vec<String> = sqlx::query_scalar("SELECT filename FROM _migrations")
+        .fetch_all(pool)
+        .await?;
+    if applied.is_empty() {
+        return Ok(None);
+    }
+    let files = tokio::task::spawn_blocking(read_migration_files)
+        .await
+        .map_err(|e| sqlx::Error::Io(std::io::Error::other(e)))?
+        .map_err(sqlx::Error::Io)?;
+    Ok(Some(
+        files
+            .into_iter()
+            .map(|m| m.filename)
+            .filter(|name| !applied.contains(name))
+            .collect(),
+    ))
+}
+
 /// Run all `.sql` files from `migrations/` in order, tracking applied files
 /// in a `_migrations` table so they're never re-applied.
 pub async fn run_migrations(pool: &DbPool) -> Result<(), sqlx::Error> {

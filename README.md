@@ -123,6 +123,7 @@ Most important variables:
 - `IRONDRIVE_DEFAULT_QUOTA`
 - `IRONDRIVE_CHUNK_SIZE`
 - `IRONDRIVE_INTEGRITY_SCAN_ENABLED`
+- `IRONDRIVE_BACKUP_DIR`, `IRONDRIVE_BACKUP_KEEP`, `IRONDRIVE_BACKUP_PASSPHRASE`
 
 ## Security Note
 
@@ -130,6 +131,14 @@ Most important variables:
 
 - If you lose it, server-managed encrypted data becomes unreadable.
 - Back it up securely and separately from the server.
+
+## Backups
+
+`irondrive backup` (or **Back up now** on the admin page) writes an encrypted
+snapshot of the database, which holds every wrapped key. Files are already
+encrypted and are backed up separately. `irondrive backup <folder>` exports a
+plain copy for moving servers. See [docs/RESTORE.md](docs/RESTORE.md) for what
+to back up and how to restore.
 
 ## Project Layout
 
@@ -150,6 +159,7 @@ data/          runtime storage (created automatically)
 ## Documentation
 
 - Architecture and current capability map: [ARCHITECTURE.md](ARCHITECTURE.md)
+- Backups and restoring: [docs/RESTORE.md](docs/RESTORE.md)
 - Prioritized backlog: [TODO.md](TODO.md)
 
 ## License

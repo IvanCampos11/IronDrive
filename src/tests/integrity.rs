@@ -88,6 +88,9 @@ async fn test_client(tmp: &tempfile::TempDir) -> Client {
         .expect("load_server_mode_keys failed");
 
     let rocket = rocket::build()
+        .manage(crate::backup::BackupConfig::for_tests(
+            db_dir.join("backups"),
+        ))
         .manage(config)
         .manage(pool)
         .manage(master_key)
