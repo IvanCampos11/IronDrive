@@ -1,0 +1,471 @@
+# IronDrive HTTP API
+
+Reference for the JSON API under `/api/v1`. The web UI uses its own routes
+(`/files/...`, `/spaces/...`) and is not covered here.
+
+Every route mounted under `/api/v1` must be listed in this file: a test
+(`api_doc_lists_every_route` in `src/tests/api_docs.rs`) fails when one is
+missing. Route headings use the same path syntax as the code, e.g.
+`GET /api/v1/library/list?<path>&<integrity>`.
+
+## Conventions
+
+- Request and response bodies are JSON unless stated otherwise. Send
+  `Content-Type: application/json` where a route takes a JSON body.
+- Paths inside a library or space (`path`, `old_path`, `new_path`) are
+  relative, `/`-separated, without a leading slash. `""` is the root.
+- Timestamps are RFC 3339 strings in UTC.
+- Sizes are bytes. `size` is the plaintext size, `disk_size` the encrypted
+  size on disk (what counts against quotas).
+- `<_id>` in a path is a space ID; `<id>` is the ID of the resource named
+  before it.
+
+## Authentication
+
+1. `POST /api/v1/auth/login` with `{"username", "password"}` returns a
+   session `token`.
+2. Send it on every other request as `Authorization: Bearer <token>`.
+3. `POST /api/v1/auth/logout` ends the session.
+
+Bearer requests don't need a CSRF token. (The web UI authenticates with a
+session cookie and sends `X-CSRF-Token` on XHR requests; those routes are not
+part of this API.)
+
+Until the account has a library (`setup_complete: false`), only the `auth`
+routes work; call `POST /api/v1/auth/setup-library` first.
+
+Accounts on the `failsafe_user` or `pure_user` tier must be unlocked
+(`POST /api/v1/auth/unlock`) before their files can be read or written;
+otherwise file routes return `423 locked`. Password-protected spaces are
+unlocked separately with `POST /api/v1/spaces/<_id>/unlock`.
+
+Login, registration, unlock and reset are rate limited per client IP and
+return `429 rate_limited` when the limit is hit.
+
+## Errors
+
+Every error response, from a handler or from the server itself (unknown route,
+body too large, malformed JSON), has the same JSON body:
+
+```json
+{
+  "error": {
+    "status": 507,
+    "reason": "Insufficient Storage",
+    "code": "quota_exceeded",
+    "description": "Not enough storage: this needs 12 MiB but only 3 MiB is left.",
+    "details": { "needed": 12582912, "available": 3145728 }
+  }
+}
+```
+
+- `code` is stable and meant for programs. Match on it, not on `description`.
+- `description` is a human-readable message, safe to show to users. Server
+  errors (`500`) always return a generic message.
+- `details` is present only for some codes (see below).
+- `status` and `reason` repeat the HTTP status line.
+
+| Code | Status | Meaning | `details` |
+|---|---|---|---|
+| `invalid_request` | 400, 422 | The request couldn't be parsed: malformed JSON, missing or mistyped fields, bad query string. | |
+| `validation` | 400 | The request was understood but a value is not acceptable (bad name, password too short, unknown tier...). | |
+| `unauthorized` | 401 | No session, or the session expired. Log in again. | |
+| `bad_passphrase` | 401 | A password or passphrase in the request body is wrong (unlock, password change, reset code). | |
+| `forbidden` | 403 | Signed in, but not allowed to do this. | |
+| `registration_closed` | 403 | Registration is disabled on this server. | |
+| `not_found` | 404 | The resource doesn't exist or isn't visible to you. | |
+| `conflict` | 409 | The request conflicts with existing data (name taken, already a member...). | |
+| `payload_too_large` | 413 | The body is larger than the route accepts. Use chunked upload for large files. | |
+| `recovery_not_available` | 422 | Recovery isn't possible for this account's encryption tier. | |
+| `locked` | 423 | The account or space is locked; unlock it first. | |
+| `rate_limited` | 429 | Too many attempts; wait and retry. | |
+| `internal` | 500 | Server error. Details are only in the server log. | |
+| `quota_exceeded` | 507 | Not enough storage left. | `needed`, `available` (bytes) |
+
+Statuses Rocket raises for which there's no specific code use `client_error`
+(4xx) or `internal` (5xx).
+
+## Health
+
+### `GET /health`
+
+No authentication. `200` with `{"status": "ok", "version"}` while the server is up.
+Not under `/api/v1`, so not checked by the route test.
+
+## Auth
+
+### `POST /api/v1/auth/register`
+
+Body: `{"username", "email", "password"}`. No authentication.
+
+`200`: `{"user_id", "username", "role", "setup_complete"}`. The first account
+becomes `admin`. Errors: `registration_closed`, `validation`, `conflict`,
+`rate_limited`.
+
+### `POST /api/v1/auth/login`
+
+Body: `{"username", "password"}`. No authentication.
+
+`200`: `{"token", "setup_complete", "user": {"id", "username", "email", "role"}}`.
+Errors: `unauthorized` (wrong username or password), `rate_limited`.
+
+### `POST /api/v1/auth/logout`
+
+Ends the session of the bearer token. `200`: `{"message"}`.
+
+### `POST /api/v1/auth/setup-library`
+
+Creates the personal library. Optional body (omit or `{}` for the server
+tier):
+
+```json
+{ "tier": "server | failsafe_user | pure_user",
+  "password_mode": "single | separate",
+  "password": "login password (password tiers)",
+  "encryption_password": "separate encryption password (password_mode=separate)" }
+```
+
+`200`: `{"library_id", "encryption_mode", "message"}`. Errors: `conflict`
+(already set up), `validation`, `bad_passphrase`.
+
+### `GET /api/v1/auth/encryption`
+
+`200`: `{"tier", "password_mode", "unlocked", "recoverable"}`.
+
+### `PUT /api/v1/auth/encryption`
+
+Changes the account tier. Body:
+`{"current_password", "tier", "password_mode", "encryption_password"?}`.
+`200`: the new encryption status (as `GET`). Errors: `bad_passphrase`, `validation`, `locked`.
+
+### `POST /api/v1/auth/unlock`
+
+Body: `{"password"}`. Unlocks a password-tier account until it is locked
+again or the server restarts. `200`: the encryption status. Errors: `bad_passphrase`, `rate_limited`.
+
+### `POST /api/v1/auth/lock`
+
+Forgets the account's unlocked key. `200`: the encryption status.
+
+### `POST /api/v1/auth/password`
+
+Body: `{"current_password", "new_password"}`. Changes the login password.
+`200`: `{"message"}`. Errors: `bad_passphrase`, `validation`.
+
+### `POST /api/v1/auth/encryption-password`
+
+Body: `{"current_password", "new_password"}`. Changes the separate encryption
+password (`password_mode=separate`). `200`: `{"message"}`. Errors:
+`bad_passphrase`, `validation`.
+
+### `POST /api/v1/auth/reset`
+
+No authentication. Redeems a reset code issued by an admin.
+Body: `{"username", "code", "new_password", "new_encryption_password"?}`.
+`200`: `{"message"}`. Errors: `bad_passphrase` (wrong or expired code),
+`validation`, `rate_limited`.
+
+### `POST /api/v1/admin/users/<id>/reset`
+
+Admin only. Body: `{"reason"?}`. Issues a one-time reset code for user `<id>`.
+`200`: the issued code. Errors: `forbidden`, `not_found`,
+`recovery_not_available`.
+
+### `GET /api/v1/users/me/security-notices`
+
+Notices about password resets on your account. `200`: an array of notices.
+
+### `POST /api/v1/users/me/security-notices/<id>/ack`
+
+Marks a notice as read. `200`: `{"message"}`.
+
+## Personal library
+
+All routes need a set-up, unlocked account.
+
+`FsEntry`: `{"name", "path", "is_dir", "size"?, "disk_size"?, "mime_type"?,
+"modified"?, "integrity"?}`.
+
+### `GET /api/v1/library/list?<path>&<integrity>`
+
+Lists a folder. `integrity=true` adds each file's last integrity result.
+`200`: `{"path", "entries": [FsEntry]}`.
+
+### `POST /api/v1/library/mkdir`
+
+Body: `{"path"}`. Creates the folder and any missing parents.
+`200`: `{"path", "message"}`.
+
+### `POST /api/v1/library/upload?<path>&<verify>`
+
+Raw file bytes as the body (any content type). Overwrites an existing file.
+`verify=true` decrypts the stored file once and checks it before answering.
+Limited to 50 MiB (or the server's upload limit if lower); use chunked upload
+above that.
+`200`: `{"path", "size", "disk_size", "checksum_sha256", "mime_type", "message"}`.
+Errors: `payload_too_large`, `quota_exceeded`, `validation`.
+
+### `GET /api/v1/library/download?<path>`
+
+The decrypted file, streamed, with `Content-Disposition: attachment`.
+
+### `GET /api/v1/library/zip?<path>`
+
+A folder (or the whole library for `path=""`) as a streamed ZIP.
+
+### `DELETE /api/v1/library/delete?<path>&<permanent>`
+
+Moves the file or folder to the trash, or deletes it for good with
+`permanent=true`. `200`: `{"message", "trash_id"?}`.
+
+### `POST /api/v1/library/rename`
+
+Body: `{"old_path", "new_path"}`. Renames or moves. `200`:
+`{"old_path", "new_path", "message"}`. Errors: `conflict`, `not_found`.
+
+### `GET /api/v1/library/info?<path>&<integrity>`
+
+`200`: one `FsEntry`.
+
+### `GET /api/v1/library/usage?<path>`
+
+`200`: `{"disk_bytes", "file_count", "dir_count"}` for the folder.
+
+### Chunked upload
+
+1. `POST /api/v1/library/chunked/init` with
+   `{"path", "total_chunks", "total_bytes", "checksum_sha256"?}`.
+   `200`: `{"upload_id", "chunk_size_bytes", "total_chunks", "total_bytes",
+   "expires_at", "message"}`. Errors: `validation`, `quota_exceeded`.
+2. `PUT /api/v1/library/chunked/upload/<upload_id>/<chunk_index>` with the raw
+   chunk bytes (each chunk exactly `chunk_size_bytes`, the last one may be
+   shorter). `200`: `{"upload_id", "chunk_index", "received_chunks",
+   "total_chunks", "message"}`. Errors: `payload_too_large`, `not_found`.
+3. `POST /api/v1/library/chunked/complete` with `{"upload_id", "verify"?}`.
+   `200`: same body as a direct upload.
+
+### `POST /api/v1/library/chunked/init`
+
+See [Chunked upload](#chunked-upload).
+
+### `PUT /api/v1/library/chunked/upload/<upload_id>/<chunk_index>`
+
+See [Chunked upload](#chunked-upload).
+
+### `POST /api/v1/library/chunked/complete`
+
+See [Chunked upload](#chunked-upload).
+
+### `GET /api/v1/library/chunked/progress?<upload_id>`
+
+Encryption progress while the `complete` request runs:
+`{"active": true, "done_bytes", "total_bytes", "elapsed_ms"}`, or
+`{"active": false}` before it starts and after it finishes.
+
+### `DELETE /api/v1/library/chunked/cancel?<upload_id>`
+
+Drops the session and its chunks. `200`: `{"upload_id", "message"}`.
+
+### `GET /api/v1/library/chunked/download/init?<path>`
+
+Starts a chunked download. `200`: `{"token", "filename", "mime_type",
+"chunk_size_bytes", "total_chunks", "total_bytes", "expires_at"}`.
+
+### `GET /api/v1/library/chunked/download/chunk?<token>&<index>`
+
+One decrypted chunk as `application/octet-stream`. The token is signed and
+expires; no bearer header is needed.
+
+### Trash
+
+`TrashItem`: `{"id", "target_type", "target_id", "original_path", "is_dir",
+"size_bytes", "file_count", "deleted_by", "deleted_at", ...}`.
+
+### `GET /api/v1/library/trash`
+
+`200`: `[TrashItem]`.
+
+### `POST /api/v1/library/trash/<id>/restore`
+
+`200`: `{"id", "path"}`, where `path` is where the item was restored.
+
+### `DELETE /api/v1/library/trash/<id>`
+
+Deletes one item for good. `204`.
+
+### `DELETE /api/v1/library/trash`
+
+Empties the trash. `200`: `{"deleted": n}`.
+
+### Integrity
+
+`IntegrityEvent`: `{"id", "target_type", "target_id", "file_path",
+"event_type", "details", "detected_by", "acknowledged", "created_at"}`.
+
+### `GET /api/v1/library/integrity/events`
+
+`200`: `{"events": [IntegrityEvent]}`.
+
+### `POST /api/v1/library/integrity/events/<id>/acknowledge`
+
+`200`: `{"acknowledged": true, "message"}`.
+
+### `GET /api/v1/users/me/notifications`
+
+Unacknowledged integrity events for your library and spaces.
+`200`: `{"count", "events": [IntegrityEvent]}`.
+
+### `GET /api/v1/admin/integrity/events?<target_type>&<target_id>`
+
+Admin only. Events for any library or space. `200`: `{"events": [...]}`.
+
+### `POST /api/v1/admin/integrity/scan?<target_type>&<target_id>`
+
+Admin only. Verifies every file of a library or space now.
+`200`: `{"files_scanned", "failures_found", ..., "message"}`.
+
+## Groups
+
+`Group`: `{"id", "name", "description", "created_by", "created_at",
+"member_count", "user_role"}`.
+
+### `POST /api/v1/groups`
+
+Body: `{"name", "description"?}`. You become the group's `owner`. `200`: `Group`.
+
+Group roles are `owner`, `manager` and `member`.
+
+### `GET /api/v1/groups`
+
+Groups you belong to. `200`: `{"groups": [Group]}`.
+
+### `GET /api/v1/groups/<id>`
+
+`200`: `Group`. Errors: `not_found` (also when you're not a member).
+
+### `PUT /api/v1/groups/<id>`
+
+Owner or managers. Body: `{"name", "description"?}`. `200`: `Group`.
+
+### `DELETE /api/v1/groups/<id>`
+
+Owner only. `200`: `{"message"}`.
+
+### `GET /api/v1/groups/<id>/members`
+
+`200`: `{"members": [{"user_id", "username", "email", "role", "joined_at"}]}`.
+
+### `POST /api/v1/groups/<id>/members`
+
+Owner or managers. Body: `{"username", "role"}` (`member` or `manager`).
+`200`: the member, as in the list above. Errors: `not_found`, `conflict`.
+
+### `PUT /api/v1/groups/<id>/members/<user_id>`
+
+Owner or managers. Body: `{"role"}`. `200`: the member.
+
+### `DELETE /api/v1/groups/<id>/members/<user_id>`
+
+Owner or managers, or the member themselves to leave the group. The owner
+can't be removed. `200`: `{"message"}`.
+
+## Spaces
+
+`Space`: `{"id", "name", "owner_type", "owner_id", "encryption_mode",
+"created_at", "grantee_count", "user_permission"}`.
+
+Permissions are `read`, `write` and `admin`. File routes need `read` to read
+and `write` to change anything; sharing and settings need `admin`.
+
+### `POST /api/v1/spaces`
+
+Body: `{"name", "owner_type"?: "user" | "group", "group_id"?, "password"?}`.
+`group_id` is required for group spaces. A `password` makes the space
+password-protected. `200`: `Space`.
+
+### `GET /api/v1/spaces`
+
+Spaces you can access. `200`: `{"spaces": [Space]}`.
+
+### `GET /api/v1/spaces/<_id>`
+
+`200`: `Space`.
+
+### `PUT /api/v1/spaces/<_id>`
+
+Body: `{"name"}`. `200`: `Space`.
+
+### `DELETE /api/v1/spaces/<_id>`
+
+Deletes the space and its files. `200`: `{"message"}`.
+
+### `GET /api/v1/spaces/<_id>/access`
+
+`200`: `{"access": [{"space_id", "grantee_type", "grantee_id", "permission",
+"granted_at", "grantee_name"}]}`.
+
+### `POST /api/v1/spaces/<_id>/access/user`
+
+Body: `{"username", "permission"}`. `200`: the access entry.
+
+### `POST /api/v1/spaces/<_id>/access/group`
+
+Body: `{"group_id", "permission"}`. `200`: the access entry.
+
+### `PUT /api/v1/spaces/<_id>/access/<grantee_type>/<grantee_id>`
+
+Body: `{"permission"}`. `200`: the access entry.
+
+### `DELETE /api/v1/spaces/<_id>/access/<grantee_type>/<grantee_id>`
+
+`200`: `{"message"}`.
+
+### `GET /api/v1/spaces/<_id>/lock-state`
+
+`200`: `{"encryption_mode", "state"}`, where `state` is `open`,
+`needs_password`, `account_locked` or `waiting_for_key`.
+
+### `POST /api/v1/spaces/<_id>/unlock`
+
+Body: `{"password"}`. `200`: `{"message"}`. Errors: `bad_passphrase`,
+`rate_limited`.
+
+### `POST /api/v1/spaces/<_id>/lock`
+
+`200`: `{"message"}`.
+
+### `PUT /api/v1/spaces/<_id>/protection`
+
+Space admins only. Body: `{"mode": "server" | "members" | "password",
+"password"?}`. `200`: the new lock state (as `lock-state`).
+
+### Space files
+
+These work like the [personal library](#personal-library) routes, with the same
+bodies and responses, under `/api/v1/spaces/<_id>/files/`.
+
+### `GET /api/v1/spaces/<_id>/files/list?<path>&<integrity>`
+### `POST /api/v1/spaces/<_id>/files/mkdir`
+### `POST /api/v1/spaces/<_id>/files/upload?<path>&<verify>`
+### `GET /api/v1/spaces/<_id>/files/download?<path>`
+### `GET /api/v1/spaces/<_id>/files/zip?<path>`
+### `DELETE /api/v1/spaces/<_id>/files/delete?<path>&<permanent>`
+### `POST /api/v1/spaces/<_id>/files/rename`
+### `GET /api/v1/spaces/<_id>/files/info?<path>&<integrity>`
+### `GET /api/v1/spaces/<_id>/files/usage?<path>`
+### `POST /api/v1/spaces/<_id>/files/chunked/init`
+### `PUT /api/v1/spaces/<_id>/files/chunked/upload/<upload_id>/<chunk_index>`
+### `POST /api/v1/spaces/<_id>/files/chunked/complete`
+### `GET /api/v1/spaces/<_id>/files/chunked/progress?<upload_id>`
+### `DELETE /api/v1/spaces/<_id>/files/chunked/cancel?<upload_id>`
+### `GET /api/v1/spaces/<_id>/files/chunked/download/init?<path>`
+### `GET /api/v1/spaces/<_id>/files/chunked/download/chunk?<token>&<index>`
+
+### Space trash
+
+Same as the library trash.
+
+### `GET /api/v1/spaces/<_id>/trash`
+### `POST /api/v1/spaces/<_id>/trash/<id>/restore`
+### `DELETE /api/v1/spaces/<_id>/trash/<id>`
+### `DELETE /api/v1/spaces/<_id>/trash`

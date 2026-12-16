@@ -1,3 +1,4 @@
+mod api_docs;
 mod backups;
 mod chunked_transfers;
 mod encryption;
