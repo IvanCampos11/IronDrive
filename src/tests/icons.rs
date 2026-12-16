@@ -48,7 +48,8 @@ fn walk(dir: &Path, out: &mut BTreeSet<String>) {
 fn template_icons_are_in_the_font_subset() {
     let mut used = BTreeSet::new();
     walk(Path::new("templates"), &mut used);
-    let missing: Vec<_> = used.difference(&subset()).collect();
+    let subset = subset();
+    let missing: Vec<_> = used.difference(&subset).collect();
     assert!(
         missing.is_empty(),
         "icons missing from ICONS in scripts/fetch-fonts.sh (add them and re-run it): {missing:?}"
