@@ -1,8 +1,8 @@
 use argon2::{
-    password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    password_hash::{phc::PasswordHash, PasswordHasher, PasswordVerifier},
     Algorithm, Argon2, Params, Version,
 };
-use rand::Rng;
+use rand::RngExt;
 use std::time::Duration;
 
 /// Argon2id hasher with pinned params (19 MiB, 2 iterations, 1 lane).
@@ -21,11 +21,12 @@ fn argon2_hasher() -> Argon2<'static> {
 /// Hash a password with Argon2id. Returns the PHC-formatted hash string.
 /// Call from `spawn_blocking`.
 pub fn hash_password(password: &str) -> Result<String, String> {
-    let salt = SaltString::generate(&mut OsRng);
+    let mut salt = [0u8; 16];
+    crate::utils::rng::fill(&mut salt);
     let argon2 = argon2_hasher();
 
     let password_hash = argon2
-        .hash_password(password.as_bytes(), &salt)
+        .hash_password_with_salt(password.as_bytes(), &salt)
         .map_err(|e| format!("Failed to hash password: {e}"))?;
 
     Ok(password_hash.to_string())
@@ -43,7 +44,7 @@ pub fn verify_password(password: &str, hash: &str) -> Result<bool, String> {
 
     match argon2.verify_password(password.as_bytes(), &parsed_hash) {
         Ok(()) => Ok(true),
-        Err(argon2::password_hash::Error::Password) => Ok(false),
+        Err(argon2::password_hash::Error::PasswordInvalid) => Ok(false),
         Err(e) => Err(format!("Password verification failed: {e}")),
     }
 }
@@ -55,7 +56,7 @@ pub async fn timing_safe_delay() {
     const BASE_MS: u64 = 200;
     const JITTER_MS: u64 = 50;
 
-    let jitter = rand::thread_rng().gen_range(0..=(JITTER_MS * 2));
+    let jitter = rand::rng().random_range(0..=(JITTER_MS * 2));
     let delay = Duration::from_millis(BASE_MS - JITTER_MS + jitter);
     tokio::time::sleep(delay).await;
 }
@@ -116,6 +117,15 @@ mod tests {
         // Allowed at the crypto layer; service layer enforces minimum length.
         let hash = hash_password("").unwrap();
         assert!(verify_password("", &hash).unwrap());
+    }
+
+    /// A hash produced by the previous argon2 release (0.5) with the
+    /// production parameters. Stored hashes must keep verifying.
+    #[test]
+    fn verify_hash_from_previous_release() {
+        let stored = "$argon2id$v=19$m=19456,t=2,p=1$BwcHBwcHBwcHBwcHBwcHBw$eZ8SueF3EIJEgtgpg1rLafWpNVv3dMTwc0KCOxG5CSg";
+        assert!(verify_password("correct horse battery staple", stored).unwrap());
+        assert!(!verify_password("correct horse battery stapler", stored).unwrap());
     }
 
     #[test]

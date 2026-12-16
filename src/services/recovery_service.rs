@@ -18,7 +18,7 @@
 //! never learns the new password; the code only lets the holder choose one.
 
 use chrono::{Duration, Utc};
-use rand::Rng;
+use rand::RngExt;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -70,11 +70,11 @@ fn hash_code(code: &str) -> String {
 }
 
 fn generate_code() -> String {
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     (0..CODE_GROUPS)
         .map(|_| {
             (0..CODE_GROUP_LEN)
-                .map(|_| CODE_ALPHABET[rng.gen_range(0..CODE_ALPHABET.len())] as char)
+                .map(|_| CODE_ALPHABET[rng.random_range(0..CODE_ALPHABET.len())] as char)
                 .collect::<String>()
         })
         .collect::<Vec<_>>()
@@ -284,10 +284,13 @@ pub async fn notices_for(
             ""
         }
     );
-    Ok(sqlx::query_as::<_, SecurityNotice>(&sql)
-        .bind(user_id)
-        .fetch_all(pool)
-        .await?)
+    // Only a fixed filter clause is interpolated; values are bound.
+    Ok(
+        sqlx::query_as::<_, SecurityNotice>(sqlx::AssertSqlSafe(sql))
+            .bind(user_id)
+            .fetch_all(pool)
+            .await?,
+    )
 }
 
 /// Mark a notice as seen. Only its owner can.

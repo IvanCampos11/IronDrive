@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine;
 use chrono::{Duration, Utc};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use tokio::io::AsyncWriteExt;
@@ -739,6 +739,16 @@ mod token_binding_tests {
             secure_cookies: false,
             trash_retention_days: 30,
         }
+    }
+
+    /// HMAC-SHA256 output must not change across upgrades, or download
+    /// links issued just before a restart would stop working.
+    #[test]
+    fn kat_sign_payload() {
+        assert_eq!(
+            sign_payload(&[0x42; 32], "eyJ2IjoiMSJ9").unwrap(),
+            "e1fb07268ad192710be81833b8456848ab96f914647b1672f7b54292368cf812"
+        );
     }
 
     fn token_for(cfg: &AppConfig, uid: &str, target: &str, kind: TargetKind) -> String {

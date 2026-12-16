@@ -2,8 +2,6 @@ use std::env;
 use std::fs;
 use std::path::Path;
 
-use rand::RngCore;
-
 /// Application configuration loaded from environment variables.
 #[derive(Clone)]
 #[allow(dead_code)]
@@ -194,7 +192,7 @@ fn resolve_secret_key(data_dir: &str) -> String {
 fn generate_secret_key() -> String {
     use base64::Engine;
     let mut bytes = [0u8; 32];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    crate::utils::rng::fill(&mut bytes);
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
@@ -285,6 +283,36 @@ pub fn parse_size(s: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Subkeys must not change across dependency upgrades: they sign
+    /// download tokens and Rocket's private cookies.
+    #[test]
+    fn kat_derive_subkey() {
+        let config = AppConfig {
+            secret_key: "test-secret-key".into(),
+            data_dir: String::new(),
+            db_dir: String::new(),
+            default_quota_bytes: 0,
+            max_upload_bytes: 0,
+            session_expiry_hours: 0,
+            chunk_size_bytes: 0,
+            chunk_upload_expiry_hours: 0,
+            max_parallel_chunks: 0,
+            integrity_scan_enabled: false,
+            integrity_scan_interval_hours: 0,
+            registration_enabled: false,
+            secure_cookies: false,
+            trash_retention_days: 0,
+        };
+        assert_eq!(
+            hex::encode(config.download_token_key()),
+            "be872f7567ac2354845bae2db8a244eabb663092e4acc932efdd7bf4b1fee422"
+        );
+        assert_eq!(
+            hex::encode(config.derive_subkey("rocket-cookie-secret")),
+            "2acc5c3314f50dfe97e3a0487246be1c4ba7de49d7980d25f1ac005d492e0b2e"
+        );
+    }
 
     #[test]
     fn parse_size_plain_bytes() {
