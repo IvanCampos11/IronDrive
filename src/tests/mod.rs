@@ -2,6 +2,7 @@ mod backups;
 mod chunked_transfers;
 mod encryption;
 mod groups;
+mod icons;
 mod integrity;
 mod library_fs;
 mod page_routes;

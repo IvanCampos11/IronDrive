@@ -22,6 +22,7 @@ ICONS=(
   warning
   delete_forever restore_from_trash
   hourglass_top lock_open lock_reset password
+  backup
 )
 NAMES=$(printf '%s\n' "${ICONS[@]}" | sort -u | paste -sd, -)
 
