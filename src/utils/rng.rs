@@ -14,3 +14,38 @@ pub fn os_rng() -> UnwrapErr<SysRng> {
 pub fn fill(buf: &mut [u8]) {
     os_rng().fill_bytes(buf);
 }
+
+/// `N` bytes from the OS CSPRNG.
+pub fn random_array<const N: usize>() -> [u8; N] {
+    let mut buf = [0u8; N];
+    fill(&mut buf);
+    buf
+}
+
+/// `len` bytes from the OS CSPRNG.
+pub fn random_vec(len: usize) -> Vec<u8> {
+    let mut buf = vec![0u8; len];
+    fill(&mut buf);
+    buf
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn random_array_has_requested_size_and_varies() {
+        let a: [u8; 32] = random_array();
+        let b: [u8; 32] = random_array();
+        assert_ne!(a, b);
+        assert_ne!(a, [0u8; 32]);
+    }
+
+    #[test]
+    fn random_vec_has_requested_len() {
+        assert_eq!(random_vec(0).len(), 0);
+        let v = random_vec(1000);
+        assert_eq!(v.len(), 1000);
+        assert!(v.iter().any(|&b| b != 0));
+    }
+}

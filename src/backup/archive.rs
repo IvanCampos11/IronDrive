@@ -116,8 +116,7 @@ pub fn encrypt_file(src: &Path, dest: &Path, keys: &ArchiveKeys) -> Result<(), A
     crate::utils::rng::fill(archive_key.as_mut());
     let wrapped =
         aes_gcm_wrap(&kek, &archive_key).map_err(|e| ArchiveError::Crypto(e.to_string()))?;
-    let mut nonce = [0u8; STREAM_NONCE_LEN];
-    crate::utils::rng::fill(&mut nonce);
+    let nonce: [u8; STREAM_NONCE_LEN] = crate::utils::rng::random_array();
 
     let mut header = Vec::with_capacity(7 + salt.len() + WRAPPED_LEN + STREAM_NONCE_LEN);
     header.extend_from_slice(MAGIC);

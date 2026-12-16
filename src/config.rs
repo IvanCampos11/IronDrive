@@ -217,8 +217,7 @@ fn existing_secret_key(data_dir: &str) -> Option<String> {
 /// Generate a random 32-byte key, returned as base64.
 fn generate_secret_key() -> String {
     use base64::Engine;
-    let mut bytes = [0u8; 32];
-    crate::utils::rng::fill(&mut bytes);
+    let bytes: [u8; 32] = crate::utils::rng::random_array();
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
