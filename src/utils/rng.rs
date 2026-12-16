@@ -23,6 +23,7 @@ pub fn random_array<const N: usize>() -> [u8; N] {
 }
 
 /// `len` bytes from the OS CSPRNG.
+#[cfg(test)]
 pub fn random_vec(len: usize) -> Vec<u8> {
     let mut buf = vec![0u8; len];
     fill(&mut buf);
