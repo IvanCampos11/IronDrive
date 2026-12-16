@@ -842,7 +842,10 @@ async fn migration_010_dedupes_open_events_and_blocks_new_duplicates() {
     }
 
     let sql = std::fs::read_to_string("migrations/010_dedupe_integrity_events.sql").unwrap();
-    sqlx::raw_sql(&sql).execute(&pool).await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let mut open: Vec<(String,)> =
         sqlx::query_as("SELECT id FROM integrity_events WHERE acknowledged = 0")
