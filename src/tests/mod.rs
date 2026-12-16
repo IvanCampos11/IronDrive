@@ -1,3 +1,4 @@
+mod backups;
 mod chunked_transfers;
 mod encryption;
 mod groups;

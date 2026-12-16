@@ -1,0 +1,187 @@
+//! `irondrive backup …` commands.
+//!
+//! They read the same environment (and `.env`) as the server, open the
+//! existing database without migrating it, and never create a secret key.
+//! Safe to run next to a running server (`docker exec <container> irondrive
+//! backup`): SQLite snapshots don't block it.
+
+use std::path::{Path, PathBuf};
+
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+use super::{archive, BackupConfig};
+use crate::config::AppConfig;
+use crate::db::DbPool;
+
+pub const USAGE: &str = "\
+Usage:
+  irondrive                          Start the server
+  irondrive backup                   Write an encrypted database backup to
+                                     IRONDRIVE_BACKUP_DIR now
+  irondrive backup <dir> [--with-files] [--with-secret-key]
+                                     Export a plain copy into a new or empty
+                                     folder: db/irondrive.db, and with
+                                     --with-files the encrypted files under
+                                     data/; --with-secret-key adds
+                                     data/.secret_key
+  irondrive backup decrypt <archive> <output.db>
+                                     Decrypt a backup archive (needs the key
+                                     it was made with) and check the result
+  irondrive help                     Show this help
+
+See docs/RESTORE.md.";
+
+/// Run a command-line invocation (`args` without the program name).
+/// Returns the process exit code.
+pub async fn main(args: &[String]) -> i32 {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let result = match args.as_slice() {
+        ["help" | "--help" | "-h"] => {
+            println!("{USAGE}");
+            return 0;
+        }
+        ["--version" | "-V"] => {
+            println!("irondrive {}", env!("CARGO_PKG_VERSION"));
+            return 0;
+        }
+        ["backup"] => backup_now().await,
+        ["backup", "decrypt", archive, output] => {
+            decrypt(Path::new(archive), Path::new(output)).await
+        }
+        ["backup", "decrypt", ..] => {
+            Err("usage: irondrive backup decrypt <archive> <output.db>".into())
+        }
+        ["backup", rest @ ..] => match parse_export(rest) {
+            Ok((dir, with_files, with_key)) => export(&dir, with_files, with_key).await,
+            Err(e) => Err(e),
+        },
+        _ => Err(format!("unknown command\n\n{USAGE}")),
+    };
+    match result {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("error: {e}");
+            1
+        }
+    }
+}
+
+fn parse_export(args: &[&str]) -> Result<(PathBuf, bool, bool), String> {
+    let (mut dir, mut with_files, mut with_key) = (None, false, false);
+    for arg in args {
+        match *arg {
+            "--with-files" => with_files = true,
+            "--with-secret-key" => with_key = true,
+            flag if flag.starts_with("--") => return Err(format!("unknown option {flag}")),
+            path if dir.is_none() => dir = Some(PathBuf::from(path)),
+            _ => return Err("only one folder can be given".into()),
+        }
+    }
+    let dir = dir.ok_or("give a folder to export to")?;
+    Ok((dir, with_files, with_key))
+}
+
+/// Open the existing database without creating or migrating it.
+async fn open_existing(app: &AppConfig) -> Result<DbPool, String> {
+    let path = Path::new(&app.db_dir).join("irondrive.db");
+    if !path.is_file() {
+        return Err(format!(
+            "no database at {} (set IRONDRIVE_DB_DIR)",
+            path.display()
+        ));
+    }
+    let options = SqliteConnectOptions::new()
+        .filename(&path)
+        .create_if_missing(false)
+        .busy_timeout(std::time::Duration::from_secs(10));
+    SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .map_err(|e| format!("could not open {}: {e}", path.display()))
+}
+
+async fn backup_now() -> Result<(), String> {
+    let app = AppConfig::from_env_without_generating();
+    let config = BackupConfig::from_env(&app);
+    let pool = open_existing(&app).await?;
+    let result = super::run(&pool, &app, &config).await;
+    pool.close().await;
+    let archive = result.map_err(|e| e.to_string())?;
+    println!(
+        "Wrote {} ({}), encrypted with {}.",
+        archive.path.display(),
+        crate::utils::format_bytes(archive.size_bytes),
+        config.archive_keys(&app).describe()
+    );
+    Ok(())
+}
+
+async fn export(dir: &Path, with_files: bool, with_key: bool) -> Result<(), String> {
+    let app = AppConfig::from_env_without_generating();
+    let pool = open_existing(&app).await?;
+    let result = super::export(&pool, &app, dir, with_files, with_key).await;
+    pool.close().await;
+    let report = result.map_err(|e| e.to_string())?;
+    println!("Database: {}", report.database.display());
+    match report.files {
+        Some(n) => println!(
+            "Files: {n} encrypted files under {}",
+            dir.join("data").display()
+        ),
+        None => println!(
+            "Files: not copied. Copy {}/libraries and {}/spaces separately, or use --with-files.",
+            app.data_dir, app.data_dir
+        ),
+    }
+    if report.secret_key {
+        println!(
+            "Secret key: {}. Anyone with this folder can read every server-tier file.",
+            dir.join("data/.secret_key").display()
+        );
+    } else {
+        println!("Secret key: not included. Keep IRONDRIVE_SECRET_KEY safe separately.");
+    }
+    Ok(())
+}
+
+async fn decrypt(archive_path: &Path, output: &Path) -> Result<(), String> {
+    if output.exists() {
+        return Err(format!("{} already exists", output.display()));
+    }
+    let app = AppConfig::from_env_without_generating();
+    let keys = BackupConfig::from_env(&app).archive_keys(&app);
+    let (src, dest) = (archive_path.to_path_buf(), output.to_path_buf());
+    tokio::task::spawn_blocking(move || archive::decrypt_file(&src, &dest, &keys))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    super::integrity_check(output)
+        .await
+        .map_err(|e| format!("decrypted, but {e}"))?;
+    println!(
+        "Decrypted to {}; SQLite integrity check passed. See docs/RESTORE.md for the next steps.",
+        output.display()
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_arguments() {
+        assert_eq!(
+            parse_export(&["out", "--with-files"]).unwrap(),
+            (PathBuf::from("out"), true, false)
+        );
+        assert_eq!(
+            parse_export(&["--with-secret-key", "out"]).unwrap(),
+            (PathBuf::from("out"), false, true)
+        );
+        assert!(parse_export(&[]).is_err());
+        assert!(parse_export(&["a", "b"]).is_err());
+        assert!(parse_export(&["a", "--everything"]).is_err());
+    }
+}

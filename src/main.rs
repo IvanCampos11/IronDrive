@@ -9,8 +9,10 @@ use rocket::serde::json::serde_json;
 use rocket_dyn_templates::{context, Template};
 use serde::Serialize;
 use sqlx::SqlitePool;
+use tracing_subscriber::fmt::writer::BoxMakeWriter;
 use tracing_subscriber::{fmt, EnvFilter};
 
+mod backup;
 mod config;
 mod db;
 mod errors;
@@ -44,11 +46,21 @@ async fn ensure_db_directory(db_dir: &str) {
     tracing::info!(dir = %db_dir, "Ensured database directory exists");
 }
 
-/// Open the DB pool and run pending migrations. Panics on failure.
-async fn init_database(db_url: &str) -> SqlitePool {
+/// Open the DB pool, back it up if migrations are pending, then run them.
+/// Panics on failure.
+async fn init_database(db_url: &str, backups: &backup::BackupConfig) -> SqlitePool {
     let pool = db::init_pool(db_url)
         .await
         .expect("Failed to initialize database pool");
+
+    if let Err(e) = backup::upgrade::backup_before_migrations(&pool, backups).await {
+        panic!(
+            "Could not back up the database before upgrading it: {e}. Nothing was migrated. \
+             Free some space or fix permissions on {}, or set {}=true to migrate without a backup.",
+            backups.dir.display(),
+            backup::upgrade::SKIP_ENV
+        );
+    }
 
     db::run_migrations(&pool)
         .await
@@ -58,16 +70,24 @@ async fn init_database(db_url: &str) -> SqlitePool {
     pool
 }
 
-#[rocket::launch]
-async fn rocket() -> _ {
+#[rocket::main]
+async fn main() {
     // dotenv_override so .env always wins over stale shell env vars.
     // Log the outcome so misconfigured working directories are immediately visible.
     let dotenv_result = dotenvy::dotenv_override();
+    let args: Vec<String> = std::env::args().skip(1).collect();
 
+    // Command-line tools log warnings only, to stderr, so their output stays readable.
+    let (default_filter, writer) = if args.is_empty() {
+        ("info", BoxMakeWriter::new(std::io::stdout))
+    } else {
+        ("warn", BoxMakeWriter::new(std::io::stderr))
+    };
     fmt()
         .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter)),
         )
+        .with_writer(writer)
         .init();
 
     match dotenv_result {
@@ -77,6 +97,17 @@ async fn rocket() -> _ {
         }
     }
 
+    if !args.is_empty() {
+        std::process::exit(backup::cli::main(&args).await);
+    }
+
+    if let Err(e) = rocket().launch().await {
+        tracing::error!(error = %e, "Server stopped with an error");
+        std::process::exit(1);
+    }
+}
+
+fn rocket() -> rocket::Rocket<rocket::Build> {
     let app_config = config::AppConfig::from_env();
     tracing::info!(
         data_dir = %app_config.data_dir,
@@ -86,8 +117,11 @@ async fn rocket() -> _ {
         "IronDrive starting up"
     );
 
+    let backup_config = backup::BackupConfig::from_env(&app_config);
+
     rocket::custom(rocket_figment(&app_config))
         .manage(app_config)
+        .manage(backup_config)
         .manage(services::rate_limit::RateLimiter::new())
         .attach(AdHoc::on_ignite("Database Setup", setup_database))
         .attach(templates_fairing())
@@ -368,7 +402,10 @@ async fn setup_database(rocket: rocket::Rocket<rocket::Build>) -> rocket::Rocket
     ensure_data_directories(&cfg.data_dir).await;
     ensure_db_directory(&cfg.db_dir).await;
 
-    let pool = init_database(&cfg.db_url()).await;
+    let backups = rocket
+        .state::<backup::BackupConfig>()
+        .expect("BackupConfig must be managed before Database Setup runs");
+    let pool = init_database(&cfg.db_url(), backups).await;
 
     let master_key = services::crypto_service::bootstrap_master_key(&pool, &cfg.secret_key)
         .await

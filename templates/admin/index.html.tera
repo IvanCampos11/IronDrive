@@ -26,6 +26,24 @@
     </section>
   </div>
 
+  {# Backups #}
+  <section class="section">
+    <div class="flex items-center gap-3 h-14 pl-5 pr-3">
+      <h2 class="section-title flex-1">Backups</h2>
+      <button type="button" class="btn-tonal btn-sm" id="admin-backup" {% if backup_running %}disabled{% endif %}>
+        <span class="ms">backup</span>{% if backup_running %}Backing up…{% else %}Back up now{% endif %}
+      </button>
+    </div>
+    <div class="border-t border-outline px-5 py-4">
+      <p class="flex items-center gap-2" data-backup-status>
+        {% if not last_backup %}<span class="ms text-muted">schedule</span><span>No backup yet.</span>
+        {% elif last_backup.ok %}<span class="ms ms-fill text-success">check_circle</span><span>Last backup <time datetime="{{ last_backup.at }}">{{ last_backup.at }}</time> · {{ last_backup.size }}</span>
+        {% else %}<span class="ms ms-fill text-danger">error</span><span>Last backup failed <time datetime="{{ last_backup.at }}">{{ last_backup.at }}</time> · {{ last_backup.detail }}</span>{% endif %}
+      </p>
+      <p class="mt-1 text-[13px] text-muted">The database and its wrapped keys, encrypted with <code class="font-mono text-xs">{{ backup_key }}</code>, written to <code class="font-mono text-xs">{{ backup_dir }}</code> ({{ backup_count }} there now{% if backup_keep == 0 %}, all kept{% else %}, newest {{ backup_keep }} kept{% endif %}). Files aren't included: back up the data folder separately (it's already encrypted).</p>
+    </div>
+  </section>
+
   {# Open alerts #}
   <section class="section">
     <div class="flex items-center gap-3 h-14 pl-5 pr-3">

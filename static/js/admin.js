@@ -1,4 +1,4 @@
-// IronDrive – admin.js: quota dialog, password reset codes and "scan now" on the admin page.
+// IronDrive – admin.js: quota dialog, password reset codes, "scan now" and "back up now" on the admin page.
 (function () {
   'use strict';
   var ID = window.IronDrive;
@@ -53,6 +53,25 @@
       }).catch(function (err) {
         ID.dialogError(resetDialog, err.message);
       }).then(function () { btn.disabled = false; });
+    });
+  }
+
+  var backup = document.getElementById('admin-backup');
+  if (backup) {
+    backup.addEventListener('click', function () {
+      backup.disabled = true;
+      var label = backup.lastChild.textContent;
+      backup.lastChild.textContent = 'Backing up\u2026';
+      ID.request('/admin/backup', { method: 'POST' }).then(function (res) {
+        ID.toast(res.message, res.ok ? undefined : { error: true });
+        var status = document.querySelector('[data-backup-status] span:last-child');
+        if (status) status.textContent = res.ok ? 'Last backup just now \u00b7 ' + res.message : res.message;
+      }).catch(function (err) {
+        ID.toast(err.message, { error: true });
+      }).then(function () {
+        backup.disabled = false;
+        backup.lastChild.textContent = label;
+      });
     });
   }
 

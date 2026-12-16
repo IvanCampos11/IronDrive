@@ -123,7 +123,10 @@ pub fn new_salt() -> Vec<u8> {
 
 /// Argon2id(password, salt) → 32-byte key. CPU- and memory-heavy: call from
 /// `spawn_blocking` (or use the async helpers below).
-fn derive_password_key(password: &str, salt: &[u8]) -> Result<Zeroizing<[u8; KEY_LEN]>, AppError> {
+pub(crate) fn derive_password_key(
+    password: &str,
+    salt: &[u8],
+) -> Result<Zeroizing<[u8; KEY_LEN]>, AppError> {
     let (version, random) = salt
         .split_first()
         .ok_or_else(|| AppError::Internal("Empty KDF salt".into()))?;

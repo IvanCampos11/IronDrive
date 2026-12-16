@@ -245,6 +245,15 @@ Notes:
 - Chunk cleanup: removes expired chunk uploads and staging directories.
 - Trash cleanup: permanently deletes items older than the retention period.
 
+### Backups
+
+`src/backup/`: `VACUUM INTO` snapshots of the database, encrypted into
+archives (`archive.rs`: random archive key wrapped by an HKDF subkey of
+`IRONDRIVE_SECRET_KEY` or an Argon2id key from `IRONDRIVE_BACKUP_PASSPHRASE`;
+STREAM-BE32 AES-256-GCM payload). `upgrade.rs` snapshots the database before
+pending migrations run. `cli.rs` holds the `irondrive backup` commands. See
+docs/RESTORE.md.
+
 ## 11) Security Model (Current)
 
 - Passwords: Argon2.

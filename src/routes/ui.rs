@@ -13,6 +13,7 @@ use rocket::{Route, State};
 use rocket_dyn_templates::{context, Template};
 use serde_json::{json, Value};
 
+use crate::backup::{self, BackupConfig};
 use crate::config::{parse_size, AppConfig};
 use crate::db::DbPool;
 use crate::errors::AppError;
@@ -477,11 +478,12 @@ fn require_admin(user: &User) -> Result<(), Status> {
     }
 }
 
-/// GET /admin — users, quotas, and integrity overview.
+/// GET /admin — users, quotas, backups and integrity overview.
 #[get("/admin")]
 pub async fn admin_page(
     pool: &State<DbPool>,
     config: &State<AppConfig>,
+    backups: &State<BackupConfig>,
     cookies: &CookieJar<'_>,
     user: SessionSetupComplete,
     flash: Option<rocket::request::FlashMessage<'_>>,
@@ -568,9 +570,24 @@ pub async fn admin_page(
         }));
     }
 
+    let last_backup = backup::last_status(pool).await.map(|b| {
+        json!({
+            "at": b.at.to_rfc3339(),
+            "ok": b.ok,
+            "detail": b.detail,
+            "size": b.size_bytes.map(format_bytes),
+        })
+    });
+
     Ok(Template::render(
         "admin/index",
         context! {
+            last_backup: last_backup,
+            backup_running: backup::is_running(),
+            backup_count: backup::list_archives(&backups.dir).await.map(|a| a.len()).unwrap_or(0),
+            backup_dir: backups.dir.display().to_string(),
+            backup_keep: backups.keep,
+            backup_key: backups.archive_keys(config).describe(),
             user: &user.0.username,
             csrf_token: ensure_csrf_token(cookies),
             current_path: "admin",
@@ -707,6 +724,32 @@ pub async fn admin_scan(
     ))
 }
 
+/// POST /admin/backup — XHR: take an encrypted database backup now.
+#[post("/admin/backup")]
+pub async fn admin_backup(
+    pool: &State<DbPool>,
+    config: &State<AppConfig>,
+    backups: &State<BackupConfig>,
+    _csrf: CsrfXhr,
+    user: SessionSetupComplete,
+) -> Result<Json<Value>, Status> {
+    require_admin(&user.0)?;
+    match backup::run(pool.inner(), config.inner(), backups.inner()).await {
+        Ok(archive) => Ok(Json(json!({
+            "ok": true,
+            "message": format!("Backed up ({}).", format_bytes(archive.size_bytes)),
+        }))),
+        Err(backup::BackupError::AlreadyRunning) => Ok(Json(json!({
+            "ok": false,
+            "message": "A backup is already running.",
+        }))),
+        Err(e) => Ok(Json(json!({
+            "ok": false,
+            "message": format!("Backup failed: {e}"),
+        }))),
+    }
+}
+
 /// GET /favicon.ico — browsers ask the site root regardless of <link> tags.
 #[get("/favicon.ico")]
 pub fn favicon() -> Redirect {
@@ -727,5 +770,6 @@ pub fn routes() -> Vec<Route> {
         admin_set_quota,
         admin_set_active,
         admin_scan,
+        admin_backup,
     ]
 }
