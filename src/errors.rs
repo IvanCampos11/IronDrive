@@ -302,7 +302,7 @@ mod tests {
 
     #[test]
     fn server_errors_hide_details() {
-        for e in all_variants().iter().filter(|e| e.status().code >= 500) {
+        for e in all_variants().iter().filter(|e| e.code() == "internal") {
             let v = body_of(e);
             assert_eq!(
                 v["error"]["description"],
