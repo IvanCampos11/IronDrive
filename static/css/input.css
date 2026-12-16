@@ -19,7 +19,7 @@
   font-weight: 400;
   /* block: never flash ligature names like "folder" as text */
   font-display: block;
-  src: url("/static/fonts/material-symbols-rounded.woff2?v=2255747ade") format("woff2");
+  src: url("/static/fonts/material-symbols-rounded.woff2?v=fce41de35a") format("woff2");
 }
 
 /* ---------------------------------------------------------------------------

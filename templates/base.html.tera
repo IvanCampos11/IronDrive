@@ -13,7 +13,7 @@
   <meta name="theme-color" content="#151210" media="(prefers-color-scheme: dark)">
   <meta name="application-name" content="IronDrive">
   <meta name="apple-mobile-web-app-title" content="IronDrive">
-  <link rel="preload" href="/static/fonts/material-symbols-rounded.woff2?v=2255747ade" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/static/fonts/material-symbols-rounded.woff2?v=fce41de35a" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/css/style.css?v={{ asset_v() }}">
   <script src="/static/js/theme.js?v={{ asset_v() }}"></script>
   <script src="/static/vendor/htmx.min.js?v=2.0.4" defer></script>
