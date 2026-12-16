@@ -144,7 +144,8 @@ pub async fn run_migrations(pool: &DbPool) -> Result<(), sqlx::Error> {
 
         info!(file = %migration.filename, "Applying migration");
 
-        sqlx::raw_sql(&migration.sql)
+        // Migration files ship with the server; their SQL is trusted.
+        sqlx::raw_sql(sqlx::AssertSqlSafe(migration.sql.as_str()))
             .execute(pool)
             .await
             .map_err(|e| {

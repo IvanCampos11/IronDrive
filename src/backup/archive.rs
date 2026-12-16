@@ -29,8 +29,6 @@ use std::path::Path;
 use aes_gcm::aead::generic_array::GenericArray;
 use aes_gcm::aead::stream::{DecryptorBE32, EncryptorBE32};
 use aes_gcm::{Aes256Gcm, Key};
-use rand::rngs::OsRng;
-use rand::RngCore;
 use zeroize::Zeroizing;
 
 use crate::config::AppConfig;
@@ -115,11 +113,11 @@ pub fn encrypt_file(src: &Path, dest: &Path, keys: &ArchiveKeys) -> Result<(), A
     };
 
     let mut archive_key = Zeroizing::new([0u8; KEY_LEN]);
-    OsRng.fill_bytes(archive_key.as_mut());
+    crate::utils::rng::fill(archive_key.as_mut());
     let wrapped =
         aes_gcm_wrap(&kek, &archive_key).map_err(|e| ArchiveError::Crypto(e.to_string()))?;
     let mut nonce = [0u8; STREAM_NONCE_LEN];
-    OsRng.fill_bytes(&mut nonce);
+    crate::utils::rng::fill(&mut nonce);
 
     let mut header = Vec::with_capacity(7 + salt.len() + WRAPPED_LEN + STREAM_NONCE_LEN);
     header.extend_from_slice(MAGIC);

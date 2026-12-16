@@ -6,21 +6,21 @@ license = "AGPL-3.0-only"
 
 [dependencies]
 # Web framework
-rocket = { version = "0.5.1", features = ["json", "secrets"] }
+rocket = { version = "0.5.1", default-features = false, features = ["json", "secrets"] }  # no HTTP/2 (TLS terminates at the proxy)
 rocket_dyn_templates = { version = "0.2.0", features = ["tera"] }
 
 # Database
-sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "migrate", "chrono", "uuid"] }
+sqlx = { version = "0.9", features = ["runtime-tokio", "sqlite", "migrate", "chrono", "uuid"] }
 
 # Auth & crypto
-argon2 = "0.5"                   # Password hashing + key derivation
+argon2 = "0.6"                   # Password hashing + key derivation
 aes-gcm = { version = "0.10", features = ["stream"] }  # AES-256-GCM file encryption + key wrapping
-sha2 = "0.10"                    # SHA-256 checksums for data integrity
-hmac = "0.12"                    # HMAC-SHA256 signing for download tokens
-hkdf = "0.12"                    # Derive purpose-specific subkeys from IRONDRIVE_SECRET_KEY
-x25519-dalek = { version = "2", features = ["static_secrets", "zeroize"] }  # Per-user key pairs for sharing space keys
+sha2 = "0.11"                    # SHA-256 checksums for data integrity
+hmac = "0.13"                    # HMAC-SHA256 signing for download tokens
+hkdf = "0.13"                    # Derive purpose-specific subkeys from IRONDRIVE_SECRET_KEY
+x25519-dalek = { version = "3", features = ["static_secrets", "zeroize"] }  # Per-user key pairs for sharing space keys
 hex = "0.4"                      # Hex encoding for token hashes
-rand = "0.8"                     # Secure random generation
+rand = "0.10"                    # Secure random generation
 base64 = "0.22"                  # Base64 encoding for key material
 
 # Serialization

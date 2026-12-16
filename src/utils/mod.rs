@@ -1,6 +1,7 @@
 pub mod crypto;
 pub mod mime;
 pub mod path_safety;
+pub mod rng;
 
 /// Format a byte count as a human-readable string using binary units (e.g. "50 GiB", "8 MiB").
 pub fn format_bytes(bytes: u64) -> String {

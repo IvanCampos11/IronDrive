@@ -14,8 +14,6 @@
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use hkdf::Hkdf;
-use rand::rngs::OsRng;
-use rand::RngCore;
 use sha2::Sha256;
 use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
@@ -46,7 +44,7 @@ pub struct UserSecret([u8; KEY_LEN]);
 impl UserSecret {
     pub fn generate() -> Self {
         let mut bytes = [0u8; KEY_LEN];
-        OsRng.fill_bytes(&mut bytes);
+        crate::utils::rng::fill(&mut bytes);
         Self(bytes)
     }
 
@@ -85,7 +83,7 @@ fn public_key_from(bytes: &[u8]) -> Result<PublicKey, AppError> {
 /// Output: ephemeral public key (32) ‖ nonce ‖ ciphertext ‖ tag.
 pub fn seal(recipient_public: &[u8], key: &[u8; KEY_LEN]) -> Result<Vec<u8>, AppError> {
     let recipient = public_key_from(recipient_public)?;
-    let eph = StaticSecret::random_from_rng(OsRng);
+    let eph = StaticSecret::random_from_rng(&mut crate::utils::rng::os_rng());
     let eph_pub = PublicKey::from(&eph);
     let shared = eph.diffie_hellman(&recipient);
     if !shared.was_contributory() {
@@ -119,7 +117,7 @@ pub fn open(secret: &UserSecret, sealed: &[u8]) -> Result<Zeroizing<[u8; KEY_LEN
 /// A fresh salt for [`wrap_with_password`], tagged with the KDF version.
 pub fn new_salt() -> Vec<u8> {
     let mut salt = vec![KDF_V1; 1 + SALT_RANDOM_LEN];
-    OsRng.fill_bytes(&mut salt[1..]);
+    crate::utils::rng::fill(&mut salt[1..]);
     salt
 }
 
@@ -136,11 +134,19 @@ pub(crate) fn derive_password_key(
         KDF_V1 => KDF_V1_PARAMS,
         v => return Err(AppError::Internal(format!("Unknown KDF version {v}"))),
     };
+    argon2id_key((m, t, p), password, random)
+}
+
+fn argon2id_key(
+    (m, t, p): (u32, u32, u32),
+    password: &str,
+    salt: &[u8],
+) -> Result<Zeroizing<[u8; KEY_LEN]>, AppError> {
     let params = Params::new(m, t, p, Some(KEY_LEN))
         .map_err(|e| AppError::Internal(format!("Bad KDF params: {e}")))?;
     let mut out = Zeroizing::new([0u8; KEY_LEN]);
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
-        .hash_password_into(password.as_bytes(), random, out.as_mut())
+        .hash_password_into(password.as_bytes(), salt, out.as_mut())
         .map_err(|e| AppError::Internal(format!("Key derivation failed: {e}")))?;
     Ok(out)
 }
@@ -193,7 +199,7 @@ mod tests {
 
     fn random_key() -> [u8; KEY_LEN] {
         let mut k = [0u8; KEY_LEN];
-        OsRng.fill_bytes(&mut k);
+        crate::utils::rng::fill(&mut k);
         k
     }
 
@@ -268,5 +274,58 @@ mod tests {
         let mut salt = new_salt();
         salt[0] = 99;
         assert!(derive_password_key("x", &salt).is_err());
+    }
+
+    // Known-answer tests. The expected values were produced by the previous
+    // crate versions (argon2 0.5, hkdf 0.12, x25519-dalek 2, aes-gcm 0.10);
+    // keys sealed or wrapped before an upgrade must still open after it.
+
+    fn unhex<const N: usize>(s: &str) -> [u8; N] {
+        hex::decode(s).unwrap().try_into().unwrap()
+    }
+
+    #[test]
+    fn kat_argon2id_production_params() {
+        let salt: Vec<u8> = (0u8..16).collect();
+        let key = argon2id_key((64 * 1024, 3, 1), "space password", &salt).unwrap();
+        assert_eq!(
+            hex::encode(*key),
+            "948962f9a91ae801b7e0bc48bb15a585e17d8b76ae02357e6bf11482c1f58c65"
+        );
+    }
+
+    #[test]
+    fn kat_x25519_public_key() {
+        let alice = UserSecret::from_bytes([0x11; KEY_LEN]);
+        assert_eq!(
+            hex::encode(alice.public_key()),
+            "7b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13"
+        );
+    }
+
+    #[test]
+    fn kat_open_previously_sealed_key() {
+        let alice = UserSecret::from_bytes([0x11; KEY_LEN]);
+        let sealed: [u8; SEALED_LEN] = unhex(
+            "0faa684ed28867b97f4a6a2dee5df8ce974e76b7018e3f22a1c4cf2678570f20\
+             444444444444444444444444\
+             6f79fdb368a69598ee46e8f041166e17aa4408b7d65e84a593fcfe73d2e651ae\
+             a9f38750c0e16b8c7d40d9cfefc9e1f0",
+        );
+        assert_eq!(*open(&alice, &sealed).unwrap(), [0x33; KEY_LEN]);
+    }
+
+    #[tokio::test]
+    async fn kat_unwrap_previously_password_wrapped_key() {
+        let salt = hex::decode("01000102030405060708090a0b0c0d0e0f").unwrap();
+        let wrapped: [u8; WRAPPED_LEN] = unhex(
+            "555555555555555555555555\
+             4331d4de058281ff7f715e99d1062320a7cc2eeab22a4a15ae91f0cd83d765c2\
+             03baeeab5c12a126a3c5239044b18581",
+        );
+        let key = unwrap_with_password("space password", &salt, &wrapped)
+            .await
+            .unwrap();
+        assert_eq!(*key, [0x33; KEY_LEN]);
     }
 }
