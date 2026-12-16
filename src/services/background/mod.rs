@@ -1,10 +1,12 @@
 mod chunk_cleanup;
 mod integrity_scan;
+mod scheduled_backup;
 mod session_cleanup;
 mod trash_cleanup;
 
 use sqlx::SqlitePool;
 
+use crate::backup::BackupConfig;
 use crate::config::AppConfig;
 use crate::services::unlock_state::UnlockState;
 
@@ -20,7 +22,12 @@ impl BackgroundRunner {
     /// `unlock_state` is cloned from Rocket managed state — because
     /// `UnlockState` uses `Arc<DashMap>` internally, the clone shares
     /// the same live key store as the request handlers.
-    pub fn start(pool: SqlitePool, config: AppConfig, unlock_state: UnlockState) {
+    pub fn start(
+        pool: SqlitePool,
+        config: AppConfig,
+        backups: BackupConfig,
+        unlock_state: UnlockState,
+    ) {
         tokio::spawn(session_cleanup::session_cleanup_loop(
             pool.clone(),
             unlock_state.clone(),
@@ -35,6 +42,12 @@ impl BackgroundRunner {
         tokio::spawn(chunk_cleanup::chunk_cleanup_loop(
             pool.clone(),
             config.clone(),
+        ));
+
+        tokio::spawn(scheduled_backup::scheduled_backup_loop(
+            pool.clone(),
+            config.clone(),
+            backups,
         ));
 
         tokio::spawn(trash_cleanup::trash_cleanup_loop(pool, config));

@@ -42,6 +42,8 @@ zeroize = { version = "1.8.2", features = ["zeroize_derive"] }
 bytes = "1"                      # Byte buffers for streamed responses
 tokio-util = { version = "0.7", features = ["io"] }  # Stream <-> AsyncRead adapters
 async_zip = { version = "0.0.19", default-features = false, features = ["tokio"] }  # Streaming folder downloads
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }  # Off-site backups to S3-compatible buckets
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }  # TLS for ureq, with ring as the crypto provider
 
 [dev-dependencies]
 tempfile = "3"

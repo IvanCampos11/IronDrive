@@ -576,6 +576,7 @@ pub async fn admin_page(
             "ok": b.ok,
             "detail": b.detail,
             "size": b.size_bytes.map(format_bytes),
+            "offsite": b.offsite.map(|o| json!({ "ok": o.ok, "detail": o.detail })),
         })
     });
 
@@ -588,6 +589,8 @@ pub async fn admin_page(
             backup_dir: backups.dir.display().to_string(),
             backup_keep: backups.keep,
             backup_key: backups.archive_keys(config).describe(),
+            backup_interval_hours: backups.interval_hours,
+            backup_offsite: backups.s3.as_ref().map(|s| s.describe()),
             user: &user.0.username,
             csrf_token: ensure_csrf_token(cookies),
             current_path: "admin",
@@ -735,10 +738,23 @@ pub async fn admin_backup(
 ) -> Result<Json<Value>, Status> {
     require_admin(&user.0)?;
     match backup::run(pool.inner(), config.inner(), backups.inner()).await {
-        Ok(archive) => Ok(Json(json!({
-            "ok": true,
-            "message": format!("Backed up ({}).", format_bytes(archive.size_bytes)),
-        }))),
+        Ok(archive) => {
+            let size = format_bytes(archive.size_bytes);
+            let (ok, message) = match &archive.offsite {
+                Some(o) if !o.ok => (
+                    false,
+                    format!("Backed up ({size}), but the off-site {}.", o.detail),
+                ),
+                Some(o) => (
+                    true,
+                    format!("Backed up ({size}) and copied to {}.", o.detail),
+                ),
+                None => (true, format!("Backed up ({size}).")),
+            };
+            Ok(Json(
+                json!({ "ok": ok, "message": message, "offsite": archive.offsite }),
+            ))
+        }
         Err(backup::BackupError::AlreadyRunning) => Ok(Json(json!({
             "ok": false,
             "message": "A backup is already running.",

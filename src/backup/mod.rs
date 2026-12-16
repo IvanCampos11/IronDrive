@@ -2,8 +2,11 @@
 //!
 //! - [`run`]: snapshot the database (`VACUUM INTO`), check the snapshot with
 //!   `PRAGMA integrity_check`, encrypt it into
-//!   `<backup dir>/irondrive-YYYYMMDD-HHMMSS.db.enc` and keep the newest
-//!   `IRONDRIVE_BACKUP_KEEP`. Used by the admin page and `irondrive backup`.
+//!   `<backup dir>/irondrive-YYYYMMDD-HHMMSS.db.enc`, copy it to the
+//!   configured S3 bucket ([`s3`]), and keep the newest
+//!   `IRONDRIVE_BACKUP_KEEP` in both places. Runs every
+//!   `IRONDRIVE_BACKUP_INTERVAL_HOURS` ([`schedule`]), from the admin page
+//!   and from `irondrive backup`.
 //! - [`export`]: `irondrive backup <dir>`, a plain copy laid out like the
 //!   server's volumes (`db/irondrive.db`, optionally `data/`).
 //! - [`upgrade`]: a plain snapshot before new migrations run.
@@ -16,6 +19,8 @@
 
 pub mod archive;
 pub mod cli;
+pub mod s3;
+pub mod schedule;
 pub mod upgrade;
 
 use std::path::{Path, PathBuf};
@@ -34,6 +39,8 @@ use archive::ArchiveKeys;
 const ARCHIVE_PREFIX: &str = "irondrive-";
 const ARCHIVE_SUFFIX: &str = ".db.enc";
 const STATUS_KEY: &str = "backup_status";
+/// Longest schedule accepted: a year.
+const MAX_INTERVAL_HOURS: u64 = 24 * 366;
 
 /// Backup settings, from `IRONDRIVE_BACKUP_*` environment variables.
 #[derive(Clone)]
@@ -44,6 +51,10 @@ pub struct BackupConfig {
     pub keep: usize,
     /// Encrypt archives with this instead of the server secret key.
     pub passphrase: Option<String>,
+    /// Hours between scheduled backups; 0 turns the schedule off.
+    pub interval_hours: u64,
+    /// Bucket that receives a copy of every archive.
+    pub s3: Option<s3::S3Config>,
 }
 
 impl std::fmt::Debug for BackupConfig {
@@ -55,33 +66,71 @@ impl std::fmt::Debug for BackupConfig {
                 "passphrase",
                 &self.passphrase.as_ref().map(|_| "<redacted>"),
             )
+            .field("interval_hours", &self.interval_hours)
+            .field("s3", &self.s3)
             .finish()
     }
 }
 
 impl BackupConfig {
+    /// Read the settings from the environment. Panics with a message naming
+    /// the variable when one is invalid, like the rest of the configuration.
     pub fn from_env(app: &AppConfig) -> Self {
+        let passphrase = std::env::var("IRONDRIVE_BACKUP_PASSPHRASE")
+            .ok()
+            .filter(|p| !p.is_empty());
         let var = |key: &str| {
+            if key == "IRONDRIVE_BACKUP_PASSPHRASE" {
+                // Used as given: leading or trailing spaces are part of it.
+                return passphrase.clone();
+            }
             std::env::var(key)
                 .ok()
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty())
         };
-        let parse = |key: &str, default: usize| match var(key) {
-            Some(v) => v
-                .parse()
-                .unwrap_or_else(|e| panic!("{key} is set but could not be parsed: {e}")),
-            None => default,
-        };
-        Self {
+        Self::from_vars(app, var).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// Read the settings through `var` (trimmed, empty as unset).
+    pub fn from_vars(
+        app: &AppConfig,
+        var: impl Fn(&str) -> Option<String>,
+    ) -> Result<Self, String> {
+        fn parse<T: std::str::FromStr>(
+            value: Option<String>,
+            key: &str,
+            default: T,
+        ) -> Result<T, String>
+        where
+            T::Err: std::fmt::Display,
+        {
+            match value {
+                Some(v) => v
+                    .parse()
+                    .map_err(|e| format!("{key} is set but could not be parsed: {e}")),
+                None => Ok(default),
+            }
+        }
+        let interval_hours = parse(
+            var("IRONDRIVE_BACKUP_INTERVAL_HOURS"),
+            "IRONDRIVE_BACKUP_INTERVAL_HOURS",
+            24,
+        )?;
+        if interval_hours > MAX_INTERVAL_HOURS {
+            return Err(format!(
+                "IRONDRIVE_BACKUP_INTERVAL_HOURS can be at most {MAX_INTERVAL_HOURS} (0 turns scheduled backups off)"
+            ));
+        }
+        Ok(Self {
             dir: var("IRONDRIVE_BACKUP_DIR")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| Path::new(&app.db_dir).join("backups")),
-            keep: parse("IRONDRIVE_BACKUP_KEEP", 7),
-            passphrase: std::env::var("IRONDRIVE_BACKUP_PASSPHRASE")
-                .ok()
-                .filter(|p| !p.is_empty()),
-        }
+            keep: parse(var("IRONDRIVE_BACKUP_KEEP"), "IRONDRIVE_BACKUP_KEEP", 7)?,
+            passphrase: var("IRONDRIVE_BACKUP_PASSPHRASE"),
+            interval_hours,
+            s3: s3::S3Config::from_vars(&var)?,
+        })
     }
 
     #[cfg(test)]
@@ -90,6 +139,8 @@ impl BackupConfig {
             dir,
             keep: 7,
             passphrase: None,
+            interval_hours: 0,
+            s3: None,
         }
     }
 
@@ -106,6 +157,18 @@ pub struct BackupStatus {
     /// Archive name on success, error message on failure.
     pub detail: String,
     pub size_bytes: Option<u64>,
+    /// Off-site copy of this backup; `None` when no bucket is configured
+    /// or the local backup failed.
+    #[serde(default)]
+    pub offsite: Option<OffsiteStatus>,
+}
+
+/// Outcome of copying an archive to the bucket.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct OffsiteStatus {
+    pub ok: bool,
+    /// Bucket and folder on success, error message on failure.
+    pub detail: String,
 }
 
 /// A finished backup.
@@ -113,6 +176,9 @@ pub struct BackupStatus {
 pub struct Archive {
     pub path: PathBuf,
     pub size_bytes: u64,
+    /// Off-site copy, when a bucket is configured. The local archive is
+    /// kept whether or not the upload worked.
+    pub offsite: Option<OffsiteStatus>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -174,12 +240,14 @@ pub async fn run(
             ok: true,
             detail: file_name(&archive.path),
             size_bytes: Some(archive.size_bytes),
+            offsite: archive.offsite.clone(),
         },
         Err(e) => BackupStatus {
             at: Utc::now(),
             ok: false,
             detail: e.to_string(),
             size_bytes: None,
+            offsite: None,
         },
     };
     match &result {
@@ -233,10 +301,97 @@ async fn run_inner(
     if let Err(e) = prune(&config.dir, ARCHIVE_PREFIX, ARCHIVE_SUFFIX, config.keep).await {
         tracing::warn!(error = %e, "Could not remove old backups");
     }
+
+    let offsite = match &config.s3 {
+        Some(bucket) => Some(copy_offsite(bucket, &name, &dest, config.keep).await),
+        None => None,
+    };
     Ok(Archive {
         path: dest,
         size_bytes,
+        offsite,
     })
+}
+
+/// Upload a finished archive to the bucket and prune it there.
+async fn copy_offsite(
+    config: &s3::S3Config,
+    name: &str,
+    path: &Path,
+    keep: usize,
+) -> OffsiteStatus {
+    let place = config.describe();
+    let (config, name, path) = (config.clone(), name.to_string(), path.to_path_buf());
+    let result = tokio::task::spawn_blocking(move || {
+        upload_and_prune(&s3::Bucket::new(&config), &name, &path, keep)
+    })
+    .await
+    .unwrap_or_else(|e| Err(std::io::Error::other(e.to_string())));
+    match result {
+        Ok(removed) => {
+            tracing::info!(bucket = %place, removed = removed.len(), "Backup copied off-site");
+            OffsiteStatus {
+                ok: true,
+                detail: place,
+            }
+        }
+        Err(e) => {
+            tracing::error!(error = %e, bucket = %place, "Off-site backup upload failed");
+            OffsiteStatus {
+                ok: false,
+                detail: format!("upload to {place} failed: {e}"),
+            }
+        }
+    }
+}
+
+/// Upload the archive at `path` as `name`, then delete all but the newest
+/// `keep` archives in the store (`keep == 0` keeps everything). Refuses
+/// anything that isn't an encrypted archive. Returns the names removed.
+pub fn upload_and_prune(
+    store: &dyn s3::Store,
+    name: &str,
+    path: &Path,
+    keep: usize,
+) -> std::io::Result<Vec<String>> {
+    if !is_archive_name(name) || !archive::is_encrypted_archive(path)? {
+        return Err(std::io::Error::other(format!(
+            "{} is not an encrypted backup archive; not uploading it",
+            path.display()
+        )));
+    }
+    store.put_file(name, path)?;
+    let mut removed = Vec::new();
+    for old in old_archives(store.list()?, keep) {
+        match store.delete(&old) {
+            Ok(()) => removed.push(old),
+            Err(e) => {
+                tracing::warn!(error = %e, archive = %old, "Could not remove an old off-site backup")
+            }
+        }
+    }
+    Ok(removed)
+}
+
+fn is_archive_name(name: &str) -> bool {
+    name.starts_with(ARCHIVE_PREFIX) && name.ends_with(ARCHIVE_SUFFIX)
+}
+
+/// Archive names among `names`, newest first.
+pub fn newest_first(names: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut names: Vec<String> = names.into_iter().filter(|n| is_archive_name(n)).collect();
+    names.sort_unstable_by(|a, b| b.cmp(a));
+    names.dedup();
+    names
+}
+
+/// The archives among `names` beyond the newest `keep`; none when `keep`
+/// is 0. Other names are never selected.
+fn old_archives(names: impl IntoIterator<Item = String>, keep: usize) -> Vec<String> {
+    if keep == 0 {
+        return Vec::new();
+    }
+    newest_first(names).into_iter().skip(keep).collect()
 }
 
 /// Write a consistent copy of the live database to `dest` (which must not
@@ -493,6 +648,7 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<u64> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::s3::Store;
     use super::*;
 
     pub(crate) fn test_app_config(dir: &str) -> AppConfig {
@@ -547,10 +703,6 @@ pub(crate) mod tests {
     }
 
     /// `run` allows one backup per process; tests that call it take turns.
-    fn is_archive_name(name: &str) -> bool {
-        name.starts_with(ARCHIVE_PREFIX) && name.ends_with(ARCHIVE_SUFFIX)
-    }
-
     pub(crate) static RUN_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     fn backup_config(dir: &Path, keep: usize, passphrase: Option<&str>) -> BackupConfig {
@@ -558,6 +710,8 @@ pub(crate) mod tests {
             dir: dir.join("backups"),
             keep,
             passphrase: passphrase.map(str::to_string),
+            interval_hours: 0,
+            s3: None,
         }
     }
 
@@ -653,6 +807,156 @@ pub(crate) mod tests {
         assert!(dir
             .join("pre-upgrade-001-to-002-20260101-000000.db")
             .exists());
+    }
+
+    /// A bucket in memory.
+    #[derive(Default)]
+    struct MemoryStore {
+        objects: std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
+        fail_deletes: bool,
+    }
+
+    impl s3::Store for MemoryStore {
+        fn put_file(&self, name: &str, source: &Path) -> std::io::Result<()> {
+            let bytes = std::fs::read(source)?;
+            self.objects.lock().unwrap().insert(name.into(), bytes);
+            Ok(())
+        }
+        fn get_file(&self, name: &str, dest: &Path) -> std::io::Result<()> {
+            let bytes = self.objects.lock().unwrap().get(name).cloned();
+            std::fs::write(dest, bytes.ok_or(std::io::ErrorKind::NotFound)?)
+        }
+        fn list(&self) -> std::io::Result<Vec<String>> {
+            Ok(self.objects.lock().unwrap().keys().cloned().collect())
+        }
+        fn delete(&self, name: &str) -> std::io::Result<()> {
+            if self.fail_deletes {
+                return Err(std::io::Error::other("denied"));
+            }
+            self.objects.lock().unwrap().remove(name);
+            Ok(())
+        }
+    }
+
+    fn day(n: u32) -> String {
+        archive_name(
+            DateTime::parse_from_rfc3339(&format!("2026-01-{n:02}T03:00:00Z"))
+                .unwrap()
+                .with_timezone(&Utc),
+        )
+    }
+
+    #[test]
+    fn remote_prune_keeps_the_newest_archives_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("a.db.enc");
+        std::fs::write(&file, b"IDBK\x01rest").unwrap();
+        let store = MemoryStore::default();
+        for n in [3, 1, 2] {
+            store
+                .objects
+                .lock()
+                .unwrap()
+                .insert(day(n), b"old".to_vec());
+        }
+        store
+            .objects
+            .lock()
+            .unwrap()
+            .insert("notes.txt".into(), b"x".to_vec());
+
+        let removed = upload_and_prune(&store, &day(4), &file, 2).unwrap();
+        assert_eq!(removed, vec![day(2), day(1)]);
+        let left = store.list().unwrap();
+        assert_eq!(left, vec![day(3), day(4), "notes.txt".to_string()]);
+        assert_eq!(
+            store.objects.lock().unwrap()[&day(4)],
+            b"IDBK\x01rest".to_vec()
+        );
+
+        // keep = 0 keeps everything.
+        let removed = upload_and_prune(&store, &day(5), &file, 0).unwrap();
+        assert!(removed.is_empty());
+        assert_eq!(store.list().unwrap().len(), 4);
+
+        // A delete that fails doesn't fail the upload.
+        let stubborn = MemoryStore {
+            fail_deletes: true,
+            ..Default::default()
+        };
+        for n in 1..=3 {
+            stubborn
+                .objects
+                .lock()
+                .unwrap()
+                .insert(day(n), b"old".to_vec());
+        }
+        assert!(upload_and_prune(&stubborn, &day(4), &file, 1)
+            .unwrap()
+            .is_empty());
+        assert_eq!(stubborn.list().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn only_encrypted_archives_are_uploaded() {
+        let tmp = tempfile::tempdir().unwrap();
+        let plain = tmp.path().join("irondrive.db");
+        std::fs::write(&plain, b"SQLite format 3\0").unwrap();
+        let store = MemoryStore::default();
+        assert!(upload_and_prune(&store, &day(1), &plain, 7).is_err());
+        let empty = tmp.path().join("empty");
+        std::fs::write(&empty, b"").unwrap();
+        assert!(upload_and_prune(&store, &day(1), &empty, 7).is_err());
+        let encrypted = tmp.path().join("x");
+        std::fs::write(&encrypted, b"IDBK\x01").unwrap();
+        assert!(upload_and_prune(&store, "irondrive.db", &encrypted, 7).is_err());
+        assert!(store.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn old_archives_ignores_other_names() {
+        let names = vec![day(1), "x".into(), day(3), day(2), day(3)];
+        assert_eq!(newest_first(names.clone()), vec![day(3), day(2), day(1)]);
+        assert_eq!(old_archives(names.clone(), 1), vec![day(2), day(1)]);
+        assert!(old_archives(names.clone(), 0).is_empty());
+        assert!(old_archives(names, 5).is_empty());
+    }
+
+    #[test]
+    fn config_from_vars() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = test_app_config(tmp.path().to_str().unwrap());
+        let from = |pairs: &[(&str, &str)]| {
+            let map: std::collections::HashMap<String, String> = pairs
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            BackupConfig::from_vars(&app, |k| map.get(k).cloned())
+        };
+
+        let defaults = from(&[]).unwrap();
+        assert_eq!(defaults.interval_hours, 24);
+        assert_eq!(defaults.keep, 7);
+        assert!(defaults.s3.is_none());
+        assert_eq!(defaults.dir, Path::new(&app.db_dir).join("backups"));
+
+        let set = from(&[
+            ("IRONDRIVE_BACKUP_INTERVAL_HOURS", "0"),
+            ("IRONDRIVE_BACKUP_KEEP", "30"),
+            ("IRONDRIVE_BACKUP_S3_BUCKET", "b"),
+            ("IRONDRIVE_BACKUP_S3_REGION", "auto"),
+            ("IRONDRIVE_BACKUP_S3_ACCESS_KEY_ID", "id"),
+            ("IRONDRIVE_BACKUP_S3_SECRET_ACCESS_KEY", "secret"),
+        ])
+        .unwrap();
+        assert_eq!(set.interval_hours, 0);
+        assert_eq!(set.keep, 30);
+        assert_eq!(set.s3.unwrap().region, "auto");
+
+        assert!(from(&[("IRONDRIVE_BACKUP_INTERVAL_HOURS", "daily")]).is_err());
+        assert!(from(&[("IRONDRIVE_BACKUP_INTERVAL_HOURS", "-1")]).is_err());
+        assert!(from(&[("IRONDRIVE_BACKUP_INTERVAL_HOURS", "100000")]).is_err());
+        assert!(from(&[("IRONDRIVE_BACKUP_S3_BUCKET", "b")]).is_err());
     }
 
     #[test]

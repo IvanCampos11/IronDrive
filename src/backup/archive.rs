@@ -155,6 +155,16 @@ pub fn encrypt_file(src: &Path, dest: &Path, keys: &ArchiveKeys) -> Result<(), A
     Ok(())
 }
 
+/// Whether the file at `path` starts with the archive header, i.e. was
+/// written by [`encrypt_file`] and holds no plain data.
+pub fn is_encrypted_archive(path: &Path) -> std::io::Result<bool> {
+    let mut start = Vec::with_capacity(MAGIC.len() + 1);
+    File::open(path)?
+        .take(MAGIC.len() as u64 + 1)
+        .read_to_end(&mut start)?;
+    Ok(start.len() == MAGIC.len() + 1 && start.starts_with(MAGIC) && start[4] == VERSION)
+}
+
 /// Decrypt the archive at `src` into a new file at `dest`. On any error the
 /// partial output is removed.
 pub fn decrypt_file(src: &Path, dest: &Path, keys: &ArchiveKeys) -> Result<(), ArchiveError> {

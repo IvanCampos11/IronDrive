@@ -137,11 +137,15 @@ fn rocket() -> rocket::Rocket<rocket::Build> {
                     .state::<config::AppConfig>()
                     .expect("AppConfig not managed")
                     .clone();
+                let backups = rocket
+                    .state::<backup::BackupConfig>()
+                    .expect("BackupConfig not managed")
+                    .clone();
                 let unlock_state = rocket
                     .state::<services::unlock_state::UnlockState>()
                     .expect("UnlockState not managed")
                     .clone();
-                services::background::BackgroundRunner::start(pool, config, unlock_state);
+                services::background::BackgroundRunner::start(pool, config, backups, unlock_state);
             })
         }))
         .mount("/", routes::all_routes())
