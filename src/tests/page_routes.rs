@@ -329,7 +329,7 @@ async fn post_without_csrf_is_rejected() {
     let tmp = tempfile::tempdir().unwrap();
     let client = page_test_client(&tmp).await;
 
-    // POST without getting CSRF token first — should get 422 (missing field)
+    // POST without getting CSRF token first — 400 (missing form field)
     let response = client
         .post("/login")
         .header(rocket::http::ContentType::Form)
@@ -337,8 +337,8 @@ async fn post_without_csrf_is_rejected() {
         .dispatch()
         .await;
 
-    // Rocket returns 422 when form field is missing
-    assert_eq!(response.status(), Status::UnprocessableEntity);
+    // Rocket raises 422 for a missing form field; the catcher reports 400.
+    assert_eq!(response.status(), Status::BadRequest);
 }
 
 #[tokio::test]
@@ -463,7 +463,7 @@ async fn file_api_mkdir_and_rename() {
     .await;
     assert_eq!(status, Status::Conflict);
     assert_eq!(body["error"]["code"], "conflict");
-    assert!(body["error"]["description"].as_str().unwrap_or("").len() > 3);
+    assert!(body["error"]["message"].as_str().unwrap_or("").len() > 3);
 
     // Names with slashes or a leading dot are rejected.
     for bad in ["a/b", ".hidden", "  "] {
@@ -476,7 +476,7 @@ async fn file_api_mkdir_and_rename() {
         .await;
         assert_eq!(
             status,
-            Status::BadRequest,
+            Status::UnprocessableEntity,
             "name {bad:?} should be rejected"
         );
     }
@@ -529,15 +529,25 @@ async fn bulk_errors_are_user_facing() {
     .await;
     assert_eq!(status, Status::Ok);
     assert_eq!(body["deleted"], 0);
-    let err = body["errors"][0].as_str().unwrap();
+    let err = &body["errors"][0];
+    assert_eq!(err["path"], "nope/missing.txt", "{body}");
+    assert_eq!(err["code"], "not_found", "{body}");
+    let message = err["message"].as_str().unwrap();
     assert!(
-        err.starts_with("missing.txt: "),
-        "error should name the file, got {err:?}"
+        !message.is_empty() && !message.contains("internal"),
+        "message should be user-facing: {message:?}"
     );
-    assert!(
-        !err.contains("internal"),
-        "internal details must not leak: {err:?}"
-    );
+
+    // A request with no paths is refused as a whole.
+    let (status, body) = xhr_json(
+        &client,
+        &csrf,
+        "/files/bulk-delete",
+        serde_json::json!({"paths": []}),
+    )
+    .await;
+    assert_eq!(status, Status::UnprocessableEntity);
+    assert_eq!(body["error"]["code"], "validation");
 }
 
 #[tokio::test]

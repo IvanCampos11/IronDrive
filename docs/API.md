@@ -50,32 +50,41 @@ body too large, malformed JSON), has the same JSON body:
 ```json
 {
   "error": {
-    "status": 507,
-    "reason": "Insufficient Storage",
     "code": "quota_exceeded",
-    "description": "Not enough storage: this needs 12 MiB but only 3 MiB is left.",
+    "message": "Not enough storage: this needs 12 MiB but only 3 MiB is left.",
     "details": { "needed": 12582912, "available": 3145728 }
   }
 }
 ```
 
-- `code` is stable and meant for programs. Match on it, not on `description`.
-- `description` is a human-readable message, safe to show to users. Server
-  errors (`500`) always return a generic message.
+- `code` is stable and meant for programs. Match on it, not on `message`.
+- `message` is human-readable and safe to show to users. Server errors
+  (`500`) always return a generic message.
 - `details` is present only for some codes (see below).
-- `status` and `reason` repeat the HTTP status line.
+- `description` repeats `message`. It is deprecated and will be removed in
+  the next major release.
+
+Status codes follow these rules:
+
+- `400`: the request is malformed (body doesn't parse, missing or mistyped
+  fields, bad query string). `422`: the request parsed but a value isn't
+  acceptable.
+- `401` always means the session is missing or expired: log in again. A
+  wrong password sent in a request body (unlock, password change, reset
+  code) is `403 bad_passphrase`, so a client can re-prompt instead.
+- `403` without `bad_passphrase` means you're signed in but not allowed.
 
 | Code | Status | Meaning | `details` |
 |---|---|---|---|
-| `invalid_request` | 400, 422 | The request couldn't be parsed: malformed JSON, missing or mistyped fields, bad query string. | |
-| `validation` | 400 | The request was understood but a value is not acceptable (bad name, password too short, unknown tier...). | |
-| `unauthorized` | 401 | No session, or the session expired. Log in again. | |
-| `bad_passphrase` | 401 | A password or passphrase in the request body is wrong (unlock, password change, reset code). | |
+| `invalid_request` | 400 | The request couldn't be parsed: malformed JSON, missing or mistyped fields, bad query string. | |
+| `unauthorized` | 401 | No session, or the session expired; or wrong username/password at login. | |
+| `bad_passphrase` | 403 | A password or passphrase in the request body is wrong (unlock, password change, reset code). | |
 | `forbidden` | 403 | Signed in, but not allowed to do this. | |
 | `registration_closed` | 403 | Registration is disabled on this server. | |
 | `not_found` | 404 | The resource doesn't exist or isn't visible to you. | |
 | `conflict` | 409 | The request conflicts with existing data (name taken, already a member...). | |
 | `payload_too_large` | 413 | The body is larger than the route accepts. Use chunked upload for large files. | |
+| `validation` | 422 | The request was understood but a value is not acceptable (bad name, password too short, unknown tier...). | |
 | `recovery_not_available` | 422 | Recovery isn't possible for this account's encryption tier. | |
 | `locked` | 423 | The account or space is locked; unlock it first. | |
 | `rate_limited` | 429 | Too many attempts; wait and retry. | |

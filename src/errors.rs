@@ -38,8 +38,13 @@ pub enum AppError {
     #[error("recovery not available for this encryption mode")]
     RecoveryNotAvailable,
 
+    /// A value in the request is not acceptable (422).
     #[error("validation error: {0}")]
     Validation(String),
+
+    /// The request itself is malformed: unparseable body, wrong types (400).
+    #[error("bad request: {0}")]
+    BadRequest(String),
 
     #[error("incorrect passphrase")]
     BadPassphrase,
@@ -58,43 +63,93 @@ pub enum AppError {
     Io(#[from] std::io::Error),
 }
 
-/// `{"error": {...}}` body shared by `AppError` and the catchers.
-/// `status` and `reason` duplicate the HTTP status line and are kept for
-/// existing clients; `code` is the stable field to match on.
-#[derive(Serialize)]
+/// `{"error": {"code", "message", "details"}}`, shared by `AppError` and the
+/// catchers. `description` repeats `message` for clients written against the
+/// old body; it will be removed in a later release.
 pub(crate) struct ErrorBody {
-    pub status: u16,
-    pub reason: String,
     pub code: &'static str,
-    pub description: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: String,
     pub details: Option<serde_json::Value>,
 }
 
+#[derive(Serialize)]
+struct WireBody<'a> {
+    code: &'static str,
+    message: &'a str,
+    description: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    details: Option<&'a serde_json::Value>,
+}
+
+#[derive(Serialize)]
+struct WireResponse<'a> {
+    error: WireBody<'a>,
+}
+
 impl ErrorBody {
-    pub fn new(status: Status, code: &'static str, description: String) -> Self {
+    pub fn new(code: &'static str, message: String) -> Self {
         Self {
-            status: status.code,
-            reason: status.reason_lossy().to_string(),
             code,
-            description,
+            message,
             details: None,
         }
     }
 
     pub fn to_json(&self) -> String {
-        serde_json::to_string(&ErrorResponse { error: self }).unwrap_or_else(|_| {
-            format!(
-                r#"{{"error":{{"status":{},"code":"internal","description":"serialization failed"}}}}"#,
-                self.status
-            )
+        let wire = WireResponse {
+            error: WireBody {
+                code: self.code,
+                message: &self.message,
+                description: &self.message,
+                details: self.details.as_ref(),
+            },
+        };
+        serde_json::to_string(&wire).unwrap_or_else(|_| {
+            r#"{"error":{"code":"internal","message":"serialization failed","description":"serialization failed"}}"#.into()
         })
     }
 }
 
-#[derive(Serialize)]
-struct ErrorResponse<'a> {
-    error: &'a ErrorBody,
+/// One failed item in a bulk response (`200` with an `errors` array):
+/// `{"path" | "id", "code", "message"}`.
+#[derive(Debug, Serialize)]
+pub struct BulkError {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl BulkError {
+    /// A failed item addressed by path (file browser bulk actions).
+    pub fn for_path(path: &str, e: &AppError) -> Self {
+        log_server_error(e);
+        Self {
+            path: Some(path.to_string()),
+            id: None,
+            code: e.code(),
+            message: e.client_message(),
+        }
+    }
+
+    /// A failed item addressed by id (trash bulk actions).
+    pub fn for_id(id: &str, e: &AppError) -> Self {
+        log_server_error(e);
+        Self {
+            path: None,
+            id: Some(id.to_string()),
+            code: e.code(),
+            message: e.client_message(),
+        }
+    }
+}
+
+fn log_server_error(e: &AppError) {
+    if e.code() == "internal" {
+        tracing::error!(error = %e, "Bulk item failed");
+    }
 }
 
 /// Stable code for a status raised by Rocket itself (no `AppError`), used by
@@ -127,8 +182,9 @@ impl AppError {
             AppError::RateLimited => Status::TooManyRequests,
             AppError::Locked => Status::Locked,
             AppError::RecoveryNotAvailable => Status::UnprocessableEntity,
-            AppError::Validation(_) => Status::BadRequest,
-            AppError::BadPassphrase => Status::Unauthorized,
+            AppError::Validation(_) => Status::UnprocessableEntity,
+            AppError::BadRequest(_) => Status::BadRequest,
+            AppError::BadPassphrase => Status::Forbidden,
             AppError::PayloadTooLarge(_) => Status::PayloadTooLarge,
             AppError::Internal(_) => Status::InternalServerError,
             AppError::Sqlx(_) => Status::InternalServerError,
@@ -150,6 +206,7 @@ impl AppError {
             AppError::Locked => "locked",
             AppError::RecoveryNotAvailable => "recovery_not_available",
             AppError::Validation(_) => "validation",
+            AppError::BadRequest(_) => "invalid_request",
             AppError::BadPassphrase => "bad_passphrase",
             AppError::PayloadTooLarge(_) => "payload_too_large",
             AppError::Internal(_) | AppError::Sqlx(_) | AppError::Io(_) => "internal",
@@ -192,7 +249,7 @@ impl AppError {
             AppError::RecoveryNotAvailable => {
                 "Recovery is not available for this encryption mode.".into()
             }
-            AppError::Validation(msg) => msg.clone(),
+            AppError::Validation(msg) | AppError::BadRequest(msg) => msg.clone(),
             AppError::BadPassphrase => "Incorrect password.".into(),
             AppError::PayloadTooLarge(msg) => msg.clone(),
 
@@ -221,7 +278,7 @@ impl<'r> Responder<'r, 'static> for AppError {
         }
 
         let status = self.status();
-        let mut body = ErrorBody::new(status, self.code(), self.client_message());
+        let mut body = ErrorBody::new(self.code(), self.client_message());
         body.details = self.details();
         let json = body.to_json();
 
@@ -253,6 +310,7 @@ mod tests {
             AppError::Locked,
             AppError::RecoveryNotAvailable,
             AppError::Validation("bad name".into()),
+            AppError::BadRequest("not json".into()),
             AppError::BadPassphrase,
             AppError::PayloadTooLarge("too big".into()),
             AppError::Internal("secret detail".into()),
@@ -262,7 +320,7 @@ mod tests {
     }
 
     fn body_of(e: &AppError) -> Value {
-        let mut body = ErrorBody::new(e.status(), e.code(), e.client_message());
+        let mut body = ErrorBody::new(e.code(), e.client_message());
         body.details = e.details();
         serde_json::from_str(&body.to_json()).unwrap()
     }
@@ -279,8 +337,9 @@ mod tests {
             (429, "rate_limited"),
             (423, "locked"),
             (422, "recovery_not_available"),
-            (400, "validation"),
-            (401, "bad_passphrase"),
+            (422, "validation"),
+            (400, "invalid_request"),
+            (403, "bad_passphrase"),
             (413, "payload_too_large"),
             (500, "internal"),
             (500, "internal"),
@@ -293,10 +352,10 @@ mod tests {
             assert_eq!(e.code(), code, "{e:?}");
             let v = body_of(e);
             let err = &v["error"];
-            assert_eq!(err["status"], status, "{e:?}");
-            assert_eq!(err["reason"], e.status().reason_lossy(), "{e:?}");
             assert_eq!(err["code"], code, "{e:?}");
-            assert_eq!(err["description"], e.client_message(), "{e:?}");
+            assert_eq!(err["message"], e.client_message(), "{e:?}");
+            assert_eq!(err["description"], err["message"], "{e:?}");
+            assert!(err.get("status").is_none() && err.get("reason").is_none());
         }
     }
 
@@ -304,10 +363,7 @@ mod tests {
     fn server_errors_hide_details() {
         for e in all_variants().iter().filter(|e| e.code() == "internal") {
             let v = body_of(e);
-            assert_eq!(
-                v["error"]["description"],
-                "An internal server error occurred."
-            );
+            assert_eq!(v["error"]["message"], "An internal server error occurred.");
             assert!(v["error"].get("details").is_none());
         }
     }

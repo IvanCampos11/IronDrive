@@ -167,7 +167,7 @@ async fn pure_tier_library_locks_and_unlocks_with_the_login_password() {
 
     assert_eq!(
         unlock(&client, &alice, "wrong password!").await,
-        Status::Unauthorized
+        Status::Forbidden
     );
     assert_eq!(unlock(&client, &alice, &pw("alice")).await, Status::Ok);
     assert_eq!(
@@ -220,7 +220,7 @@ async fn separate_mode_needs_the_encryption_password() {
     );
     assert_eq!(
         unlock(&client, &token, &pw("alice")).await,
-        Status::Unauthorized
+        Status::Forbidden
     );
     assert_eq!(
         unlock(&client, &token, "a different secret").await,
@@ -254,15 +254,15 @@ async fn setup_rejects_bad_tier_choices() {
 
     // Wrong login password.
     let (s, _) = setup(json!({ "tier": "pure_user", "password": "nope nope nope" })).await;
-    assert_eq!(s, Status::Unauthorized);
+    assert_eq!(s, Status::Forbidden);
     // Separate mode with the login password as the encryption password.
     let (s, _) = setup(json!({ "tier": "pure_user", "password_mode": "separate",
         "password": pw("alice"), "encryption_password": pw("alice") }))
     .await;
-    assert_eq!(s, Status::BadRequest);
+    assert_eq!(s, Status::UnprocessableEntity);
     // Unknown tier.
     let (s, _) = setup(json!({ "tier": "nope" })).await;
-    assert_eq!(s, Status::BadRequest);
+    assert_eq!(s, Status::UnprocessableEntity);
     // Malformed JSON isn't silently treated as "server".
     let r = client
         .post("/api/v1/auth/setup-library")
@@ -552,10 +552,7 @@ async fn password_space_needs_every_member_to_type_the_password() {
             .0
         }
     };
-    assert_eq!(
-        space_unlock(bob.clone(), "wrong").await,
-        Status::Unauthorized
-    );
+    assert_eq!(space_unlock(bob.clone(), "wrong").await, Status::Forbidden);
     assert_eq!(
         space_unlock(bob.clone(), "vault password").await,
         Status::Ok
@@ -581,7 +578,7 @@ async fn password_space_needs_every_member_to_type_the_password() {
     );
     assert_eq!(
         space_unlock(bob.clone(), "vault password").await,
-        Status::Unauthorized
+        Status::Forbidden
     );
     assert_eq!(
         space_unlock(bob.clone(), "new vault password").await,
@@ -685,7 +682,7 @@ async fn switching_tiers_keeps_files_readable() {
         )
     };
     let (s, _) = change(json!({ "current_password": "wrong password", "tier": "pure_user" })).await;
-    assert_eq!(s, Status::Unauthorized);
+    assert_eq!(s, Status::Forbidden);
 
     let (s, v) = change(json!({ "current_password": pw("alice"), "tier": "pure_user" })).await;
     assert_eq!(s, Status::Ok, "{v}");
@@ -736,7 +733,7 @@ async fn changing_the_login_password_rewraps_single_mode_keys() {
     lock(&client, &alice).await;
     assert_eq!(
         unlock(&client, &alice, &pw("alice")).await,
-        Status::Unauthorized
+        Status::Forbidden
     );
     assert_eq!(
         unlock(&client, &alice, "brand new password").await,
@@ -851,7 +848,7 @@ async fn admin_reset_recovers_failsafe_keys_and_tells_the_user() {
 
     assert_eq!(
         redeem(&client, json!({ "username": "bob", "code": "AAAA-BBBB-CCCC-DDDD", "new_password": "bob new password" })).await,
-        Status::Unauthorized
+        Status::Forbidden
     );
     assert_eq!(
         redeem(
@@ -868,7 +865,7 @@ async fn admin_reset_recovers_failsafe_keys_and_tells_the_user() {
             json!({ "username": "bob", "code": code, "new_password": "another one!!" })
         )
         .await,
-        Status::Unauthorized
+        Status::Forbidden
     );
     let (s, _) = call(&client, "GET", "/api/v1/auth/encryption", Some(&bob), None).await;
     assert_eq!(s, Status::Unauthorized);
@@ -935,7 +932,7 @@ async fn reset_rules_follow_the_tier() {
             json!({ "username": "sep", "code": code, "new_password": "sep new login pw" })
         )
         .await,
-        Status::BadRequest
+        Status::UnprocessableEntity
     );
     assert_eq!(
         redeem(
@@ -949,7 +946,7 @@ async fn reset_rules_follow_the_tier() {
     let t = login(&client, "sep", "sep new login pw").await;
     assert_eq!(
         unlock(&client, &t, "sep encryption pw").await,
-        Status::Unauthorized
+        Status::Forbidden
     );
     assert_eq!(unlock(&client, &t, "sep new enc pw").await, Status::Ok);
 }

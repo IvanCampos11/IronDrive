@@ -29,10 +29,21 @@
     if (!payload) return fallback;
     if (typeof payload === 'string') return payload;
     if (typeof payload.error === 'string') return payload.error;
-    if (payload.error && payload.error.description) return payload.error.description;
-    if (Array.isArray(payload.errors) && payload.errors.length) return payload.errors[0];
+    if (payload.error && (payload.error.message || payload.error.description)) {
+      return payload.error.message || payload.error.description;
+    }
+    if (Array.isArray(payload.errors) && payload.errors.length) return bulkErrorText(payload.errors[0]);
     if (typeof payload.message === 'string') return payload.message;
     return fallback;
+  }
+
+  // One entry of a bulk response's `errors`: {path|id, code, message}.
+  // Prefixed with the file name when there is a path, e.g. "a.pdf: Not found."
+  function bulkErrorText(e) {
+    if (!e) return '';
+    if (typeof e === 'string') return e;
+    var name = e.path ? e.path.split('/').pop() : '';
+    return name ? name + ': ' + e.message : e.message;
   }
 
   /**
@@ -659,6 +670,7 @@
     el: el,
     icon: icon,
     errorMessage: errorMessage,
+    bulkErrorText: bulkErrorText,
     refreshAlerts: refreshAlerts,
     refreshUsage: refreshUsage,
   };

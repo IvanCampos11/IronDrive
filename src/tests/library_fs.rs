@@ -630,7 +630,7 @@ async fn download_directory_returns_400() {
         .dispatch()
         .await;
 
-    assert_eq!(response.status(), Status::BadRequest);
+    assert_eq!(response.status(), Status::UnprocessableEntity);
 }
 
 // ---------------------------------------------------------------------------
@@ -1154,7 +1154,7 @@ async fn upload_rejects_path_traversal() {
         .dispatch()
         .await;
 
-    assert_eq!(response.status(), Status::BadRequest);
+    assert_eq!(response.status(), Status::UnprocessableEntity);
 }
 
 #[tokio::test]
@@ -1170,7 +1170,7 @@ async fn download_rejects_path_traversal() {
         .dispatch()
         .await;
 
-    assert_eq!(response.status(), Status::BadRequest);
+    assert_eq!(response.status(), Status::UnprocessableEntity);
 }
 
 #[tokio::test]
@@ -1186,7 +1186,7 @@ async fn delete_rejects_path_traversal() {
         .dispatch()
         .await;
 
-    assert_eq!(response.status(), Status::BadRequest);
+    assert_eq!(response.status(), Status::UnprocessableEntity);
 }
 
 #[tokio::test]
@@ -1204,7 +1204,7 @@ async fn mkdir_rejects_path_traversal() {
         .dispatch()
         .await;
 
-    assert_eq!(response.status(), Status::BadRequest);
+    assert_eq!(response.status(), Status::UnprocessableEntity);
 }
 
 #[tokio::test]
@@ -1222,7 +1222,7 @@ async fn rename_rejects_path_traversal_in_source() {
         .dispatch()
         .await;
 
-    assert_eq!(response.status(), Status::BadRequest);
+    assert_eq!(response.status(), Status::UnprocessableEntity);
 }
 
 #[tokio::test]
@@ -1247,7 +1247,7 @@ async fn rename_rejects_path_traversal_in_dest() {
         .dispatch()
         .await;
 
-    assert_eq!(response.status(), Status::BadRequest);
+    assert_eq!(response.status(), Status::UnprocessableEntity);
 }
 
 // ---------------------------------------------------------------------------

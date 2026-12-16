@@ -448,8 +448,8 @@ async fn owner_cannot_be_removed() {
 
     // Should be rejected
     assert!(
-        [Status::Forbidden, Status::BadRequest].contains(&r.status()),
-        "Expected 403 or 400 when removing owner, got {}",
+        [Status::Forbidden, Status::UnprocessableEntity].contains(&r.status()),
+        "Expected 403 or 422 when removing owner, got {}",
         r.status()
     );
 }
@@ -662,7 +662,7 @@ async fn csrf_required_on_group_form_posts() {
         .dispatch()
         .await;
 
-    // POST /groups/create without csrf_token field → 422 (missing field)
+    // POST /groups/create without csrf_token field → 400 (missing field)
     let r = client
         .post("/groups/create")
         .header(ContentType::Form)
@@ -672,8 +672,8 @@ async fn csrf_required_on_group_form_posts() {
 
     assert_eq!(
         r.status(),
-        Status::UnprocessableEntity,
-        "Missing CSRF field should be 422"
+        Status::BadRequest,
+        "Missing CSRF field should be 400"
     );
 }
 

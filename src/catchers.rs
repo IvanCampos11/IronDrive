@@ -35,8 +35,8 @@ pub struct CatcherJsonBody {
     json: String,
 }
 
-fn catcher_response(status: Status, description: &str) -> CatcherJsonBody {
-    let body = ErrorBody::new(status, code_for_status(status), description.to_string());
+fn catcher_response(status: Status, message: &str) -> CatcherJsonBody {
+    let body = ErrorBody::new(code_for_status(status), message.to_string());
     CatcherJsonBody {
         status,
         json: body.to_json(),
@@ -152,12 +152,12 @@ pub fn catch_413() -> CatcherJsonBody {
     )
 }
 
+/// Rocket answers 422 when a JSON or form body doesn't parse or misses a
+/// field. That's a malformed request, so it's reported as 400; 422 is kept
+/// for `validation` errors from the handlers.
 #[catch(422)]
 pub fn catch_422() -> CatcherJsonBody {
-    catcher_response(
-        Status::UnprocessableEntity,
-        "The request body could not be processed.",
-    )
+    catcher_response(Status::BadRequest, "The request body could not be parsed.")
 }
 
 #[catch(423)]
@@ -210,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    fn catcher_body_has_code_and_legacy_fields() {
+    fn catcher_body_has_code_and_message() {
         for (status, code) in [
             (Status::BadRequest, "invalid_request"),
             (Status::Unauthorized, "unauthorized"),
@@ -218,7 +218,6 @@ mod tests {
             (Status::NotFound, "not_found"),
             (Status::Conflict, "conflict"),
             (Status::PayloadTooLarge, "payload_too_large"),
-            (Status::UnprocessableEntity, "invalid_request"),
             (Status::Locked, "locked"),
             (Status::TooManyRequests, "rate_limited"),
             (Status::InternalServerError, "internal"),
@@ -229,10 +228,17 @@ mod tests {
             let v = body(catcher_response(status, "x"));
             let e = &v["error"];
             assert_eq!(e["code"], code, "{status}");
-            assert_eq!(e["status"], status.code);
-            assert_eq!(e["reason"], status.reason_lossy());
+            assert_eq!(e["message"], "x");
             assert_eq!(e["description"], "x");
             assert!(e.get("details").is_none());
+            assert!(e.get("status").is_none());
         }
+    }
+
+    #[test]
+    fn rocket_422_is_reported_as_400() {
+        let c = catch_422();
+        assert_eq!(c.status, Status::BadRequest);
+        assert_eq!(body(c)["error"]["code"], "invalid_request");
     }
 }

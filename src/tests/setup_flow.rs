@@ -254,7 +254,7 @@ async fn setup_twice_returns_409() {
     let (status2, body2) = setup_library(&client, &token).await;
     assert_eq!(status2, Status::Conflict);
     assert!(
-        body2["error"]["description"]
+        body2["error"]["message"]
             .as_str()
             .unwrap_or("")
             .to_lowercase()
