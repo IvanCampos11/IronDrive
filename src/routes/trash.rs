@@ -17,12 +17,10 @@ use crate::guards::session_guard::SessionSetupComplete;
 use crate::guards::space_guard::{SessionSpaceWriter, SpaceWriter};
 use crate::guards::SetupComplete;
 use crate::routes::pages::{
-    file_icon, format_bytes, format_timestamp, icon_glyph, json_error, require_library,
+    file_icon, format_bytes, format_timestamp, icon_glyph, require_library, JsonResult,
 };
 use crate::services::fs_service::TargetKind;
 use crate::services::trash_service::{self, TrashItem};
-
-type JsonResult = Result<Json<serde_json::Value>, (Status, Json<serde_json::Value>)>;
 
 #[derive(Deserialize)]
 pub struct IdsRequest {
@@ -149,14 +147,8 @@ async fn delete_many(
     serde_json::json!({ "deleted": deleted, "errors": errors })
 }
 
-async fn library_id(
-    pool: &DbPool,
-    user_id: &str,
-) -> Result<String, (Status, Json<serde_json::Value>)> {
-    require_library(pool, user_id)
-        .await
-        .map(|l| l.id)
-        .map_err(json_error)
+async fn library_id(pool: &DbPool, user_id: &str) -> Result<String, AppError> {
+    require_library(pool, user_id).await.map(|l| l.id)
 }
 
 // ---------------------------------------------------------------------------
@@ -239,9 +231,7 @@ pub async fn trash_empty(
     user: SessionSetupComplete,
 ) -> JsonResult {
     let lib = library_id(pool.inner(), &user.0.id).await?;
-    let n = trash_service::empty(pool.inner(), config.inner(), TargetKind::Library, &lib)
-        .await
-        .map_err(json_error)?;
+    let n = trash_service::empty(pool.inner(), config.inner(), TargetKind::Library, &lib).await?;
     Ok(Json(serde_json::json!({ "deleted": n })))
 }
 
@@ -325,9 +315,7 @@ pub async fn space_trash_empty(
     _writer: SessionSpaceWriter,
     space_id: &str,
 ) -> JsonResult {
-    let n = trash_service::empty(pool.inner(), config.inner(), TargetKind::Space, space_id)
-        .await
-        .map_err(json_error)?;
+    let n = trash_service::empty(pool.inner(), config.inner(), TargetKind::Space, space_id).await?;
     Ok(Json(serde_json::json!({ "deleted": n })))
 }
 

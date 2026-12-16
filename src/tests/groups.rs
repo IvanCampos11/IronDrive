@@ -106,18 +106,7 @@ async fn test_client(tmp: &tempfile::TempDir) -> Client {
         .manage(services::rate_limit::RateLimiter::new())
         .mount("/", routes::all_routes())
         .mount("/static", routes::static_file_server())
-        .register(
-            "/",
-            catchers![
-                crate::catch_400,
-                crate::catch_401,
-                crate::catch_403,
-                crate::catch_404,
-                crate::catch_409,
-                crate::catch_422,
-                crate::catch_500,
-            ],
-        )
+        .register("/", crate::catchers::all())
         .attach(crate::templates_fairing())
         .attach(crate::security_headers_fairing())
         .attach(crate::cache_control_fairing());

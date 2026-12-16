@@ -94,18 +94,7 @@ pub(super) async fn page_test_client(tmp: &tempfile::TempDir) -> Client {
         .attach(crate::cache_control_fairing())
         .mount("/", routes::all_routes())
         .mount("/static", routes::static_file_server())
-        .register(
-            "/",
-            catchers![
-                crate::catch_400,
-                crate::catch_401,
-                crate::catch_403,
-                crate::catch_404,
-                crate::catch_409,
-                crate::catch_422,
-                crate::catch_500,
-            ],
-        );
+        .register("/", crate::catchers::all());
 
     Client::tracked(rocket)
         .await
@@ -473,7 +462,8 @@ async fn file_api_mkdir_and_rename() {
     )
     .await;
     assert_eq!(status, Status::Conflict);
-    assert!(body["error"].as_str().unwrap_or("").len() > 3);
+    assert_eq!(body["error"]["code"], "conflict");
+    assert!(body["error"]["description"].as_str().unwrap_or("").len() > 3);
 
     // Names with slashes or a leading dot are rejected.
     for bad in ["a/b", ".hidden", "  "] {
