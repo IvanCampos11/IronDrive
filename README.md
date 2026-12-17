@@ -167,6 +167,7 @@ data/          runtime storage (created automatically)
 ## Documentation
 
 - Architecture and current capability map: [ARCHITECTURE.md](ARCHITECTURE.md)
+- HTTP API reference (`/api/v1`, error codes): [docs/API.md](docs/API.md)
 - Backups and restoring: [docs/RESTORE.md](docs/RESTORE.md)
 - Prioritized backlog: [TODO.md](TODO.md)
 
