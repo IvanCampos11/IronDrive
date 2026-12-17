@@ -21,8 +21,7 @@ fn argon2_hasher() -> Argon2<'static> {
 /// Hash a password with Argon2id. Returns the PHC-formatted hash string.
 /// Call from `spawn_blocking`.
 pub fn hash_password(password: &str) -> Result<String, String> {
-    let mut salt = [0u8; 16];
-    crate::utils::rng::fill(&mut salt);
+    let salt: [u8; 16] = crate::utils::rng::random_array();
     let argon2 = argon2_hasher();
 
     let password_hash = argon2

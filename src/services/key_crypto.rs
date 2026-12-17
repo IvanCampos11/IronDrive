@@ -43,8 +43,7 @@ pub struct UserSecret([u8; KEY_LEN]);
 
 impl UserSecret {
     pub fn generate() -> Self {
-        let mut bytes = [0u8; KEY_LEN];
-        crate::utils::rng::fill(&mut bytes);
+        let bytes: [u8; KEY_LEN] = crate::utils::rng::random_array();
         Self(bytes)
     }
 
@@ -62,9 +61,8 @@ impl UserSecret {
 }
 
 fn seal_kek(shared: &[u8; KEY_LEN], eph_pub: &[u8], recipient: &[u8]) -> Zeroizing<[u8; KEY_LEN]> {
-    let mut salt = [0u8; 2 * KEY_LEN];
-    salt[..KEY_LEN].copy_from_slice(eph_pub);
-    salt[KEY_LEN..].copy_from_slice(recipient);
+    debug_assert_eq!((eph_pub.len(), recipient.len()), (KEY_LEN, KEY_LEN));
+    let salt = [eph_pub, recipient].concat();
     let hk = Hkdf::<Sha256>::new(Some(&salt), shared);
     let mut kek = Zeroizing::new([0u8; KEY_LEN]);
     hk.expand(SEAL_INFO, kek.as_mut())
@@ -116,8 +114,9 @@ pub fn open(secret: &UserSecret, sealed: &[u8]) -> Result<Zeroizing<[u8; KEY_LEN
 
 /// A fresh salt for [`wrap_with_password`], tagged with the KDF version.
 pub fn new_salt() -> Vec<u8> {
-    let mut salt = vec![KDF_V1; 1 + SALT_RANDOM_LEN];
-    crate::utils::rng::fill(&mut salt[1..]);
+    let mut salt = Vec::with_capacity(1 + SALT_RANDOM_LEN);
+    salt.push(KDF_V1);
+    salt.extend_from_slice(&crate::utils::rng::random_array::<SALT_RANDOM_LEN>());
     salt
 }
 
@@ -198,8 +197,7 @@ mod tests {
     use super::*;
 
     fn random_key() -> [u8; KEY_LEN] {
-        let mut k = [0u8; KEY_LEN];
-        crate::utils::rng::fill(&mut k);
+        let k: [u8; KEY_LEN] = crate::utils::rng::random_array();
         k
     }
 
@@ -267,6 +265,16 @@ mod tests {
             unwrap_with_password("right", &new_salt(), &wrapped).await,
             Err(AppError::BadPassphrase)
         ));
+    }
+
+    #[test]
+    fn new_salt_is_version_byte_then_random_bytes() {
+        let a = new_salt();
+        let b = new_salt();
+        assert_eq!(a.len(), 1 + 16);
+        assert_eq!(a[0], KDF_V1);
+        assert_eq!(b[0], 1);
+        assert_ne!(a[1..], b[1..]);
     }
 
     #[test]

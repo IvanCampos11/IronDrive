@@ -311,8 +311,7 @@ async fn is_first_user(pool: &DbPool) -> Result<bool, AppError> {
 /// Random 256-bit session token as URL-safe base64 (no padding).
 fn generate_session_token() -> String {
     use base64::Engine;
-    let mut bytes = [0u8; 32];
-    crate::utils::rng::fill(&mut bytes);
+    let bytes: [u8; 32] = crate::utils::rng::random_array();
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
