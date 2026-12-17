@@ -2,17 +2,13 @@
 extern crate rocket;
 
 use rocket::fairing::AdHoc;
-use rocket::http::Status;
-use rocket::request::Request;
-use rocket::response::{self, Responder, Response};
-use rocket::serde::json::serde_json;
-use rocket_dyn_templates::{context, Template};
-use serde::Serialize;
+use rocket_dyn_templates::Template;
 use sqlx::SqlitePool;
 use tracing_subscriber::fmt::writer::BoxMakeWriter;
 use tracing_subscriber::{fmt, EnvFilter};
 
 mod backup;
+mod catchers;
 mod config;
 mod db;
 mod errors;
@@ -150,10 +146,7 @@ fn rocket() -> rocket::Rocket<rocket::Build> {
         }))
         .mount("/", routes::all_routes())
         .mount("/static", routes::static_file_server())
-        .register(
-            "/",
-            catchers![catch_400, catch_401, catch_403, catch_404, catch_409, catch_422, catch_500,],
-        )
+        .register("/", catchers::all())
 }
 
 /// Build the Rocket Figment, merging `Rocket.toml` defaults with our
@@ -256,145 +249,6 @@ pub fn cache_control_fairing() -> AdHoc {
             }
         })
     })
-}
-
-// Rocket returns HTML by default for errors — override with JSON.
-
-#[derive(Serialize)]
-struct CatcherErrorResponse {
-    error: CatcherErrorBody,
-}
-
-#[derive(Serialize)]
-struct CatcherErrorBody {
-    status: u16,
-    reason: String,
-    description: String,
-}
-
-fn catcher_response(status: Status, description: &str) -> CatcherJsonBody {
-    let body = CatcherErrorResponse {
-        error: CatcherErrorBody {
-            status: status.code,
-            reason: status.reason_lossy().to_string(),
-            description: description.to_string(),
-        },
-    };
-    let json = serde_json::to_string(&body).unwrap_or_else(|_| {
-        format!(
-            r#"{{"error":{{"status":{},"reason":"{}","description":"serialization failed"}}}}"#,
-            status.code,
-            status.reason_lossy()
-        )
-    });
-    CatcherJsonBody { status, json }
-}
-
-struct CatcherJsonBody {
-    status: Status,
-    json: String,
-}
-
-impl<'r> Responder<'r, 'static> for CatcherJsonBody {
-    fn respond_to(self, request: &'r Request<'_>) -> response::Result<'static> {
-        // If the request accepts HTML (browser), render an error template
-        let accept = request.accept();
-        let wants_html = accept.is_some_and(|a| {
-            a.iter().any(|q| {
-                let mt = q.media_type();
-                mt.top() == "text" && mt.sub() == "html"
-            })
-        });
-
-        if wants_html {
-            // Signed-out browsers go to the sign-in page instead of an error page.
-            if self.status == Status::Unauthorized {
-                return Response::build()
-                    .status(Status::SeeOther)
-                    .raw_header("Location", "/login")
-                    .ok();
-            }
-            let (title, message) = match self.status.code {
-                403 => (
-                    "You don't have access",
-                    "You don't have permission to view this page.",
-                ),
-                404 => (
-                    "Page not found",
-                    "This page doesn't exist, or it may have been moved or deleted.",
-                ),
-                400 | 409 | 422 => (
-                    "That didn't work",
-                    "The request couldn't be processed. Go back and try again.",
-                ),
-                _ => (
-                    "Something went wrong",
-                    "An unexpected error occurred on the server. Please try again in a moment.",
-                ),
-            };
-            let page = Template::render(
-                "errors/error",
-                context! { code: self.status.code, title: title, message: message },
-            );
-            if let Ok(template) = page.respond_to(request) {
-                return Response::build_from(template).status(self.status).ok();
-            }
-        }
-
-        // Fallback: JSON response for API clients
-        Response::build()
-            .status(self.status)
-            .header(rocket::http::ContentType::JSON)
-            .sized_body(self.json.len(), std::io::Cursor::new(self.json))
-            .ok()
-    }
-}
-
-#[catch(400)]
-fn catch_400() -> CatcherJsonBody {
-    catcher_response(Status::BadRequest, "The request was invalid.")
-}
-
-#[catch(401)]
-fn catch_401() -> CatcherJsonBody {
-    catcher_response(Status::Unauthorized, "Authentication required.")
-}
-
-#[catch(403)]
-fn catch_403() -> CatcherJsonBody {
-    catcher_response(
-        Status::Forbidden,
-        "You do not have permission to perform this action.",
-    )
-}
-
-#[catch(404)]
-fn catch_404() -> CatcherJsonBody {
-    catcher_response(Status::NotFound, "The requested resource was not found.")
-}
-
-#[catch(409)]
-fn catch_409() -> CatcherJsonBody {
-    catcher_response(
-        Status::Conflict,
-        "The request conflicts with existing data.",
-    )
-}
-
-#[catch(422)]
-fn catch_422() -> CatcherJsonBody {
-    catcher_response(
-        Status::UnprocessableEntity,
-        "The request body could not be processed.",
-    )
-}
-
-#[catch(500)]
-fn catch_500() -> CatcherJsonBody {
-    catcher_response(
-        Status::InternalServerError,
-        "An internal server error occurred.",
-    )
 }
 
 /// Dirs, DB pool, migrations, master key bootstrap, unlock state.

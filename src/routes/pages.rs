@@ -654,18 +654,10 @@ pub async fn files_folders(
     unlock_state: &State<UnlockState>,
     user: SessionSetupComplete,
     path: Option<String>,
-) -> Result<
-    rocket::serde::json::Json<serde_json::Value>,
-    (Status, rocket::serde::json::Json<serde_json::Value>),
-> {
+) -> Result<rocket::serde::json::Json<serde_json::Value>, AppError> {
     let lib = require_library(pool.inner(), &user.0.id)
         .await
-        .map_err(|_| {
-            (
-                Status::NotFound,
-                rocket::serde::json::Json(serde_json::json!({"error": "Library not found."})),
-            )
-        })?;
+        .map_err(|_| AppError::NotFound)?;
 
     let user_path = path.as_deref().unwrap_or("");
 
@@ -676,13 +668,7 @@ pub async fn files_folders(
         user_path,
         false,
     )
-    .await
-    .map_err(|e| {
-        (
-            e.status(),
-            rocket::serde::json::Json(serde_json::json!({"error": e.client_message()})),
-        )
-    })?;
+    .await?;
 
     let folders: Vec<serde_json::Value> = entries
         .into_iter()
@@ -1067,36 +1053,21 @@ pub async fn upload_file(
     user: SessionSetupComplete,
     path: String,
     data: rocket::data::Data<'_>,
-) -> Result<
-    rocket::serde::json::Json<serde_json::Value>,
-    (Status, rocket::serde::json::Json<serde_json::Value>),
-> {
+) -> Result<rocket::serde::json::Json<serde_json::Value>, AppError> {
     use rocket::data::ToByteUnit;
 
     let lib = require_library(pool.inner(), &user.0.id)
         .await
-        .map_err(|_| {
-            (
-                Status::NotFound,
-                rocket::serde::json::Json(serde_json::json!({"error": "Library not found."})),
-            )
-        })?;
+        .map_err(|_| AppError::NotFound)?;
 
     let allowed = config.direct_upload_limit();
-    let stream = data.open(allowed.bytes()).into_bytes().await.map_err(|e| {
-        (
-            Status::InternalServerError,
-            rocket::serde::json::Json(serde_json::json!({"error": format!("Read failed: {e}")})),
-        )
-    })?;
+    let stream = data.open(allowed.bytes()).into_bytes().await?;
 
     if !stream.is_complete() {
-        return Err((
-            Status::PayloadTooLarge,
-            rocket::serde::json::Json(
-                serde_json::json!({"error": format!("File exceeds the {} limit for a single upload.", format_bytes(allowed))}),
-            ),
-        ));
+        return Err(AppError::PayloadTooLarge(format!(
+            "File exceeds the {} limit for a single upload.",
+            format_bytes(allowed)
+        )));
     }
 
     let bytes = stream.into_inner();
@@ -1110,10 +1081,9 @@ pub async fn upload_file(
         Some(&path),
         None,
     )
-    .await
-    .map_err(json_error)?;
+    .await?;
 
-    match fs_service::upload_file_owned(
+    let result = fs_service::upload_file_owned(
         config.inner(),
         unlock_state.inner(),
         &lib.id,
@@ -1121,21 +1091,15 @@ pub async fn upload_file(
         bytes,
         false,
     )
-    .await
-    {
-        Ok(result) => Ok(rocket::serde::json::Json(serde_json::json!({
-            "success": true,
-            "path": result.path,
-            "size": result.size,
-            "disk_size": result.disk_size,
-            "checksum_sha256": result.checksum_sha256,
-            "mime_type": result.mime_type,
-        }))),
-        Err(e) => Err((
-            e.status(),
-            rocket::serde::json::Json(serde_json::json!({"error": e.client_message()})),
-        )),
-    }
+    .await?;
+    Ok(rocket::serde::json::Json(serde_json::json!({
+        "success": true,
+        "path": result.path,
+        "size": result.size,
+        "disk_size": result.disk_size,
+        "checksum_sha256": result.checksum_sha256,
+        "mime_type": result.mime_type,
+    })))
 }
 
 /// POST /files/chunked/init — starts a chunked upload session for the browser UI.
@@ -1146,18 +1110,10 @@ pub async fn chunked_init_upload(
     _csrf: CsrfXhr,
     user: SessionSetupComplete,
     body: rocket::serde::json::Json<ChunkedInitRequest>,
-) -> Result<
-    rocket::serde::json::Json<serde_json::Value>,
-    (Status, rocket::serde::json::Json<serde_json::Value>),
-> {
+) -> Result<rocket::serde::json::Json<serde_json::Value>, AppError> {
     let lib = require_library(pool.inner(), &user.0.id)
         .await
-        .map_err(|_| {
-            (
-                Status::NotFound,
-                rocket::serde::json::Json(serde_json::json!({"error": "Library not found."})),
-            )
-        })?;
+        .map_err(|_| AppError::NotFound)?;
 
     let result = chunk_service::init_upload(
         pool.inner(),
@@ -1173,7 +1129,7 @@ pub async fn chunked_init_upload(
         },
     )
     .await
-    .map_err(|e| {
+    .inspect_err(|e| {
         tracing::warn!(
             user = %user.0.id,
             path = %body.path,
@@ -1184,10 +1140,6 @@ pub async fn chunked_init_upload(
             error = %e,
             "chunked init rejected"
         );
-        (
-            e.status(),
-            rocket::serde::json::Json(serde_json::json!({"error": e.client_message()})),
-        )
     })?;
 
     Ok(rocket::serde::json::Json(serde_json::json!({
@@ -1209,38 +1161,21 @@ pub async fn chunked_receive_chunk(
     upload_id: &str,
     chunk_index: u32,
     data: rocket::data::Data<'_>,
-) -> Result<
-    rocket::serde::json::Json<serde_json::Value>,
-    (Status, rocket::serde::json::Json<serde_json::Value>),
-> {
+) -> Result<rocket::serde::json::Json<serde_json::Value>, AppError> {
     use rocket::data::ToByteUnit;
 
     let lib = require_library(pool.inner(), &user.0.id)
         .await
-        .map_err(|_| {
-            (
-                Status::NotFound,
-                rocket::serde::json::Json(serde_json::json!({"error": "Library not found."})),
-            )
-        })?;
+        .map_err(|_| AppError::NotFound)?;
 
     let allowed = (config.chunk_size_bytes + 1).bytes();
-    let stream = data.open(allowed).into_bytes().await.map_err(|e| {
-        (
-            Status::InternalServerError,
-            rocket::serde::json::Json(
-                serde_json::json!({"error": format!("Failed to read chunk data: {e}")}),
-            ),
-        )
-    })?;
+    let stream = data.open(allowed).into_bytes().await?;
 
     if !stream.is_complete() {
-        return Err((
-            Status::PayloadTooLarge,
-            rocket::serde::json::Json(serde_json::json!({
-                "error": format!("Chunk exceeds the maximum chunk size of {} bytes.", config.chunk_size_bytes)
-            })),
-        ));
+        return Err(AppError::PayloadTooLarge(format!(
+            "Chunk exceeds the maximum chunk size of {} bytes.",
+            config.chunk_size_bytes
+        )));
     }
 
     let result = chunk_service::receive_chunk(
@@ -1253,13 +1188,7 @@ pub async fn chunked_receive_chunk(
         chunk_index,
         &stream.into_inner(),
     )
-    .await
-    .map_err(|e| {
-        (
-            e.status(),
-            rocket::serde::json::Json(serde_json::json!({"error": e.client_message()})),
-        )
-    })?;
+    .await?;
 
     Ok(rocket::serde::json::Json(serde_json::json!({
         "upload_id": result.upload_id,
@@ -1278,18 +1207,10 @@ pub async fn chunked_complete_upload(
     _csrf: CsrfXhr,
     user: SessionSetupComplete,
     body: rocket::serde::json::Json<ChunkedCompleteRequest>,
-) -> Result<
-    rocket::serde::json::Json<serde_json::Value>,
-    (Status, rocket::serde::json::Json<serde_json::Value>),
-> {
+) -> Result<rocket::serde::json::Json<serde_json::Value>, AppError> {
     let lib = require_library(pool.inner(), &user.0.id)
         .await
-        .map_err(|_| {
-            (
-                Status::NotFound,
-                rocket::serde::json::Json(serde_json::json!({"error": "Library not found."})),
-            )
-        })?;
+        .map_err(|_| AppError::NotFound)?;
 
     let result = chunk_service::complete_upload(
         pool.inner(),
@@ -1301,13 +1222,7 @@ pub async fn chunked_complete_upload(
         &body.upload_id,
         body.verify.unwrap_or(false),
     )
-    .await
-    .map_err(|e| {
-        (
-            e.status(),
-            rocket::serde::json::Json(serde_json::json!({"error": e.client_message()})),
-        )
-    })?;
+    .await?;
 
     Ok(rocket::serde::json::Json(serde_json::json!({
         "success": true,
@@ -1339,18 +1254,10 @@ pub async fn chunked_cancel_upload(
     _csrf: CsrfXhr,
     user: SessionSetupComplete,
     upload_id: String,
-) -> Result<
-    rocket::serde::json::Json<serde_json::Value>,
-    (Status, rocket::serde::json::Json<serde_json::Value>),
-> {
+) -> Result<rocket::serde::json::Json<serde_json::Value>, AppError> {
     let lib = require_library(pool.inner(), &user.0.id)
         .await
-        .map_err(|_| {
-            (
-                Status::NotFound,
-                rocket::serde::json::Json(serde_json::json!({"error": "Library not found."})),
-            )
-        })?;
+        .map_err(|_| AppError::NotFound)?;
 
     chunk_service::cancel_upload(
         pool.inner(),
@@ -1360,13 +1267,7 @@ pub async fn chunked_cancel_upload(
         "library",
         &upload_id,
     )
-    .await
-    .map_err(|e| {
-        (
-            e.status(),
-            rocket::serde::json::Json(serde_json::json!({"error": e.client_message()})),
-        )
-    })?;
+    .await?;
 
     Ok(rocket::serde::json::Json(serde_json::json!({
         "success": true,
@@ -2075,20 +1976,6 @@ fn validate_entry_name(name: &str) -> Result<&str, AppError> {
     Ok(name)
 }
 
-/// JSON error body for XHR endpoints: `{"error": "<user-facing message>"}`.
-pub(crate) fn json_error(e: AppError) -> (Status, rocket::serde::json::Json<serde_json::Value>) {
-    if matches!(
-        e,
-        AppError::Internal(_) | AppError::Sqlx(_) | AppError::Io(_)
-    ) {
-        tracing::error!(error = %e, "File operation failed");
-    }
-    (
-        e.status(),
-        rocket::serde::json::Json(serde_json::json!({ "error": e.client_message() })),
-    )
-}
-
 /// One line per failed item in bulk responses, e.g. `report.pdf: Not found.`
 fn bulk_error(path: &str, e: &AppError) -> String {
     format!("{}: {}", file_name_from_path(path), e.client_message())
@@ -2100,23 +1987,17 @@ async fn ensure_name_free(
     kind: fs_service::TargetKind,
     target_id: &str,
     path: &str,
-) -> Result<(), (Status, rocket::serde::json::Json<serde_json::Value>)> {
-    if fs_service::entry_exists(config, kind, target_id, path)
-        .await
-        .map_err(json_error)?
-    {
-        return Err(json_error(AppError::Conflict(format!(
+) -> Result<(), AppError> {
+    if fs_service::entry_exists(config, kind, target_id, path).await? {
+        return Err(AppError::Conflict(format!(
             "“{}” already exists here.",
             file_name_from_path(path)
-        ))));
+        )));
     }
     Ok(())
 }
 
-pub(crate) type JsonResult = Result<
-    rocket::serde::json::Json<serde_json::Value>,
-    (Status, rocket::serde::json::Json<serde_json::Value>),
->;
+pub(crate) type JsonResult = Result<rocket::serde::json::Json<serde_json::Value>, AppError>;
 
 #[derive(serde::Deserialize)]
 pub struct MkdirRequest {
@@ -2139,10 +2020,8 @@ pub async fn api_mkdir(
     user: SessionSetupComplete,
     body: rocket::serde::json::Json<MkdirRequest>,
 ) -> JsonResult {
-    let lib = require_library(pool.inner(), &user.0.id)
-        .await
-        .map_err(json_error)?;
-    let name = validate_entry_name(&body.name).map_err(json_error)?;
+    let lib = require_library(pool.inner(), &user.0.id).await?;
+    let name = validate_entry_name(&body.name)?;
     let full = join_dir_and_name(&normalize_dir_path(&body.path), name);
     ensure_name_free(
         config.inner(),
@@ -2151,9 +2030,7 @@ pub async fn api_mkdir(
         &full,
     )
     .await?;
-    fs_service::create_directory(config.inner(), &lib.id, &full)
-        .await
-        .map_err(json_error)?;
+    fs_service::create_directory(config.inner(), &lib.id, &full).await?;
     Ok(rocket::serde::json::Json(
         serde_json::json!({ "path": full }),
     ))
@@ -2168,14 +2045,10 @@ pub async fn api_rename(
     user: SessionSetupComplete,
     body: rocket::serde::json::Json<RenameRequest>,
 ) -> JsonResult {
-    let lib = require_library(pool.inner(), &user.0.id)
-        .await
-        .map_err(json_error)?;
-    let name = validate_entry_name(&body.new_name).map_err(json_error)?;
+    let lib = require_library(pool.inner(), &user.0.id).await?;
+    let name = validate_entry_name(&body.new_name)?;
     let new_path = join_dir_and_name(&parent_path(&body.path), name);
-    fs_service::rename_entry(config.inner(), &lib.id, &body.path, &new_path)
-        .await
-        .map_err(json_error)?;
+    fs_service::rename_entry(config.inner(), &lib.id, &body.path, &new_path).await?;
     Ok(rocket::serde::json::Json(
         serde_json::json!({ "path": new_path }),
     ))
@@ -2190,7 +2063,7 @@ pub async fn space_api_mkdir(
     space_id: &str,
     body: rocket::serde::json::Json<MkdirRequest>,
 ) -> JsonResult {
-    let name = validate_entry_name(&body.name).map_err(json_error)?;
+    let name = validate_entry_name(&body.name)?;
     let full = join_dir_and_name(&normalize_dir_path(&body.path), name);
     ensure_name_free(
         config.inner(),
@@ -2199,9 +2072,7 @@ pub async fn space_api_mkdir(
         &full,
     )
     .await?;
-    fs_service::create_space_directory(config.inner(), space_id, &full)
-        .await
-        .map_err(json_error)?;
+    fs_service::create_space_directory(config.inner(), space_id, &full).await?;
     Ok(rocket::serde::json::Json(
         serde_json::json!({ "path": full }),
     ))
@@ -2216,11 +2087,9 @@ pub async fn space_api_rename(
     space_id: &str,
     body: rocket::serde::json::Json<RenameRequest>,
 ) -> JsonResult {
-    let name = validate_entry_name(&body.new_name).map_err(json_error)?;
+    let name = validate_entry_name(&body.new_name)?;
     let new_path = join_dir_and_name(&parent_path(&body.path), name);
-    fs_service::rename_space_entry(config.inner(), space_id, &body.path, &new_path)
-        .await
-        .map_err(json_error)?;
+    fs_service::rename_space_entry(config.inner(), space_id, &body.path, &new_path).await?;
     Ok(rocket::serde::json::Json(
         serde_json::json!({ "path": new_path }),
     ))
@@ -2476,10 +2345,7 @@ pub async fn space_folders(
     _reader: SessionSpaceReader,
     space_id: &str,
     path: Option<String>,
-) -> Result<
-    rocket::serde::json::Json<serde_json::Value>,
-    (Status, rocket::serde::json::Json<serde_json::Value>),
-> {
+) -> Result<rocket::serde::json::Json<serde_json::Value>, AppError> {
     let user_path = path.as_deref().unwrap_or("");
 
     let entries = fs_service::list_space_directory(
@@ -2489,13 +2355,7 @@ pub async fn space_folders(
         user_path,
         false,
     )
-    .await
-    .map_err(|_| {
-        (
-            Status::InternalServerError,
-            rocket::serde::json::Json(serde_json::json!({"error": "Failed to list directory."})),
-        )
-    })?;
+    .await?;
 
     let folders: Vec<serde_json::Value> = entries
         .iter()
@@ -3083,29 +2943,17 @@ pub async fn space_upload_file(
     space_id: &str,
     path: String,
     data: rocket::data::Data<'_>,
-) -> Result<
-    rocket::serde::json::Json<serde_json::Value>,
-    (Status, rocket::serde::json::Json<serde_json::Value>),
-> {
+) -> Result<rocket::serde::json::Json<serde_json::Value>, AppError> {
     use rocket::data::ToByteUnit;
 
     let allowed = config.direct_upload_limit();
-    let stream = data.open(allowed.bytes()).into_bytes().await.map_err(|e| {
-        (
-            Status::InternalServerError,
-            rocket::serde::json::Json(
-                serde_json::json!({"error": format!("Failed to read upload data: {e}")}),
-            ),
-        )
-    })?;
+    let stream = data.open(allowed.bytes()).into_bytes().await?;
 
     if !stream.is_complete() {
-        return Err((
-            Status::PayloadTooLarge,
-            rocket::serde::json::Json(serde_json::json!({
-                "error": format!("File exceeds the {} limit for a single upload.", format_bytes(allowed))
-            })),
-        ));
+        return Err(AppError::PayloadTooLarge(format!(
+            "File exceeds the {} limit for a single upload.",
+            format_bytes(allowed)
+        )));
     }
 
     let bytes = stream.into_inner();
@@ -3119,8 +2967,7 @@ pub async fn space_upload_file(
         Some(&path),
         None,
     )
-    .await
-    .map_err(json_error)?;
+    .await?;
 
     let result = fs_service::upload_space_file_owned(
         config.inner(),
@@ -3130,8 +2977,7 @@ pub async fn space_upload_file(
         bytes,
         true,
     )
-    .await
-    .map_err(json_error)?;
+    .await?;
 
     Ok(rocket::serde::json::Json(serde_json::json!({
         "success": true,
@@ -3180,10 +3026,7 @@ pub async fn space_chunked_init_upload(
     writer: SessionSpaceWriter,
     space_id: &str,
     body: rocket::serde::json::Json<ChunkedInitRequest>,
-) -> Result<
-    rocket::serde::json::Json<serde_json::Value>,
-    (Status, rocket::serde::json::Json<serde_json::Value>),
-> {
+) -> Result<rocket::serde::json::Json<serde_json::Value>, AppError> {
     let result = chunk_service::init_upload(
         pool.inner(),
         config.inner(),
@@ -3197,13 +3040,7 @@ pub async fn space_chunked_init_upload(
             checksum_sha256: body.checksum_sha256.clone(),
         },
     )
-    .await
-    .map_err(|e| {
-        (
-            e.status(),
-            rocket::serde::json::Json(serde_json::json!({"error": e.client_message()})),
-        )
-    })?;
+    .await?;
 
     Ok(rocket::serde::json::Json(serde_json::json!({
         "upload_id": result.upload_id,
@@ -3229,29 +3066,17 @@ pub async fn space_chunked_receive_chunk(
     upload_id: &str,
     chunk_index: u32,
     data: rocket::data::Data<'_>,
-) -> Result<
-    rocket::serde::json::Json<serde_json::Value>,
-    (Status, rocket::serde::json::Json<serde_json::Value>),
-> {
+) -> Result<rocket::serde::json::Json<serde_json::Value>, AppError> {
     use rocket::data::ToByteUnit;
 
     let allowed = (config.chunk_size_bytes + 1).bytes();
-    let stream = data.open(allowed).into_bytes().await.map_err(|e| {
-        (
-            Status::InternalServerError,
-            rocket::serde::json::Json(
-                serde_json::json!({"error": format!("Failed to read chunk data: {e}")}),
-            ),
-        )
-    })?;
+    let stream = data.open(allowed).into_bytes().await?;
 
     if !stream.is_complete() {
-        return Err((
-            Status::PayloadTooLarge,
-            rocket::serde::json::Json(serde_json::json!({
-                "error": format!("Chunk exceeds the maximum chunk size of {} bytes.", config.chunk_size_bytes)
-            })),
-        ));
+        return Err(AppError::PayloadTooLarge(format!(
+            "Chunk exceeds the maximum chunk size of {} bytes.",
+            config.chunk_size_bytes
+        )));
     }
 
     let result = chunk_service::receive_chunk(
@@ -3264,13 +3089,7 @@ pub async fn space_chunked_receive_chunk(
         chunk_index,
         &stream.into_inner(),
     )
-    .await
-    .map_err(|e| {
-        (
-            e.status(),
-            rocket::serde::json::Json(serde_json::json!({"error": e.client_message()})),
-        )
-    })?;
+    .await?;
 
     Ok(rocket::serde::json::Json(serde_json::json!({
         "upload_id": result.upload_id,
@@ -3290,10 +3109,7 @@ pub async fn space_chunked_complete_upload(
     writer: SessionSpaceWriter,
     space_id: &str,
     body: rocket::serde::json::Json<ChunkedCompleteRequest>,
-) -> Result<
-    rocket::serde::json::Json<serde_json::Value>,
-    (Status, rocket::serde::json::Json<serde_json::Value>),
-> {
+) -> Result<rocket::serde::json::Json<serde_json::Value>, AppError> {
     let result = chunk_service::complete_upload(
         pool.inner(),
         config.inner(),
@@ -3304,13 +3120,7 @@ pub async fn space_chunked_complete_upload(
         &body.upload_id,
         body.verify.unwrap_or(false),
     )
-    .await
-    .map_err(|e| {
-        (
-            e.status(),
-            rocket::serde::json::Json(serde_json::json!({"error": e.client_message()})),
-        )
-    })?;
+    .await?;
 
     Ok(rocket::serde::json::Json(serde_json::json!({
         "success": true,
@@ -3345,10 +3155,7 @@ pub async fn space_chunked_cancel_upload(
     writer: SessionSpaceWriter,
     space_id: &str,
     upload_id: String,
-) -> Result<
-    rocket::serde::json::Json<serde_json::Value>,
-    (Status, rocket::serde::json::Json<serde_json::Value>),
-> {
+) -> Result<rocket::serde::json::Json<serde_json::Value>, AppError> {
     chunk_service::cancel_upload(
         pool.inner(),
         config.inner(),
@@ -3357,13 +3164,7 @@ pub async fn space_chunked_cancel_upload(
         "space",
         &upload_id,
     )
-    .await
-    .map_err(|e| {
-        (
-            e.status(),
-            rocket::serde::json::Json(serde_json::json!({"error": e.client_message()})),
-        )
-    })?;
+    .await?;
 
     Ok(rocket::serde::json::Json(serde_json::json!({
         "success": true,

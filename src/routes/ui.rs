@@ -25,8 +25,8 @@ use crate::models::session::Session;
 use crate::models::space::{Space, SpaceAccess};
 use crate::models::user::User;
 use crate::routes::pages::{
-    file_icon, file_name_from_path, format_bytes, icon_glyph, json_error, parent_path,
-    require_library, JsonResult,
+    file_icon, file_name_from_path, format_bytes, icon_glyph, parent_path, require_library,
+    JsonResult,
 };
 use crate::services::fs_service::{self, TargetKind};
 use crate::services::integrity_service::{self, IntegrityEvent};
@@ -167,18 +167,12 @@ pub async fn dismiss_notification(
     id: &str,
 ) -> JsonResult {
     let ev = integrity_service::get_event(pool.inner(), id)
-        .await
-        .map_err(json_error)?
-        .ok_or_else(|| json_error(AppError::NotFound))?;
-    if !can_dismiss(pool.inner(), &user.0, &ev)
-        .await
-        .map_err(json_error)?
-    {
-        return Err(json_error(AppError::NotFound));
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if !can_dismiss(pool.inner(), &user.0, &ev).await? {
+        return Err(AppError::NotFound);
     }
-    integrity_service::acknowledge_event(pool.inner(), id)
-        .await
-        .map_err(json_error)?;
+    integrity_service::acknowledge_event(pool.inner(), id).await?;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -290,9 +284,7 @@ pub async fn files_info(
     user: SessionSetupComplete,
     path: String,
 ) -> JsonResult {
-    let lib = require_library(pool.inner(), &user.0.id)
-        .await
-        .map_err(json_error)?;
+    let lib = require_library(pool.inner(), &user.0.id).await?;
     entry_details(
         pool.inner(),
         config.inner(),
@@ -304,7 +296,6 @@ pub async fn files_info(
     )
     .await
     .map(Json)
-    .map_err(json_error)
 }
 
 /// GET /spaces/<space_id>/info?<path> — JSON for the details panel.
@@ -328,7 +319,6 @@ pub async fn space_info(
     )
     .await
     .map(Json)
-    .map_err(json_error)
 }
 
 /// Fully decrypt one file to confirm it's intact; record an alert if not.
@@ -396,9 +386,7 @@ pub async fn files_verify(
     user: SessionSetupComplete,
     path: String,
 ) -> JsonResult {
-    let lib = require_library(pool.inner(), &user.0.id)
-        .await
-        .map_err(json_error)?;
+    let lib = require_library(pool.inner(), &user.0.id).await?;
     verify_entry(
         pool.inner(),
         config.inner(),
@@ -409,7 +397,6 @@ pub async fn files_verify(
     )
     .await
     .map(Json)
-    .map_err(json_error)
 }
 
 /// POST /spaces/<space_id>/verify?<path> — XHR: check one file's integrity now.
@@ -433,7 +420,6 @@ pub async fn space_verify(
     )
     .await
     .map(Json)
-    .map_err(json_error)
 }
 
 // ---------------------------------------------------------------------------

@@ -38,7 +38,7 @@ async fn upload(
 }
 
 fn error_of(v: &Value) -> &str {
-    v["error"].as_str().unwrap_or_default()
+    v["error"]["description"].as_str().unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------
@@ -61,6 +61,9 @@ async fn direct_upload_is_refused_when_it_would_exceed_the_quota() {
         error_of(&body).starts_with("Not enough storage: this needs"),
         "{body}"
     );
+    assert_eq!(body["error"]["code"], "quota_exceeded");
+    let details = &body["error"]["details"];
+    assert!(details["needed"].as_u64().unwrap() > details["available"].as_u64().unwrap());
 
     // Overwriting a file only needs the difference.
     let (status, body) = upload(&client, &csrf, "/files", "a.txt", 1800).await;

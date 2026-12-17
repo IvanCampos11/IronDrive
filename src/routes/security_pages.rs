@@ -26,7 +26,7 @@ use crate::services::recovery_service;
 use crate::services::unlock_state::UnlockState;
 
 use super::encryption::{UNLOCK_ATTEMPTS, UNLOCK_WINDOW_SECS};
-use super::pages::{json_error, JsonResult};
+use super::pages::JsonResult;
 
 /// Only same-site paths are allowed as a post-unlock destination.
 fn safe_next(next: Option<&str>) -> String {
@@ -516,23 +516,23 @@ pub async fn admin_reset(
     body: Json<AdminResetRequest>,
 ) -> JsonResult {
     if user.0.role != "admin" {
-        return Err(json_error(AppError::Forbidden));
+        return Err(AppError::Forbidden);
     }
     if id == user.0.id {
-        return Err(json_error(AppError::Validation(
+        return Err(AppError::Validation(
             "Change your own password in Settings.".into(),
-        )));
+        ));
     }
     let issued =
         recovery_service::issue_reset_code(pool.inner(), &user.0.id, id, body.reason.as_deref())
             .await
             .map_err(|e| match e {
-                AppError::RecoveryNotAvailable => json_error(AppError::Validation(
+                AppError::RecoveryNotAvailable => AppError::Validation(
                     "This person uses Maximum protection with one password. Resetting it would \
                      make their files unreadable, so it can't be done here."
                         .into(),
-                )),
-                e => json_error(e),
+                ),
+                e => e,
             })?;
     Ok(Json(serde_json::to_value(issued).unwrap_or_default()))
 }
@@ -545,9 +545,7 @@ pub async fn dismiss_security_notice(
     user: SessionSetupComplete,
     id: &str,
 ) -> JsonResult {
-    recovery_service::acknowledge_notice(pool.inner(), &user.0.id, id)
-        .await
-        .map_err(json_error)?;
+    recovery_service::acknowledge_notice(pool.inner(), &user.0.id, id).await?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
