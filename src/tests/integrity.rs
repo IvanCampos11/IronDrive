@@ -485,7 +485,7 @@ async fn admin_scan_requires_target_id() {
         .dispatch()
         .await;
 
-    assert_eq!(resp.status(), Status::BadRequest);
+    assert_eq!(resp.status(), Status::UnprocessableEntity);
 }
 
 #[tokio::test]
@@ -501,7 +501,7 @@ async fn admin_list_events_requires_target_id() {
         .dispatch()
         .await;
 
-    assert_eq!(resp.status(), Status::BadRequest);
+    assert_eq!(resp.status(), Status::UnprocessableEntity);
 }
 
 #[tokio::test]

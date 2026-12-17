@@ -201,7 +201,7 @@ pub async fn setup_library(
         Err(rocket::serde::json::Error::Parse(raw, _)) if raw.trim().is_empty() => {
             SetupLibraryRequest::default()
         }
-        Err(e) => return Err(AppError::Validation(format!("Invalid request body: {e}"))),
+        Err(e) => return Err(AppError::BadRequest(format!("Invalid request body: {e}"))),
     };
     let tier = body.tier.as_deref().unwrap_or(key_service::TIER_SERVER);
     let password_mode = body

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::AppConfig;
 use crate::db::DbPool;
-use crate::errors::AppError;
+use crate::errors::{AppError, BulkError};
 use crate::guards::csrf_guard::{ensure_csrf_token, CsrfXhr};
 use crate::guards::session_guard::SessionSetupComplete;
 use crate::guards::space_guard::{SessionSpaceWriter, SpaceWriter};
@@ -119,10 +119,11 @@ async fn restore_many(
                 id: id.clone(),
                 path,
             }),
-            Err(AppError::NotFound) => {
-                errors.push("An item is no longer in the trash.".to_string())
-            }
-            Err(e) => errors.push(e.client_message()),
+            Err(AppError::NotFound) => errors.push(BulkError {
+                message: "An item is no longer in the trash.".into(),
+                ..BulkError::for_id(id, &AppError::NotFound)
+            }),
+            Err(e) => errors.push(BulkError::for_id(id, &e)),
         }
     }
     serde_json::json!({ "restored": restored, "errors": errors })
@@ -141,7 +142,7 @@ async fn delete_many(
         match trash_service::delete_forever(pool, config, kind, target_id, id).await {
             Ok(()) => deleted += 1,
             Err(AppError::NotFound) => {}
-            Err(e) => errors.push(e.client_message()),
+            Err(e) => errors.push(BulkError::for_id(id, &e)),
         }
     }
     serde_json::json!({ "deleted": deleted, "errors": errors })

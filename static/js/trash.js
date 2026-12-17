@@ -88,7 +88,7 @@
       var done = res.restored || [];
       var doneIds = new Set(done.map(function (x) { return x.id; }));
       removeRows(list.filter(function (r) { return doneIds.has(r.getAttribute('data-id')); }));
-      if ((res.errors || []).length) ID.toast(res.errors[0], { error: true });
+      if ((res.errors || []).length) ID.toast(ID.bulkErrorText(res.errors[0]), { error: true });
       if (done.length === 1) {
         var path = done[0].path;
         var parent = path.indexOf('/') >= 0 ? path.slice(0, path.lastIndexOf('/')) : '';
@@ -113,7 +113,7 @@
     }).then(function (yes) {
       if (!yes) return;
       return ID.request(BASE + '/delete', { method: 'POST', json: { ids: ids(list) } }).then(function (res) {
-        if ((res.errors || []).length) { ID.toast(res.errors[0], { error: true }); window.location.reload(); return; }
+        if ((res.errors || []).length) { ID.toast(ID.bulkErrorText(res.errors[0]), { error: true }); window.location.reload(); return; }
         removeRows(list);
         ID.toast(one ? 'Deleted forever' : plural(list.length, 'item') + ' deleted forever');
       });

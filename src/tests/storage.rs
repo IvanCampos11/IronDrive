@@ -38,7 +38,7 @@ async fn upload(
 }
 
 fn error_of(v: &Value) -> &str {
-    v["error"]["description"].as_str().unwrap_or_default()
+    v["error"]["message"].as_str().unwrap_or_default()
 }
 
 // ---------------------------------------------------------------------------

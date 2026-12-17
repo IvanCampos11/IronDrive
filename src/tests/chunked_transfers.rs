@@ -468,7 +468,7 @@ async fn small_file_falls_back_to_single_request_upload() {
         .dispatch()
         .await;
 
-    assert_eq!(init_resp.status(), Status::BadRequest);
+    assert_eq!(init_resp.status(), Status::UnprocessableEntity);
 }
 
 #[tokio::test]
@@ -543,7 +543,7 @@ async fn chunked_init_rejects_oversized_file() {
         .dispatch()
         .await;
 
-    assert_eq!(init_resp.status(), Status::BadRequest);
+    assert_eq!(init_resp.status(), Status::UnprocessableEntity);
 }
 
 #[tokio::test]
@@ -572,5 +572,5 @@ async fn chunked_init_rejects_invalid_checksum_format() {
         .dispatch()
         .await;
 
-    assert_eq!(init_resp.status(), Status::BadRequest);
+    assert_eq!(init_resp.status(), Status::UnprocessableEntity);
 }

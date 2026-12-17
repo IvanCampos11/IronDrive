@@ -80,7 +80,7 @@ async fn check_space_permission(
 ) -> Result<SpaceWithMeta, (Status, AppError)> {
     let space_id = extract_space_id(request).ok_or((
         Status::BadRequest,
-        AppError::Validation("Missing space ID in request path.".into()),
+        AppError::BadRequest("Missing space ID in request path.".into()),
     ))?;
 
     let pool = request.rocket().state::<DbPool>().ok_or((

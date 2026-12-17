@@ -14,7 +14,7 @@ use rocket_dyn_templates::{context, Template};
 
 use crate::config::AppConfig;
 use crate::db::DbPool;
-use crate::errors::AppError;
+use crate::errors::{AppError, BulkError};
 use crate::guards::csrf_guard::{ensure_csrf_token, validate_csrf, CsrfXhr};
 use crate::guards::session_guard::{SessionSetupComplete, SessionUser, COOKIE_NAME};
 use crate::guards::space_guard::{SessionSpaceAdmin, SessionSpaceReader, SessionSpaceWriter};
@@ -941,14 +941,14 @@ async fn trash_paths(
     target_id: &str,
     paths: &[String],
     user_id: &str,
-) -> (Vec<String>, Vec<String>) {
+) -> (Vec<String>, Vec<BulkError>) {
     let mut ids = Vec::new();
     let mut errors = Vec::new();
     for path in paths {
         match trash_service::move_to_trash(pool, config, kind, target_id, path, Some(user_id)).await
         {
             Ok(item) => ids.push(item.id),
-            Err(e) => errors.push(bulk_error(path, &e)),
+            Err(e) => errors.push(BulkError::for_path(path, &e)),
         }
     }
     (ids, errors)
@@ -962,21 +962,9 @@ pub async fn bulk_delete(
     _csrf: CsrfXhr,
     user: SessionSetupComplete,
     data: rocket::serde::json::Json<BulkDeleteRequest>,
-) -> rocket::serde::json::Json<serde_json::Value> {
-    let lib = match require_library(pool.inner(), &user.0.id).await {
-        Ok(l) => l,
-        Err(_) => {
-            return rocket::serde::json::Json(
-                serde_json::json!({"deleted": 0, "errors": ["Library not found."]}),
-            )
-        }
-    };
-
-    if data.paths.is_empty() || data.paths.len() > 500 {
-        return rocket::serde::json::Json(
-            serde_json::json!({"deleted": 0, "errors": ["Invalid number of paths (1–500)."]}),
-        );
-    }
+) -> JsonResult {
+    let lib = require_library(pool.inner(), &user.0.id).await?;
+    check_bulk_count(&data.paths)?;
 
     let (trash_ids, errors) = trash_paths(
         pool.inner(),
@@ -988,11 +976,11 @@ pub async fn bulk_delete(
     )
     .await;
 
-    rocket::serde::json::Json(serde_json::json!({
+    Ok(rocket::serde::json::Json(serde_json::json!({
         "deleted": trash_ids.len(),
         "trash_ids": trash_ids,
         "errors": errors,
-    }))
+    })))
 }
 
 /// POST /files/bulk-move — XHR JSON endpoint for multi-file/folder move
@@ -1003,44 +991,32 @@ pub async fn bulk_move(
     _csrf: CsrfXhr,
     user: SessionSetupComplete,
     data: rocket::serde::json::Json<BulkMoveRequest>,
-) -> rocket::serde::json::Json<serde_json::Value> {
-    let lib = match require_library(pool.inner(), &user.0.id).await {
-        Ok(l) => l,
-        Err(_) => {
-            return rocket::serde::json::Json(
-                serde_json::json!({"moved": 0, "errors": ["Library not found."]}),
-            )
-        }
-    };
-
-    if data.paths.is_empty() || data.paths.len() > 500 {
-        return rocket::serde::json::Json(
-            serde_json::json!({"moved": 0, "errors": ["Invalid number of paths (1–500)."]}),
-        );
-    }
+) -> JsonResult {
+    let lib = require_library(pool.inner(), &user.0.id).await?;
+    check_bulk_count(&data.paths)?;
 
     let target_dir = normalize_dir_path(&data.target_dir);
     let mut moved = 0u32;
-    let mut errors: Vec<String> = Vec::new();
+    let mut errors: Vec<BulkError> = Vec::new();
 
     for old_path in &data.paths {
         let name = file_name_from_path(old_path);
         if name.is_empty() {
-            errors.push(format!("{}: Invalid source path.", old_path));
+            errors.push(BulkError::for_path(old_path, &invalid_source()));
             continue;
         }
 
         let new_path = join_dir_and_name(&target_dir, &name);
         match fs_service::rename_entry(config.inner(), &lib.id, old_path, &new_path).await {
             Ok(_) => moved += 1,
-            Err(e) => errors.push(bulk_error(old_path, &e)),
+            Err(e) => errors.push(BulkError::for_path(old_path, &e)),
         }
     }
 
-    rocket::serde::json::Json(serde_json::json!({
+    Ok(rocket::serde::json::Json(serde_json::json!({
         "moved": moved,
         "errors": errors,
-    }))
+    })))
 }
 
 /// POST /files/upload?<path> — receives raw file data from XHR
@@ -1976,9 +1952,18 @@ fn validate_entry_name(name: &str) -> Result<&str, AppError> {
     Ok(name)
 }
 
-/// One line per failed item in bulk responses, e.g. `report.pdf: Not found.`
-fn bulk_error(path: &str, e: &AppError) -> String {
-    format!("{}: {}", file_name_from_path(path), e.client_message())
+/// Bulk actions take 1–500 paths per request.
+fn check_bulk_count(paths: &[String]) -> Result<(), AppError> {
+    if paths.is_empty() || paths.len() > 500 {
+        return Err(AppError::Validation(
+            "Invalid number of paths (1–500).".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn invalid_source() -> AppError {
+    AppError::Validation("Invalid source path.".into())
 }
 
 /// `create_directory` is idempotent (mkdir -p); the UI wants "name taken" instead.
@@ -2875,12 +2860,8 @@ pub async fn space_bulk_delete(
     writer: SessionSpaceWriter,
     space_id: &str,
     data: rocket::serde::json::Json<BulkDeleteRequest>,
-) -> rocket::serde::json::Json<serde_json::Value> {
-    if data.paths.is_empty() || data.paths.len() > 500 {
-        return rocket::serde::json::Json(
-            serde_json::json!({"deleted": 0, "errors": ["Invalid number of paths (1–500)."]}),
-        );
-    }
+) -> JsonResult {
+    check_bulk_count(&data.paths)?;
 
     let (trash_ids, errors) = trash_paths(
         pool.inner(),
@@ -2892,11 +2873,11 @@ pub async fn space_bulk_delete(
     )
     .await;
 
-    rocket::serde::json::Json(serde_json::json!({
+    Ok(rocket::serde::json::Json(serde_json::json!({
         "deleted": trash_ids.len(),
         "trash_ids": trash_ids,
         "errors": errors,
-    }))
+    })))
 }
 
 /// POST /spaces/<space_id>/bulk-move — XHR JSON endpoint
@@ -2907,28 +2888,29 @@ pub async fn space_bulk_move(
     _writer: SessionSpaceWriter,
     space_id: &str,
     data: rocket::serde::json::Json<BulkMoveRequest>,
-) -> rocket::serde::json::Json<serde_json::Value> {
+) -> JsonResult {
+    check_bulk_count(&data.paths)?;
     let target_dir = normalize_dir_path(&data.target_dir);
     let mut moved = 0u64;
-    let mut errors: Vec<String> = Vec::new();
+    let mut errors: Vec<BulkError> = Vec::new();
 
     for path in &data.paths {
         let name = file_name_from_path(path);
         if name.is_empty() {
-            errors.push(format!("{}: invalid path", path));
+            errors.push(BulkError::for_path(path, &invalid_source()));
             continue;
         }
         let new_path = join_dir_and_name(&target_dir, &name);
         match fs_service::rename_space_entry(config.inner(), space_id, path, &new_path).await {
             Ok(_) => moved += 1,
-            Err(e) => errors.push(bulk_error(path, &e)),
+            Err(e) => errors.push(BulkError::for_path(path, &e)),
         }
     }
 
-    rocket::serde::json::Json(serde_json::json!({
+    Ok(rocket::serde::json::Json(serde_json::json!({
         "moved": moved,
         "errors": errors,
-    }))
+    })))
 }
 
 /// POST /spaces/<space_id>/upload — single-file upload

@@ -459,7 +459,8 @@
     var ok = result[verbed] || 0;
     var errors = result.errors || [];
     if (errors.length) {
-      ID.toast(ok ? (ok + ' of ' + total + ' ' + verbed + '. ' + errors[0]) : errors[0], { error: true });
+      var first = ID.bulkErrorText(errors[0]);
+      ID.toast(ok ? (ok + ' of ' + total + ' ' + verbed + '. ' + first) : first, { error: true });
     }
     return ok;
   }
@@ -489,7 +490,7 @@
     ID.request(TRASH_BASE + '/restore', { method: 'POST', json: { ids: ids } })
       .then(function (res) {
         var restored = (res.restored || []).map(function (r) { return r.path; });
-        if ((res.errors || []).length) ID.toast(res.errors[0], { error: true });
+        if ((res.errors || []).length) ID.toast(ID.bulkErrorText(res.errors[0]), { error: true });
         // Select what came back if it's in the folder being shown.
         refresh(restored);
         ID.refreshUsage();
