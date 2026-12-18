@@ -42,7 +42,7 @@ fn bob_password() -> String {
 // Test client builder
 // ---------------------------------------------------------------------------
 
-async fn test_client(tmp: &tempfile::TempDir) -> Client {
+pub(super) async fn test_client(tmp: &tempfile::TempDir) -> Client {
     let data_dir = tmp.path().join("data");
     let db_dir = tmp.path().join("db");
 
@@ -167,14 +167,19 @@ async fn setup_library(client: &Client, token: &str) -> Value {
 }
 
 /// Register + login + setup-library. Returns the bearer token.
-async fn create_ready_user(client: &Client, username: &str, email: &str, password: &str) -> String {
+pub(super) async fn create_ready_user(
+    client: &Client,
+    username: &str,
+    email: &str,
+    password: &str,
+) -> String {
     register_user(client, username, email, password).await;
     let token = login_user(client, username, password).await;
     setup_library(client, &token).await;
     token
 }
 
-fn auth_header(token: &str) -> Header<'static> {
+pub(super) fn auth_header(token: &str) -> Header<'static> {
     Header::new("Authorization", format!("Bearer {}", token))
 }
 

@@ -13,6 +13,7 @@ use crate::errors::AppError;
 use crate::guards::SetupComplete;
 use crate::models::library::PersonalLibrary;
 use crate::routes::download::{stream_file, RangeHeader, StreamedDownload};
+use crate::services::entry_ids;
 use crate::services::fs_service::{self, FsEntry, TargetKind};
 use crate::services::unlock_state::UnlockState;
 use crate::services::{chunk_service, quota_service, trash_service};
@@ -236,7 +237,7 @@ pub async fn list(
     let user_path = path.as_deref().unwrap_or("");
     let check_integrity = integrity.unwrap_or(false);
 
-    let entries = fs_service::list_directory(
+    let mut entries = fs_service::list_directory(
         config.inner(),
         unlock_state.inner(),
         &lib.id,
@@ -244,6 +245,7 @@ pub async fn list(
         check_integrity,
     )
     .await?;
+    entry_ids::attach(pool.inner(), TargetKind::Library, &lib.id, &mut entries).await?;
 
     Ok(Json(ListResponse {
         path: user_path.to_string(),
@@ -378,7 +380,7 @@ pub async fn delete(
     let lib = require_library(pool.inner(), &user.0.id).await?;
 
     if permanent.unwrap_or(false) {
-        fs_service::delete_entry(config.inner(), &lib.id, &path).await?;
+        fs_service::delete_entry(pool.inner(), config.inner(), &lib.id, &path).await?;
         return Ok(Json(DeleteResponse {
             message: "Entry deleted permanently.".into(),
             trash_id: None,
@@ -412,8 +414,14 @@ pub async fn rename(
 ) -> Result<Json<RenameResponse>, AppError> {
     let lib = require_library(pool.inner(), &user.0.id).await?;
 
-    let result =
-        fs_service::rename_entry(config.inner(), &lib.id, &body.old_path, &body.new_path).await?;
+    let result = fs_service::rename_entry(
+        pool.inner(),
+        config.inner(),
+        &lib.id,
+        &body.old_path,
+        &body.new_path,
+    )
+    .await?;
 
     Ok(Json(RenameResponse {
         old_path: result.old_path,
@@ -439,12 +447,19 @@ pub async fn info(
     let user_path = path.as_deref().unwrap_or("");
     let check_integrity = integrity.unwrap_or(false);
 
-    let entry = fs_service::get_entry_info(
+    let mut entry = fs_service::get_entry_info(
         config.inner(),
         unlock_state.inner(),
         &lib.id,
         user_path,
         check_integrity,
+    )
+    .await?;
+    entry_ids::attach(
+        pool.inner(),
+        TargetKind::Library,
+        &lib.id,
+        std::slice::from_mut(&mut entry),
     )
     .await?;
 

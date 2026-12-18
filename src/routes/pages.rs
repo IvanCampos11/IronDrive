@@ -775,7 +775,15 @@ pub async fn rename_submit(
         format!("{}/{}", parent, form.new_name)
     };
 
-    match fs_service::rename_entry(config.inner(), &lib.id, &form.old_path, &new_path).await {
+    match fs_service::rename_entry(
+        pool.inner(),
+        config.inner(),
+        &lib.id,
+        &form.old_path,
+        &new_path,
+    )
+    .await
+    {
         Ok(_) => Ok(Flash::success(
             Redirect::to(uri!(files_page(
                 path = if parent.is_empty() {
@@ -852,7 +860,15 @@ pub async fn move_submit(
         Some(return_dir)
     };
 
-    match fs_service::rename_entry(config.inner(), &lib.id, &form.old_path, &new_path).await {
+    match fs_service::rename_entry(
+        pool.inner(),
+        config.inner(),
+        &lib.id,
+        &form.old_path,
+        &new_path,
+    )
+    .await
+    {
         Ok(_) => Ok(Flash::success(
             Redirect::to(uri!(files_page(path = redirect_path))),
             "Moved successfully.",
@@ -1007,7 +1023,9 @@ pub async fn bulk_move(
         }
 
         let new_path = join_dir_and_name(&target_dir, &name);
-        match fs_service::rename_entry(config.inner(), &lib.id, old_path, &new_path).await {
+        match fs_service::rename_entry(pool.inner(), config.inner(), &lib.id, old_path, &new_path)
+            .await
+        {
             Ok(_) => moved += 1,
             Err(e) => errors.push(BulkError::for_path(old_path, &e)),
         }
@@ -2033,7 +2051,7 @@ pub async fn api_rename(
     let lib = require_library(pool.inner(), &user.0.id).await?;
     let name = validate_entry_name(&body.new_name)?;
     let new_path = join_dir_and_name(&parent_path(&body.path), name);
-    fs_service::rename_entry(config.inner(), &lib.id, &body.path, &new_path).await?;
+    fs_service::rename_entry(pool.inner(), config.inner(), &lib.id, &body.path, &new_path).await?;
     Ok(rocket::serde::json::Json(
         serde_json::json!({ "path": new_path }),
     ))
@@ -2066,6 +2084,7 @@ pub async fn space_api_mkdir(
 /// POST /spaces/<space_id>/api/rename — XHR: rename an entry in a space.
 #[post("/spaces/<space_id>/api/rename", data = "<body>")]
 pub async fn space_api_rename(
+    pool: &State<DbPool>,
     config: &State<AppConfig>,
     _csrf: CsrfXhr,
     _writer: SessionSpaceWriter,
@@ -2074,7 +2093,14 @@ pub async fn space_api_rename(
 ) -> JsonResult {
     let name = validate_entry_name(&body.new_name)?;
     let new_path = join_dir_and_name(&parent_path(&body.path), name);
-    fs_service::rename_space_entry(config.inner(), space_id, &body.path, &new_path).await?;
+    fs_service::rename_space_entry(
+        pool.inner(),
+        config.inner(),
+        space_id,
+        &body.path,
+        &new_path,
+    )
+    .await?;
     Ok(rocket::serde::json::Json(
         serde_json::json!({ "path": new_path }),
     ))
@@ -2730,6 +2756,7 @@ pub async fn space_mkdir_submit(
 /// POST /spaces/<space_id>/rename (file/dir rename within space)
 #[post("/spaces/<space_id>/rename", data = "<form>")]
 pub async fn space_rename_entry_submit(
+    pool: &State<DbPool>,
     config: &State<AppConfig>,
     cookies: &CookieJar<'_>,
     _writer: SessionSpaceWriter,
@@ -2757,7 +2784,14 @@ pub async fn space_rename_entry_submit(
         format!("{}/{}", parent, form.new_name)
     };
 
-    match fs_service::rename_space_entry(config.inner(), space_id, &form.old_path, &new_path).await
+    match fs_service::rename_space_entry(
+        pool.inner(),
+        config.inner(),
+        space_id,
+        &form.old_path,
+        &new_path,
+    )
+    .await
     {
         Ok(_) => Ok(Flash::success(
             Redirect::to(redir_url.clone()),
@@ -2771,6 +2805,7 @@ pub async fn space_rename_entry_submit(
 /// POST /spaces/<space_id>/move
 #[post("/spaces/<space_id>/move", data = "<form>")]
 pub async fn space_move_entry_submit(
+    pool: &State<DbPool>,
     config: &State<AppConfig>,
     cookies: &CookieJar<'_>,
     _writer: SessionSpaceWriter,
@@ -2797,7 +2832,14 @@ pub async fn space_move_entry_submit(
     let target_dir = normalize_dir_path(&form.target_dir);
     let new_path = join_dir_and_name(&target_dir, &name);
 
-    match fs_service::rename_space_entry(config.inner(), space_id, &form.old_path, &new_path).await
+    match fs_service::rename_space_entry(
+        pool.inner(),
+        config.inner(),
+        space_id,
+        &form.old_path,
+        &new_path,
+    )
+    .await
     {
         Ok(_) => Ok(Flash::success(
             Redirect::to(redir_url.clone()),
@@ -2883,6 +2925,7 @@ pub async fn space_bulk_delete(
 /// POST /spaces/<space_id>/bulk-move — XHR JSON endpoint
 #[post("/spaces/<space_id>/bulk-move", data = "<data>")]
 pub async fn space_bulk_move(
+    pool: &State<DbPool>,
     config: &State<AppConfig>,
     _csrf: CsrfXhr,
     _writer: SessionSpaceWriter,
@@ -2901,7 +2944,15 @@ pub async fn space_bulk_move(
             continue;
         }
         let new_path = join_dir_and_name(&target_dir, &name);
-        match fs_service::rename_space_entry(config.inner(), space_id, path, &new_path).await {
+        match fs_service::rename_space_entry(
+            pool.inner(),
+            config.inner(),
+            space_id,
+            path,
+            &new_path,
+        )
+        .await
+        {
             Ok(_) => moved += 1,
             Err(e) => errors.push(BulkError::for_path(path, &e)),
         }
