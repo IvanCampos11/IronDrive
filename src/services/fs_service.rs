@@ -1567,6 +1567,16 @@ mod tests {
         }
     }
 
+    /// A migrated SQLite database for the functions that track entry IDs.
+    async fn test_pool(tmp: &TempDir) -> DbPool {
+        let dir = tmp.path().join("db");
+        fs::create_dir_all(&dir).await.unwrap();
+        let url = format!("sqlite:{}/irondrive.db?mode=rwc", dir.display());
+        let pool = crate::db::init_pool(&url).await.unwrap();
+        crate::db::run_migrations(&pool).await.unwrap();
+        pool
+    }
+
     /// Create the library directory structure on disk and return its ID.
     async fn setup_library(tmp: &TempDir) -> String {
         let lib_id = "test-library-001";
@@ -1893,6 +1903,7 @@ mod tests {
     async fn delete_file() {
         let tmp = TempDir::new().unwrap();
         let config = test_config(&tmp);
+        let pool = test_pool(&tmp).await;
         let lib_id = setup_library(&tmp).await;
         let (unlock_state, _dk) = setup_unlock_state(&lib_id);
 
@@ -1907,7 +1918,7 @@ mod tests {
         .await
         .unwrap();
 
-        delete_entry(&config, &lib_id, "to-delete.txt")
+        delete_entry(&pool, &config, &lib_id, "to-delete.txt")
             .await
             .unwrap();
 
@@ -1923,6 +1934,7 @@ mod tests {
     async fn delete_directory_recursive() {
         let tmp = TempDir::new().unwrap();
         let config = test_config(&tmp);
+        let pool = test_pool(&tmp).await;
         let lib_id = setup_library(&tmp).await;
         let (unlock_state, _dk) = setup_unlock_state(&lib_id);
 
@@ -1937,7 +1949,7 @@ mod tests {
         .await
         .unwrap();
 
-        delete_entry(&config, &lib_id, "dir").await.unwrap();
+        delete_entry(&pool, &config, &lib_id, "dir").await.unwrap();
 
         let target = tmp.path().join("libraries").join(&lib_id).join("dir");
         assert!(!target.exists());
@@ -1947,9 +1959,10 @@ mod tests {
     async fn delete_nonexistent_returns_not_found() {
         let tmp = TempDir::new().unwrap();
         let config = test_config(&tmp);
+        let pool = test_pool(&tmp).await;
         let lib_id = setup_library(&tmp).await;
 
-        let result = delete_entry(&config, &lib_id, "ghost.txt").await;
+        let result = delete_entry(&pool, &config, &lib_id, "ghost.txt").await;
         assert!(matches!(result, Err(AppError::NotFound)));
     }
 
@@ -1957,9 +1970,10 @@ mod tests {
     async fn delete_root_rejected() {
         let tmp = TempDir::new().unwrap();
         let config = test_config(&tmp);
+        let pool = test_pool(&tmp).await;
         let lib_id = setup_library(&tmp).await;
 
-        let result = delete_entry(&config, &lib_id, "").await;
+        let result = delete_entry(&pool, &config, &lib_id, "").await;
         assert!(matches!(result, Err(AppError::Validation(_))));
     }
 
@@ -1969,6 +1983,7 @@ mod tests {
     async fn rename_file() {
         let tmp = TempDir::new().unwrap();
         let config = test_config(&tmp);
+        let pool = test_pool(&tmp).await;
         let lib_id = setup_library(&tmp).await;
         let (unlock_state, _dk) = setup_unlock_state(&lib_id);
 
@@ -1983,7 +1998,7 @@ mod tests {
         .await
         .unwrap();
 
-        let result = rename_entry(&config, &lib_id, "old-name.txt", "new-name.txt")
+        let result = rename_entry(&pool, &config, &lib_id, "old-name.txt", "new-name.txt")
             .await
             .unwrap();
 
@@ -2015,6 +2030,7 @@ mod tests {
     async fn rename_move_to_subdirectory() {
         let tmp = TempDir::new().unwrap();
         let config = test_config(&tmp);
+        let pool = test_pool(&tmp).await;
         let lib_id = setup_library(&tmp).await;
         let (unlock_state, _dk) = setup_unlock_state(&lib_id);
 
@@ -2029,7 +2045,7 @@ mod tests {
         .await
         .unwrap();
 
-        rename_entry(&config, &lib_id, "file.txt", "subdir/file.txt")
+        rename_entry(&pool, &config, &lib_id, "file.txt", "subdir/file.txt")
             .await
             .unwrap();
 
@@ -2045,9 +2061,10 @@ mod tests {
     async fn rename_source_not_found() {
         let tmp = TempDir::new().unwrap();
         let config = test_config(&tmp);
+        let pool = test_pool(&tmp).await;
         let lib_id = setup_library(&tmp).await;
 
-        let result = rename_entry(&config, &lib_id, "ghost.txt", "new.txt").await;
+        let result = rename_entry(&pool, &config, &lib_id, "ghost.txt", "new.txt").await;
         assert!(matches!(result, Err(AppError::NotFound)));
     }
 
@@ -2055,6 +2072,7 @@ mod tests {
     async fn rename_destination_exists_conflict() {
         let tmp = TempDir::new().unwrap();
         let config = test_config(&tmp);
+        let pool = test_pool(&tmp).await;
         let lib_id = setup_library(&tmp).await;
         let (unlock_state, _dk) = setup_unlock_state(&lib_id);
 
@@ -2065,7 +2083,7 @@ mod tests {
             .await
             .unwrap();
 
-        let result = rename_entry(&config, &lib_id, "a.txt", "b.txt").await;
+        let result = rename_entry(&pool, &config, &lib_id, "a.txt", "b.txt").await;
         assert!(matches!(result, Err(AppError::Conflict(_))));
     }
 
@@ -2073,9 +2091,10 @@ mod tests {
     async fn rename_rejects_empty_old_path() {
         let tmp = TempDir::new().unwrap();
         let config = test_config(&tmp);
+        let pool = test_pool(&tmp).await;
         let lib_id = setup_library(&tmp).await;
 
-        let result = rename_entry(&config, &lib_id, "", "new.txt").await;
+        let result = rename_entry(&pool, &config, &lib_id, "", "new.txt").await;
         assert!(matches!(result, Err(AppError::Validation(_))));
     }
 
@@ -2083,9 +2102,10 @@ mod tests {
     async fn rename_rejects_empty_new_path() {
         let tmp = TempDir::new().unwrap();
         let config = test_config(&tmp);
+        let pool = test_pool(&tmp).await;
         let lib_id = setup_library(&tmp).await;
 
-        let result = rename_entry(&config, &lib_id, "file.txt", "").await;
+        let result = rename_entry(&pool, &config, &lib_id, "file.txt", "").await;
         assert!(matches!(result, Err(AppError::Validation(_))));
     }
 
@@ -2685,9 +2705,10 @@ mod tests {
     async fn delete_rejects_traversal() {
         let tmp = TempDir::new().unwrap();
         let config = test_config(&tmp);
+        let pool = test_pool(&tmp).await;
         let lib_id = setup_library(&tmp).await;
 
-        let result = delete_entry(&config, &lib_id, "../other-lib").await;
+        let result = delete_entry(&pool, &config, &lib_id, "../other-lib").await;
         assert!(matches!(result, Err(AppError::Validation(_))));
     }
 
@@ -2695,9 +2716,10 @@ mod tests {
     async fn rename_rejects_traversal_in_source() {
         let tmp = TempDir::new().unwrap();
         let config = test_config(&tmp);
+        let pool = test_pool(&tmp).await;
         let lib_id = setup_library(&tmp).await;
 
-        let result = rename_entry(&config, &lib_id, "../escape.txt", "safe.txt").await;
+        let result = rename_entry(&pool, &config, &lib_id, "../escape.txt", "safe.txt").await;
         assert!(matches!(result, Err(AppError::Validation(_))));
     }
 
@@ -2705,6 +2727,7 @@ mod tests {
     async fn rename_rejects_traversal_in_dest() {
         let tmp = TempDir::new().unwrap();
         let config = test_config(&tmp);
+        let pool = test_pool(&tmp).await;
         let lib_id = setup_library(&tmp).await;
         let (unlock_state, _dk) = setup_unlock_state(&lib_id);
 
@@ -2712,7 +2735,7 @@ mod tests {
             .await
             .unwrap();
 
-        let result = rename_entry(&config, &lib_id, "legit.txt", "../escape.txt").await;
+        let result = rename_entry(&pool, &config, &lib_id, "legit.txt", "../escape.txt").await;
         assert!(matches!(result, Err(AppError::Validation(_))));
     }
 
