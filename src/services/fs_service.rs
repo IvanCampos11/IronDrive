@@ -14,12 +14,14 @@ use serde::Serialize;
 use tokio::fs;
 
 use crate::config::AppConfig;
+use crate::db::DbPool;
 use crate::errors::AppError;
 use crate::services::crypto_service::{
     self, encrypt_and_write_file_owned, read_and_decrypt_file,
     stream_encrypt_chunks_to_file_with_progress, verify_file_integrity_async, DataKey,
     IntegrityStatus,
 };
+use crate::services::entry_ids;
 use crate::services::unlock_state::UnlockState;
 use crate::utils::mime::mime_from_filename;
 use crate::utils::path_safety::safe_join;
@@ -52,6 +54,13 @@ pub struct FsEntry {
     pub modified: Option<String>,
     /// Integrity status. Only populated when explicitly requested.
     pub integrity: Option<String>,
+    /// Permanent ID, kept across renames and moves. Filled in by the API
+    /// routes (see `entry_ids`); `None` where the web UI builds entries.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// ID of the containing folder (the library or space ID for top-level entries).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
 }
 
 /// Result of [`upload_file`].
@@ -464,6 +473,8 @@ pub async fn list_directory(
             mime_type,
             modified,
             integrity,
+            id: None,
+            parent_id: None,
         });
     }
 
@@ -778,6 +789,7 @@ pub async fn download_file(
 ///
 /// Refuses to delete the library root itself.
 pub async fn delete_entry(
+    pool: &DbPool,
     config: &AppConfig,
     library_id: &str,
     user_path: &str,
@@ -829,6 +841,7 @@ pub async fn delete_entry(
             .map_err(|e| AppError::Internal(format!("Failed to remove file: {e}")))?;
     }
 
+    entry_ids::forget(pool, TargetKind::Library, library_id, user_path).await?;
     Ok(())
 }
 
@@ -836,6 +849,7 @@ pub async fn delete_entry(
 ///
 /// Both `old_path` and `new_path` are relative to the library root.
 pub async fn rename_entry(
+    pool: &DbPool,
     config: &AppConfig,
     library_id: &str,
     old_path: &str,
@@ -883,6 +897,8 @@ pub async fn rename_entry(
     fs::rename(&source, &dest)
         .await
         .map_err(|e| AppError::Internal(format!("Failed to rename entry: {e}")))?;
+
+    entry_ids::moved(pool, TargetKind::Library, library_id, old_path, new_path).await?;
 
     Ok(RenameResult {
         old_path: old_path.to_string(),
@@ -955,6 +971,8 @@ pub async fn get_entry_info(
         mime_type,
         modified,
         integrity,
+        id: None,
+        parent_id: None,
     })
 }
 
@@ -1151,6 +1169,8 @@ pub async fn list_space_directory(
             mime_type,
             modified,
             integrity,
+            id: None,
+            parent_id: None,
         });
     }
 
@@ -1254,6 +1274,7 @@ pub async fn upload_space_file_owned(
 
 /// Delete a file or directory (recursively) from a space.
 pub async fn delete_space_entry(
+    pool: &DbPool,
     config: &AppConfig,
     space_id: &str,
     user_path: &str,
@@ -1296,11 +1317,13 @@ pub async fn delete_space_entry(
             .map_err(|e| AppError::Internal(format!("Failed to remove file: {e}")))?;
     }
 
+    entry_ids::forget(pool, TargetKind::Space, space_id, user_path).await?;
     Ok(())
 }
 
 /// Rename or move an entry within a space.
 pub async fn rename_space_entry(
+    pool: &DbPool,
     config: &AppConfig,
     space_id: &str,
     old_path: &str,
@@ -1338,6 +1361,8 @@ pub async fn rename_space_entry(
     fs::rename(&source, &dest)
         .await
         .map_err(|e| AppError::Internal(format!("Failed to rename entry: {e}")))?;
+
+    entry_ids::moved(pool, TargetKind::Space, space_id, old_path, new_path).await?;
 
     Ok(RenameResult {
         old_path: old_path.to_string(),
@@ -1409,6 +1434,8 @@ pub async fn get_space_entry_info(
         mime_type,
         modified,
         integrity,
+        id: None,
+        parent_id: None,
     })
 }
 

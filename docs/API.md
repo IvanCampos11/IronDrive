@@ -192,8 +192,15 @@ Marks a notice as read. `200`: `{"message"}`.
 
 All routes need a set-up, unlocked account.
 
-`FsEntry`: `{"name", "path", "is_dir", "size"?, "disk_size"?, "mime_type"?,
-"modified"?, "integrity"?}`.
+`FsEntry`: `{"id", "parent_id", "name", "path", "is_dir", "size"?,
+"disk_size"?, "mime_type"?, "modified"?, "integrity"?}`.
+
+`id` is permanent: it stays the same when the entry is renamed, moved or
+overwritten, and a folder's contents keep their IDs when the folder moves. It
+is dropped when the entry is deleted or moved to the trash (a restored entry
+gets a new one). `parent_id` is the ID of the containing folder; for
+top-level entries it is the ID of the library (or space) itself. IDs are
+assigned the first time an entry is listed or looked up.
 
 ### `GET /api/v1/library/list?<path>&<integrity>`
 

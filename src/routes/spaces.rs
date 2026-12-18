@@ -17,6 +17,7 @@ use crate::routes::library::{
     InitChunkDownloadResponse, InitChunkUploadRequest, InitChunkUploadResponse,
 };
 use crate::services::crypto_service::MasterKey;
+use crate::services::entry_ids;
 use crate::services::fs_service::{self, FsEntry, TargetKind};
 use crate::services::space_service;
 use crate::services::unlock_state::UnlockState;
@@ -445,6 +446,7 @@ pub async fn revoke_access(
 /// GET /api/v1/spaces/<_id>/files/list?path=<path>&integrity=<bool>
 #[get("/api/v1/spaces/<_id>/files/list?<path>&<integrity>")]
 pub async fn list_files(
+    pool: &State<DbPool>,
     config: &State<AppConfig>,
     unlock_state: &State<UnlockState>,
     _id: &str,
@@ -455,12 +457,19 @@ pub async fn list_files(
     let user_path = path.as_deref().unwrap_or("");
     let check_integrity = integrity.unwrap_or(false);
 
-    let entries = fs_service::list_space_directory(
+    let mut entries = fs_service::list_space_directory(
         config.inner(),
         unlock_state.inner(),
         &reader.space.space.id,
         user_path,
         check_integrity,
+    )
+    .await?;
+    entry_ids::attach(
+        pool.inner(),
+        TargetKind::Space,
+        &reader.space.space.id,
+        &mut entries,
     )
     .await?;
 
@@ -588,7 +597,7 @@ pub async fn delete_file(
 ) -> Result<Json<DeleteResponse>, AppError> {
     let space_id = &writer.space.space.id;
     if permanent.unwrap_or(false) {
-        fs_service::delete_space_entry(config.inner(), space_id, &path).await?;
+        fs_service::delete_space_entry(pool.inner(), config.inner(), space_id, &path).await?;
         return Ok(Json(DeleteResponse {
             message: "Entry deleted permanently.".into(),
             trash_id: None,
@@ -613,12 +622,14 @@ pub async fn delete_file(
 /// POST /api/v1/spaces/<_id>/files/rename
 #[post("/api/v1/spaces/<_id>/files/rename", format = "json", data = "<body>")]
 pub async fn rename_file(
+    pool: &State<DbPool>,
     config: &State<AppConfig>,
     _id: &str,
     writer: SpaceWriter,
     body: Json<RenameRequest>,
 ) -> Result<Json<RenameResponse>, AppError> {
     let result = fs_service::rename_space_entry(
+        pool.inner(),
         config.inner(),
         &writer.space.space.id,
         &body.old_path,
@@ -636,6 +647,7 @@ pub async fn rename_file(
 /// GET /api/v1/spaces/<_id>/files/info?path=<path>&integrity=<bool>
 #[get("/api/v1/spaces/<_id>/files/info?<path>&<integrity>")]
 pub async fn file_info(
+    pool: &State<DbPool>,
     config: &State<AppConfig>,
     unlock_state: &State<UnlockState>,
     _id: &str,
@@ -646,12 +658,19 @@ pub async fn file_info(
     let user_path = path.as_deref().unwrap_or("");
     let check_integrity = integrity.unwrap_or(false);
 
-    let entry = fs_service::get_space_entry_info(
+    let mut entry = fs_service::get_space_entry_info(
         config.inner(),
         unlock_state.inner(),
         &reader.space.space.id,
         user_path,
         check_integrity,
+    )
+    .await?;
+    entry_ids::attach(
+        pool.inner(),
+        TargetKind::Space,
+        &reader.space.space.id,
+        std::slice::from_mut(&mut entry),
     )
     .await?;
 
