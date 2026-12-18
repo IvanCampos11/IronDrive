@@ -30,7 +30,7 @@ fn test_password(index: usize) -> String {
     format!("{}-user{}", base, index)
 }
 
-pub(super) fn alice_password() -> String {
+fn alice_password() -> String {
     test_password(0)
 }
 

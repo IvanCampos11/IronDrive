@@ -5,13 +5,18 @@ use rocket::http::{ContentType, Status};
 use rocket::local::asynchronous::Client;
 use rocket::serde::json::serde_json::{self, json, Value};
 
-use super::library_fs::{alice_password, auth_header, create_ready_user, test_client};
+use super::library_fs::{auth_header, create_ready_user, test_client};
+
+/// A throwaway password, different on every run.
+fn random_password() -> String {
+    format!("pw-{}", uuid::Uuid::new_v4())
+}
 
 async fn upload(client: &Client, token: &str, path: &str, body: &str) {
     let r = client
         .post(format!("/api/v1/library/upload?path={path}"))
         .header(auth_header(token))
-        .body(body.to_string())
+        .body(body)
         .dispatch()
         .await;
     assert_eq!(r.status(), Status::Ok);
@@ -52,17 +57,14 @@ async fn get_json(client: &Client, token: &str, url: &str) -> Value {
 /// `id` of the entry at `path` according to `info`.
 async fn id_at(client: &Client, token: &str, path: &str) -> String {
     let v = get_json(client, token, &format!("/api/v1/library/info?path={path}")).await;
-    v["entry"]["id"]
-        .as_str()
-        .expect("entry has an id")
-        .to_string()
+    v["id"].as_str().expect("entry has an id").to_string()
 }
 
 #[tokio::test]
 async fn listing_returns_ids_and_parent_ids() {
     let tmp = tempfile::tempdir().unwrap();
     let client = test_client(&tmp).await;
-    let token = create_ready_user(&client, "alice", "alice@example.com", &alice_password()).await;
+    let token = create_ready_user(&client, "alice", "alice@example.com", &random_password()).await;
     mkdir(&client, &token, "docs").await;
     upload(&client, &token, "docs/a.txt", "a").await;
     upload(&client, &token, "top.txt", "t").await;
@@ -101,7 +103,7 @@ async fn listing_returns_ids_and_parent_ids() {
 async fn id_survives_rename_and_overwrite() {
     let tmp = tempfile::tempdir().unwrap();
     let client = test_client(&tmp).await;
-    let token = create_ready_user(&client, "alice", "alice@example.com", &alice_password()).await;
+    let token = create_ready_user(&client, "alice", "alice@example.com", &random_password()).await;
     upload(&client, &token, "old.txt", "one").await;
     let before = id_at(&client, &token, "old.txt").await;
 
@@ -116,7 +118,7 @@ async fn id_survives_rename_and_overwrite() {
 async fn ids_follow_a_folder_and_its_contents() {
     let tmp = tempfile::tempdir().unwrap();
     let client = test_client(&tmp).await;
-    let token = create_ready_user(&client, "alice", "alice@example.com", &alice_password()).await;
+    let token = create_ready_user(&client, "alice", "alice@example.com", &random_password()).await;
     mkdir(&client, &token, "a/b").await;
     upload(&client, &token, "a/b/f.txt", "x").await;
     // A sibling whose name starts like the folder must not be touched.
@@ -140,14 +142,14 @@ async fn ids_follow_a_folder_and_its_contents() {
         "/api/v1/library/info?path=moved/renamed/b/f.txt",
     )
     .await;
-    assert_eq!(info["entry"]["parent_id"], nested);
+    assert_eq!(info["parent_id"], nested);
 }
 
 #[tokio::test]
 async fn deleted_entries_do_not_keep_their_id() {
     let tmp = tempfile::tempdir().unwrap();
     let client = test_client(&tmp).await;
-    let token = create_ready_user(&client, "alice", "alice@example.com", &alice_password()).await;
+    let token = create_ready_user(&client, "alice", "alice@example.com", &random_password()).await;
     upload(&client, &token, "gone.txt", "x").await;
     let first = id_at(&client, &token, "gone.txt").await;
 
@@ -176,7 +178,7 @@ async fn deleted_entries_do_not_keep_their_id() {
 async fn replacing_a_file_with_a_folder_gets_a_new_id() {
     let tmp = tempfile::tempdir().unwrap();
     let client = test_client(&tmp).await;
-    let token = create_ready_user(&client, "alice", "alice@example.com", &alice_password()).await;
+    let token = create_ready_user(&client, "alice", "alice@example.com", &random_password()).await;
     upload(&client, &token, "thing", "x").await;
     let file_id = id_at(&client, &token, "thing").await;
 
