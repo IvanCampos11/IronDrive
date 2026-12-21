@@ -195,3 +195,184 @@ async fn replacing_a_file_with_a_folder_gets_a_new_id() {
 
     assert_ne!(id_at(&client, &token, "thing").await, file_id);
 }
+
+async fn send(
+    client: &Client,
+    token: &str,
+    method: &str,
+    url: &str,
+    body: Option<Value>,
+) -> (Status, String) {
+    let mut req = match method {
+        "DELETE" => client.delete(url.to_string()),
+        "POST" => client.post(url.to_string()),
+        _ => client.get(url.to_string()),
+    }
+    .header(auth_header(token));
+    if let Some(b) = body {
+        req = req.header(ContentType::JSON).body(b.to_string());
+    }
+    let r = req.dispatch().await;
+    let status = r.status();
+    (status, r.into_string().await.unwrap_or_default())
+}
+
+#[tokio::test]
+async fn routes_by_id_info_list_download() {
+    let tmp = tempfile::tempdir().unwrap();
+    let client = test_client(&tmp).await;
+    let token = create_ready_user(&client, "alice", "alice@example.com", &random_password()).await;
+    mkdir(&client, &token, "docs").await;
+    upload(&client, &token, "docs/a.txt", "hello").await;
+    let folder = id_at(&client, &token, "docs").await;
+    let file = id_at(&client, &token, "docs/a.txt").await;
+
+    let info = get_json(&client, &token, &format!("/api/v1/files/{file}")).await;
+    assert_eq!(info["name"], "a.txt");
+    assert_eq!(info["id"], file.as_str());
+
+    let list = get_json(&client, &token, &format!("/api/v1/files/{folder}/list")).await;
+    assert_eq!(list["entries"][0]["id"], file.as_str());
+
+    let (status, body) = send(
+        &client,
+        &token,
+        "GET",
+        &format!("/api/v1/files/{file}/download"),
+        None,
+    )
+    .await;
+    assert_eq!(status, Status::Ok);
+    assert_eq!(body, "hello");
+
+    // Wrong kind of ID for the operation.
+    let (status, _) = send(
+        &client,
+        &token,
+        "GET",
+        &format!("/api/v1/files/{file}/list"),
+        None,
+    )
+    .await;
+    assert_eq!(status, Status::BadRequest);
+    let (status, _) = send(
+        &client,
+        &token,
+        "GET",
+        &format!("/api/v1/files/{folder}/download"),
+        None,
+    )
+    .await;
+    assert_eq!(status, Status::BadRequest);
+
+    // The library ID lists the root.
+    let root = get_json(&client, &token, "/api/v1/library/list").await;
+    let lib_id = root["entries"][0]["parent_id"].as_str().unwrap();
+    let top = get_json(&client, &token, &format!("/api/v1/files/{lib_id}/list")).await;
+    assert_eq!(top["entries"][0]["id"], folder.as_str());
+
+    let (status, _) = send(&client, &token, "GET", "/api/v1/files/not-an-id", None).await;
+    assert_eq!(status, Status::NotFound);
+}
+
+#[tokio::test]
+async fn rename_and_move_by_id_keep_the_id() {
+    let tmp = tempfile::tempdir().unwrap();
+    let client = test_client(&tmp).await;
+    let token = create_ready_user(&client, "alice", "alice@example.com", &random_password()).await;
+    mkdir(&client, &token, "src").await;
+    mkdir(&client, &token, "dst").await;
+    upload(&client, &token, "src/a.txt", "x").await;
+    let file = id_at(&client, &token, "src/a.txt").await;
+    let dst = id_at(&client, &token, "dst").await;
+
+    let url = format!("/api/v1/files/{file}/rename");
+    let (status, _) = send(
+        &client,
+        &token,
+        "POST",
+        &url,
+        Some(json!({ "name": "b.txt" })),
+    )
+    .await;
+    assert_eq!(status, Status::Ok);
+    assert_eq!(id_at(&client, &token, "src/b.txt").await, file);
+
+    let (status, body) = send(
+        &client,
+        &token,
+        "POST",
+        &url,
+        Some(json!({ "parent_id": dst })),
+    )
+    .await;
+    assert_eq!(status, Status::Ok, "{body}");
+    assert_eq!(id_at(&client, &token, "dst/b.txt").await, file);
+
+    let (status, _) = send(
+        &client,
+        &token,
+        "POST",
+        &url,
+        Some(json!({ "name": "a/b", "parent_id": dst })),
+    )
+    .await;
+    assert_eq!(status, Status::UnprocessableEntity);
+    // A file is not a destination folder.
+    let (status, _) = send(
+        &client,
+        &token,
+        "POST",
+        &url,
+        Some(json!({ "parent_id": file })),
+    )
+    .await;
+    assert_eq!(status, Status::UnprocessableEntity);
+}
+
+#[tokio::test]
+async fn delete_by_id_and_other_users_ids() {
+    let tmp = tempfile::tempdir().unwrap();
+    let client = test_client(&tmp).await;
+    let alice = create_ready_user(&client, "alice", "alice@example.com", &random_password()).await;
+    let bob = create_ready_user(&client, "bob", "bob@example.com", &random_password()).await;
+    upload(&client, &alice, "a.txt", "x").await;
+    let file = id_at(&client, &alice, "a.txt").await;
+
+    // Another user's ID looks like any unknown ID.
+    let (status, _) = send(&client, &bob, "GET", &format!("/api/v1/files/{file}"), None).await;
+    assert_eq!(status, Status::NotFound);
+    let (status, _) = send(
+        &client,
+        &bob,
+        "DELETE",
+        &format!("/api/v1/files/{file}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, Status::NotFound);
+
+    let (status, body) = send(
+        &client,
+        &alice,
+        "DELETE",
+        &format!("/api/v1/files/{file}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, Status::Ok);
+    assert!(body.contains("trash_id"));
+    let (status, _) = send(
+        &client,
+        &alice,
+        "GET",
+        &format!("/api/v1/files/{file}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, Status::NotFound);
+
+    // The entry is gone from the listing.
+    let root = get_json(&client, &alice, "/api/v1/library/list").await;
+    assert!(root["entries"].as_array().unwrap().is_empty());
+}

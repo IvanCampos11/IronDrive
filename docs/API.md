@@ -243,6 +243,37 @@ Body: `{"old_path", "new_path"}`. Renames or moves. `200`:
 
 `200`: one `FsEntry`.
 
+### ID-based file routes
+
+The same operations as the path-based library routes, addressed by the entry
+`id` from listings and `info`. An ID stays valid after a rename or move. The
+library's own ID (the `parent_id` of top-level entries) addresses the root
+folder. An unknown ID, or one from another user's library, is `not_found`.
+
+### `GET /api/v1/files/<id>?<integrity>`
+
+`200`: one `FsEntry`, like `library/info`.
+
+### `GET /api/v1/files/<id>/list?<integrity>`
+
+`200`: `{"path", "entries"}` for a folder. `invalid_request` if the ID is a file.
+
+### `GET /api/v1/files/<id>/download`
+
+Streams a file; `Range` is supported. `invalid_request` if the ID is a folder.
+
+### `DELETE /api/v1/files/<id>?<permanent>`
+
+Like `library/delete`. `200`: `{"message", "trash_id"?}`. The library root can't
+be deleted (`validation`).
+
+### `POST /api/v1/files/<id>/rename`
+
+Body: `{"name"?, "parent_id"?}`. `name` is the new name (no slashes);
+`parent_id` is the ID of the destination folder. Either one, or both, to
+rename, move, or both. `200`: `{"old_path", "new_path", "message"}`. Errors:
+`validation`, `conflict`, `not_found`.
+
 ### `GET /api/v1/library/usage?<path>`
 
 `200`: `{"disk_bytes", "file_count", "dir_count"}` for the folder.
