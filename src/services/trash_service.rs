@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::config::AppConfig;
 use crate::db::DbPool;
 use crate::errors::AppError;
+use crate::services::entry_ids;
 use crate::services::fs_service::{self, TargetKind};
 
 /// Hidden directory at the root of each library/space holding trashed items.
@@ -133,6 +134,8 @@ pub async fn move_to_trash(
 
     match inserted {
         Ok(item) => {
+            // A restored entry is a new one as far as IDs go.
+            entry_ids::forget(pool, kind, target_id, user_path).await?;
             tracing::info!(target_id, path = user_path, trash_id = %id, "Moved to trash");
             Ok(item)
         }
@@ -307,6 +310,7 @@ pub async fn empty(
 /// Drop the trash records of a space that is being deleted (its directory,
 /// trash included, is removed by the caller).
 pub async fn forget_space(pool: &DbPool, space_id: &str) -> Result<(), AppError> {
+    entry_ids::forget_space(pool, space_id).await?;
     sqlx::query("DELETE FROM trash_items WHERE target_type = 'space' AND target_id = ?")
         .bind(space_id)
         .execute(pool)

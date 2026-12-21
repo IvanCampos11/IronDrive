@@ -2,6 +2,7 @@ mod api_docs;
 mod backups;
 mod chunked_transfers;
 mod encryption;
+mod entry_ids;
 mod groups;
 mod icons;
 mod integrity;
