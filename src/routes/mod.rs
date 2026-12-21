@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod download;
 pub mod encryption;
+pub mod files;
 pub mod groups;
 pub mod health;
 pub mod integrity;
@@ -19,6 +20,7 @@ pub fn all_routes() -> Vec<Route> {
     routes.extend(health::routes());
     routes.extend(auth::routes());
     routes.extend(library::routes());
+    routes.extend(files::routes());
     routes.extend(integrity::routes());
     routes.extend(groups::routes());
     routes.extend(spaces::routes());

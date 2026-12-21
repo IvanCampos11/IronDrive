@@ -24,7 +24,7 @@ pub fn normalize(path: &str) -> String {
 }
 
 /// Parent folder of a normalized path (`""` for top-level entries).
-fn parent_of(path: &str) -> &str {
+pub fn parent_of(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(parent, _)| parent)
 }
 
@@ -188,6 +188,29 @@ pub async fn moved(
     .await?;
     tx.commit().await?;
     Ok(())
+}
+
+/// Path and type of the entry with this ID, as `(path, is_dir)`. The ID of
+/// the library or space itself resolves to the root (`""`). IDs that belong
+/// to another library or space, or that no longer exist, are `NotFound`.
+pub async fn resolve(
+    pool: &DbPool,
+    kind: TargetKind,
+    target_id: &str,
+    id: &str,
+) -> Result<(String, bool), AppError> {
+    if id == target_id {
+        return Ok((String::new(), true));
+    }
+    let row: Option<(String, bool)> = sqlx::query_as(
+        "SELECT path, is_dir FROM entry_ids WHERE id = ? AND target_type = ? AND target_id = ?",
+    )
+    .bind(id)
+    .bind(kind.as_str())
+    .bind(target_id)
+    .fetch_optional(pool)
+    .await?;
+    row.ok_or(AppError::NotFound)
 }
 
 /// An entry (and everything below it) was deleted.
