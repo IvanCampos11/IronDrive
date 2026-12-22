@@ -155,31 +155,13 @@ fn resolve_secret_key(data_dir: &str) -> String {
     }
 
     let key_path = Path::new(data_dir).join(SECRET_KEY_FILENAME);
-
-    if key_path.exists() {
-        match fs::read_to_string(&key_path) {
-            Ok(contents) => {
-                let trimmed = contents.trim().to_string();
-                if !trimmed.is_empty() {
-                    tracing::info!(
-                        path = %key_path.display(),
-                        "Loaded secret key from file"
-                    );
-                    return trimmed;
-                }
-                tracing::warn!(
-                    path = %key_path.display(),
-                    "Secret key file exists but is empty — regenerating"
-                );
-            }
-            Err(e) => {
-                tracing::warn!(
-                    path = %key_path.display(),
-                    error = %e,
-                    "Failed to read secret key file — regenerating"
-                );
-            }
+    match read_secret_key_file(&key_path) {
+        Ok(Some(key)) => {
+            tracing::info!(path = %key_path.display(), "Loaded secret key from file");
+            return key;
         }
+        Ok(None) => {}
+        Err(message) => panic!("{message}"),
     }
 
     let key = generate_secret_key();
@@ -221,26 +203,80 @@ fn generate_secret_key() -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
+/// The key stored at `key_path`, or `None` if there is no file. An empty or
+/// unreadable file is an error, never a reason to make a new key: anything
+/// encrypted with the old one would become unreadable.
+fn read_secret_key_file(key_path: &Path) -> Result<Option<String>, String> {
+    match fs::read_to_string(key_path) {
+        Ok(contents) if contents.trim().is_empty() => Err(format!(
+            "Secret key file '{}' is empty. Restore it from your backup or set \
+             IRONDRIVE_SECRET_KEY. A new key would make existing encrypted data unreadable, so \
+             IronDrive won't create one over it; delete the file only on a new installation \
+             with no data.",
+            key_path.display()
+        )),
+        Ok(contents) => Ok(Some(contents.trim().to_string())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!(
+            "Cannot read secret key file '{}': {e}. Fix its permissions or set \
+             IRONDRIVE_SECRET_KEY.",
+            key_path.display()
+        )),
+    }
+}
+
 /// Write the secret key to `{data_dir}/.secret_key`. Panics on failure.
 fn persist_secret_key(data_dir: &str, key_path: &Path, key: &str) {
     fs::create_dir_all(data_dir)
         .unwrap_or_else(|e| panic!("Failed to create data directory '{}': {}", data_dir, e));
-
-    let contents = format!("{key}\n");
-    fs::write(key_path, contents).unwrap_or_else(|e| {
+    write_secret_key_file(key_path, key).unwrap_or_else(|e| {
         panic!(
             "Failed to write secret key to '{}': {}",
             key_path.display(),
             e
         )
     });
+}
 
+/// Write a new key file so that it is never readable by others, survives a
+/// power cut (written to a private temp file, synced, renamed, folder synced)
+/// and never replaces an existing key.
+fn write_secret_key_file(key_path: &Path, key: &str) -> std::io::Result<()> {
+    use std::io::Write;
+
+    if key_path.exists() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "a secret key file already exists",
+        ));
+    }
+    let mut tmp_name = key_path.as_os_str().to_owned();
+    tmp_name.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp_name);
+    let _ = fs::remove_file(&tmp);
+
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let perms = std::fs::Permissions::from_mode(0o600);
-        let _ = fs::set_permissions(key_path, perms);
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
+    let written = options.open(&tmp).and_then(|mut file| {
+        file.write_all(format!("{key}\n").as_bytes())?;
+        file.sync_all()
+    });
+    let renamed = written.and_then(|()| fs::rename(&tmp, key_path));
+    if renamed.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    renamed?;
+    if let Some(dir) = key_path.parent() {
+        if let Ok(dir) = fs::File::open(dir) {
+            let _ = dir.sync_all();
+        }
+    }
+    Ok(())
 }
 
 /// Read an env var or return a default.
@@ -308,6 +344,49 @@ pub fn parse_size(s: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_key_file_means_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(SECRET_KEY_FILENAME);
+        assert_eq!(read_secret_key_file(&path), Ok(None));
+    }
+
+    #[test]
+    fn an_empty_key_file_is_an_error_not_a_new_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(SECRET_KEY_FILENAME);
+        for contents in ["", "\n", "   \n"] {
+            fs::write(&path, contents).unwrap();
+            let err = read_secret_key_file(&path).unwrap_err();
+            assert!(err.contains("is empty"), "{err}");
+        }
+        fs::write(&path, " abc= \n").unwrap();
+        assert_eq!(read_secret_key_file(&path), Ok(Some("abc=".to_string())));
+    }
+
+    #[test]
+    fn a_new_key_file_is_private_and_never_replaces_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(SECRET_KEY_FILENAME);
+        write_secret_key_file(&path, "first").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "first\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+
+        let err = write_secret_key_file(&path, "second").unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "first\n");
+        let names: Vec<_> = fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names.len(), 1, "no temp file left: {names:?}");
+    }
 
     /// Subkeys must not change across dependency upgrades: they sign
     /// download tokens and Rocket's private cookies.

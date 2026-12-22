@@ -26,6 +26,10 @@ pub async fn init_pool(db_url: &str) -> Result<DbPool, sqlx::Error> {
     let options = SqliteConnectOptions::from_str(db_url)?
         .create_if_missing(true)
         .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal)
+        // FULL is SQLite's default, but builds can change it to NORMAL for
+        // WAL, where a committed change (a deleted file's record, a new key)
+        // can be lost on power failure. Ask for it explicitly.
+        .synchronous(sqlx::sqlite::SqliteSynchronous::Full)
         .busy_timeout(std::time::Duration::from_secs(5))
         // Per-connection setting: must be on the connect options, not a
         // one-off PRAGMA, or only one pooled connection would enforce FKs.
@@ -171,4 +175,29 @@ pub async fn run_migrations(pool: &DbPool) -> Result<(), sqlx::Error> {
         "Migrations checked"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn every_connection_syncs_fully() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pool = init_pool(&format!("sqlite:{}/t.db?mode=rwc", tmp.path().display()))
+            .await
+            .unwrap();
+        // Hold three at once so they are different connections.
+        let mut conns = Vec::new();
+        for _ in 0..3 {
+            conns.push(pool.acquire().await.unwrap());
+        }
+        for conn in &mut conns {
+            let level: i64 = sqlx::query_scalar("PRAGMA synchronous")
+                .fetch_one(&mut **conn)
+                .await
+                .unwrap();
+            assert_eq!(level, 2, "FULL");
+        }
+    }
 }
