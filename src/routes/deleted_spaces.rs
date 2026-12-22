@@ -2,6 +2,9 @@
 //! page (session + CSRF form) and the API (token auth). Who may see a deleted
 //! space is decided in `services::deleted_spaces`; everyone else gets 404.
 
+// Flash<Redirect> on both sides, as in the other page handlers.
+#![allow(clippy::result_large_err)]
+
 use rocket::form::Form;
 use rocket::http::{CookieJar, Status};
 use rocket::response::{Flash, Redirect};

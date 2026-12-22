@@ -238,7 +238,7 @@ async fn purge_one(
     if done.rows_affected() == 0 {
         return Ok(false);
     }
-    trash_service::forget_space(&mut *tx, space_id).await?;
+    trash_service::forget_space(&mut tx, space_id).await?;
     tx.commit().await?;
 
     unlock.remove_space_key(space_id);
