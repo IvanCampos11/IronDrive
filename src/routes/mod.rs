@@ -7,6 +7,8 @@ pub mod health;
 pub mod integrity;
 pub mod library;
 pub mod pages;
+pub mod recovery_keys;
+pub mod recovery_pages;
 pub mod security_pages;
 pub mod spaces;
 pub mod trash;
@@ -30,6 +32,8 @@ pub fn all_routes() -> Vec<Route> {
     routes.extend(download::routes());
     routes.extend(encryption::routes());
     routes.extend(security_pages::routes());
+    routes.extend(recovery_keys::routes());
+    routes.extend(recovery_pages::routes());
     routes
 }
 

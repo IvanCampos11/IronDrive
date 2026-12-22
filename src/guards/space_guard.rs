@@ -127,7 +127,7 @@ async fn check_space_permission(
 
 /// Routes under a space that don't touch its files: the space page itself
 /// (which shows the unlock form when needed), access management, settings,
-/// and unlocking/locking.
+/// unlocking/locking, and recovering a forgotten space password.
 fn is_management_route(request: &Request<'_>, space_id: &str) -> bool {
     let path = request.uri().path().as_str();
     let marker = format!("/spaces/{space_id}");
@@ -138,7 +138,14 @@ fn is_management_route(request: &Request<'_>, space_id: &str) -> bool {
     let first = rest.trim_start_matches('/').split('/').next().unwrap_or("");
     matches!(
         first,
-        "" | "access" | "settings" | "unlock" | "lock" | "lock-state" | "protection"
+        "" | "access"
+            | "settings"
+            | "unlock"
+            | "lock"
+            | "lock-state"
+            | "protection"
+            | "recovery-key"
+            | "recover"
     )
 }
 

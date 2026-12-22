@@ -6,7 +6,7 @@ use rocket::serde::json::serde_json::{self, json, Value};
 
 use super::page_routes::page_test_client;
 
-async fn call(
+pub(super) async fn call(
     client: &Client,
     method: &str,
     url: &str,
@@ -17,6 +17,7 @@ async fn call(
         "GET" => client.get(url.to_string()),
         "POST" => client.post(url.to_string()),
         "DELETE" => client.delete(url.to_string()),
+        "PUT" => client.put(url.to_string()),
         _ => unreachable!(),
     };
     req = req.header(Header::new("Authorization", format!("Bearer {token}")));
@@ -30,7 +31,7 @@ async fn call(
 }
 
 /// Register, sign in and set up an account on the given tier.
-async fn user(client: &Client, name: &str, tier: &str) -> String {
+pub(super) async fn user(client: &Client, name: &str, tier: &str) -> String {
     let password = format!("{name}-login-password-123");
     let r = client
         .post("/api/v1/auth/register")
@@ -64,7 +65,13 @@ async fn user(client: &Client, name: &str, tier: &str) -> String {
     token
 }
 
-async fn upload(client: &Client, token: &str, space: &str, path: &str, body: &str) -> Status {
+pub(super) async fn upload(
+    client: &Client,
+    token: &str,
+    space: &str,
+    path: &str,
+    body: &str,
+) -> Status {
     client
         .post(format!("/api/v1/spaces/{space}/files/upload?path={path}"))
         .header(Header::new("Authorization", format!("Bearer {token}")))
@@ -74,7 +81,12 @@ async fn upload(client: &Client, token: &str, space: &str, path: &str, body: &st
         .status()
 }
 
-async fn download(client: &Client, token: &str, space: &str, path: &str) -> (Status, String) {
+pub(super) async fn download(
+    client: &Client,
+    token: &str,
+    space: &str,
+    path: &str,
+) -> (Status, String) {
     let r = client
         .get(format!("/api/v1/spaces/{space}/files/download?path={path}"))
         .header(Header::new("Authorization", format!("Bearer {token}")))
@@ -84,7 +96,11 @@ async fn download(client: &Client, token: &str, space: &str, path: &str) -> (Sta
     (s, r.into_string().await.unwrap_or_default())
 }
 
-async fn group_with_space(client: &Client, owner: &str, member: &str) -> (String, String) {
+pub(super) async fn group_with_space(
+    client: &Client,
+    owner: &str,
+    member: &str,
+) -> (String, String) {
     let (s, g) = call(
         client,
         "POST",

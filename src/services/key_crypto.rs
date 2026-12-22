@@ -192,9 +192,106 @@ pub async fn unwrap_with_password(
     .map_err(|e| AppError::Internal(format!("Key derivation task failed: {e}")))?
 }
 
+// ---------------------------------------------------------------------------
+// Recovery keys
+// ---------------------------------------------------------------------------
+
+/// Random bytes in a recovery key (224 bits). The key is shown to the person
+/// once and never stored; see `services::recovery_keys`.
+pub const RECOVERY_SECRET_LEN: usize = 28;
+/// Format of a recovery wrap: HKDF-SHA256 then AES-256-GCM (as for sealing).
+pub const RECOVERY_WRAP_V1: i64 = 1;
+const RECOVERY_INFO: &[u8] = b"irondrive/recovery/v1/";
+const RECOVERY_SALT_LEN: usize = 16;
+
+/// A fresh salt for [`wrap_with_recovery_key`].
+pub fn new_recovery_salt() -> Vec<u8> {
+    crate::utils::rng::random_array::<RECOVERY_SALT_LEN>().to_vec()
+}
+
+/// AES key for a recovery wrap. The recovery key is random, so HKDF is
+/// enough (no password stretching). `context` (`user:<id>` or `space:<id>`)
+/// goes into the HKDF info, so a wrap only opens for the account or space it
+/// was made for. Both steps exist in WebCrypto, so a browser client can make
+/// and open the same wraps.
+fn recovery_kek(
+    secret: &[u8; RECOVERY_SECRET_LEN],
+    salt: &[u8],
+    context: &str,
+) -> Zeroizing<[u8; KEY_LEN]> {
+    let hk = Hkdf::<Sha256>::new(Some(salt), secret);
+    let info = [RECOVERY_INFO, context.as_bytes()].concat();
+    let mut kek = Zeroizing::new([0u8; KEY_LEN]);
+    hk.expand(&info, kek.as_mut())
+        .expect("32 bytes is a valid HKDF-SHA256 output length");
+    kek
+}
+
+/// Wrap `key` under a recovery key, bound to `context`.
+pub fn wrap_with_recovery_key(
+    secret: &[u8; RECOVERY_SECRET_LEN],
+    salt: &[u8],
+    context: &str,
+    key: &[u8; KEY_LEN],
+) -> Result<Vec<u8>, AppError> {
+    if salt.len() != RECOVERY_SALT_LEN {
+        return Err(AppError::Internal(
+            "Recovery salt has the wrong length".into(),
+        ));
+    }
+    aes_gcm_wrap(&recovery_kek(secret, salt, context), key)
+}
+
+/// Open a wrap made by [`wrap_with_recovery_key`]. A wrong recovery key, salt
+/// or context is [`AppError::BadPassphrase`].
+pub fn unwrap_with_recovery_key(
+    secret: &[u8; RECOVERY_SECRET_LEN],
+    salt: &[u8],
+    context: &str,
+    wrapped: &[u8],
+) -> Result<Zeroizing<[u8; KEY_LEN]>, AppError> {
+    if wrapped.len() != WRAPPED_LEN || salt.len() != RECOVERY_SALT_LEN {
+        return Err(AppError::Internal(
+            "Recovery wrap has the wrong length".into(),
+        ));
+    }
+    aes_gcm_unwrap(&recovery_kek(secret, salt, context), wrapped)
+        .map(Zeroizing::new)
+        .map_err(|_| AppError::BadPassphrase)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_wrap_round_trips_and_is_bound_to_its_owner() {
+        let secret: [u8; RECOVERY_SECRET_LEN] = crate::utils::rng::random_array();
+        let salt = new_recovery_salt();
+        let key = random_key();
+        let wrapped = wrap_with_recovery_key(&secret, &salt, "user:a", &key).unwrap();
+        assert_eq!(wrapped.len(), WRAPPED_LEN);
+        assert_eq!(
+            *unwrap_with_recovery_key(&secret, &salt, "user:a", &wrapped).unwrap(),
+            key
+        );
+
+        let other: [u8; RECOVERY_SECRET_LEN] = crate::utils::rng::random_array();
+        for (s, salt2, ctx) in [
+            (&other, salt.clone(), "user:a"),
+            (&secret, new_recovery_salt(), "user:a"),
+            (&secret, salt.clone(), "user:b"),
+            (&secret, salt.clone(), "space:a"),
+        ] {
+            assert!(matches!(
+                unwrap_with_recovery_key(s, &salt2, ctx, &wrapped),
+                Err(AppError::BadPassphrase)
+            ));
+        }
+        let mut tampered = wrapped.clone();
+        tampered[20] ^= 1;
+        assert!(unwrap_with_recovery_key(&secret, &salt, "user:a", &tampered).is_err());
+    }
 
     fn random_key() -> [u8; KEY_LEN] {
         let k: [u8; KEY_LEN] = crate::utils::rng::random_array();

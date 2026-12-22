@@ -11,6 +11,7 @@ pub mod key_service;
 pub mod library_service;
 pub mod quota_service;
 pub mod rate_limit;
+pub mod recovery_keys;
 pub mod recovery_service;
 pub mod space_service;
 pub mod trash_service;

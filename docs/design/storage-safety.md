@@ -151,12 +151,14 @@ with size and age; the admin chooses "put back in trash" (trash items) or
 
 Proposals that don't need #44:
 
-- **Recovery key for `pure_user` and `password` spaces.** At tier choice, offer
-  a printable recovery key (32 random bytes, shown as groups of words) that
-  wraps the private key (or the space key). The person confirms by typing a
-  part of it back. Stored as an extra wrap (additive column). Choosing no
-  recovery stays possible but needs an explicit "I understand" and is shown in
-  account settings.
+- **Recovery key for password tiers and `password` spaces.** Optional,
+  printable recovery key that wraps the private key (or the space key), stored
+  as an extra wrap in `recovery_keys` (migration 016). Implemented: 28 random
+  bytes + 2-byte checksum shown as 12 groups of Crockford base32; HKDF-SHA256 +
+  AES-256-GCM bound to `user:<id>` / `space:<id>`; created from Settings or
+  space settings, checkable, replaceable and removable; recovery sets a new
+  password and rewraps in one transaction. Still open: offering it at tier
+  choice and asking for an explicit "no recovery" acknowledgement.
 - **Key rotation (#47)** must be resumable and per-file atomic: write the
   re-encrypted file to a temp, check it decrypts, rename it into place, then
   record progress; keep the old data key (wrapped) until every file uses the

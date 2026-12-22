@@ -1,0 +1,25 @@
+{% extends "base" %}
+{# Shown once, right after a recovery key is made. The server keeps no copy. #}
+{% block title %}Recovery key – IronDrive{% endblock %}
+
+{% block content %}
+<div class="max-w-2xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+  <div>
+    <h1 class="page-title">Your recovery key</h1>
+    <p class="mt-2 text-muted">For {% if for_space %}the space{% else %}the account{% endif %} <strong class="font-medium text-fg">{{ title }}</strong>, made {{ created }}.</p>
+  </div>
+
+  <section class="section p-6">
+    <ol class="grid grid-cols-2 sm:grid-cols-4 gap-3 font-mono text-lg tracking-wider" aria-label="Recovery key">
+      {% for g in groups %}<li class="px-3 py-2 rounded-xl bg-surface-2 text-center">{{ g }}</li>{% endfor %}
+    </ol>
+  </section>
+
+  <div class="space-y-2 text-muted">
+    <p class="flex gap-2"><span class="ms text-warning">key</span><span><strong class="font-medium text-fg">This is the only time it's shown.</strong> Print this page or write the key down, and keep it somewhere safe, away from this device.</span></p>
+    <p class="flex gap-2"><span class="ms">info</span><span>{% if for_space %}If everyone forgets the space password, a space admin can type this key on the space's page to set a new one.{% else %}If you forget your password, use "Have a recovery key?" on the sign-in page to set a new one.{% endif %} Anyone with the key can do the same, so treat it like a password. Any older recovery key no longer works.</span></p>
+  </div>
+
+  <a href="{{ back_url }}" class="btn-filled">I've saved it</a>
+</div>
+{% endblock %}
