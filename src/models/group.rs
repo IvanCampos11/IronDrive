@@ -255,7 +255,9 @@ impl Group {
         }
     }
 
-    /// Delete a group. Members are cascade-deleted by the DB.
+    /// Delete a group. Members are cascade-deleted by the DB. The app goes
+    /// through `group_service::delete_group`, which first rehomes owned spaces.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub async fn delete_by_id(pool: &DbPool, id: &str) -> Result<(), AppError> {
         let result = sqlx::query("DELETE FROM groups WHERE id = ?")
             .bind(id)

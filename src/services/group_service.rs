@@ -102,7 +102,9 @@ pub async fn update_group(
 }
 
 /// Delete a group. Only the creator (owner) can delete.
-pub async fn delete_group(pool: &DbPool, user_id: &str, group_id: &str) -> Result<(), AppError> {
+/// Spaces the group owns move to the person deleting it, so no space is ever
+/// left without an owner (nobody could open it again). Returns how many moved.
+pub async fn delete_group(pool: &DbPool, user_id: &str, group_id: &str) -> Result<u64, AppError> {
     let group = Group::find_by_id(pool, group_id)
         .await?
         .ok_or(AppError::NotFound)?;
@@ -116,15 +118,37 @@ pub async fn delete_group(pool: &DbPool, user_id: &str, group_id: &str) -> Resul
         return Err(AppError::Forbidden);
     }
 
-    Group::delete_by_id(pool, group_id).await?;
+    let mut tx = pool.begin().await?;
+    let moved = sqlx::query(
+        "UPDATE spaces SET owner_type = 'user', owner_id = ?
+         WHERE owner_type = 'group' AND owner_id = ?",
+    )
+    .bind(user_id)
+    .bind(group_id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    sqlx::query("DELETE FROM space_access WHERE grantee_type = 'group' AND grantee_id = ?")
+        .bind(group_id)
+        .execute(&mut *tx)
+        .await?;
+    let deleted = sqlx::query("DELETE FROM groups WHERE id = ?")
+        .bind(group_id)
+        .execute(&mut *tx)
+        .await?;
+    if deleted.rows_affected() == 0 {
+        return Err(AppError::NotFound);
+    }
+    tx.commit().await?;
 
     tracing::info!(
         group_id = %group_id,
         user_id = %user_id,
+        spaces_moved = moved,
         "Group deleted"
     );
 
-    Ok(())
+    Ok(moved)
 }
 
 /// List members of a group (with user details). Caller must be a member.

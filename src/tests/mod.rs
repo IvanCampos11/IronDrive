@@ -3,6 +3,7 @@ mod backups;
 mod chunked_transfers;
 mod encryption;
 mod entry_ids;
+mod group_spaces;
 mod groups;
 mod icons;
 mod integrity;
