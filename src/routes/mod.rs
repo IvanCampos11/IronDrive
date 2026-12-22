@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod deleted_spaces;
 pub mod download;
 pub mod encryption;
 pub mod files;
@@ -29,6 +30,7 @@ pub fn all_routes() -> Vec<Route> {
     routes.extend(pages::routes());
     routes.extend(ui::routes());
     routes.extend(trash::routes());
+    routes.extend(deleted_spaces::routes());
     routes.extend(download::routes());
     routes.extend(encryption::routes());
     routes.extend(security_pages::routes());

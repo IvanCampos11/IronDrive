@@ -96,12 +96,16 @@
 
   <section class="section p-5 border-danger/40">
     <h2 class="section-title text-danger">Delete this space</h2>
-    <p class="mt-1 mb-4 text-muted">All files in the space are permanently deleted, and everyone loses access. This can't be undone.</p>
+    {% if can_delete %}
+    <p class="mt-1 mb-4 text-muted">Everyone loses access. The space goes to the trash{% if retention_days > 0 %} and can be restored for {{ retention_days }} days; after that its files are deleted for good{% else %}, where it stays until it is deleted for good{% endif %}.</p>
     <form method="post" action="/spaces/{{ space.id }}/settings/delete"
-          data-confirm="Every file in “{{ space.name }}” will be permanently deleted." data-confirm-title="Delete space?" data-confirm-label="Delete space" data-confirm-danger>
+          data-confirm="“{{ space.name }}” and its files move to the trash{% if retention_days > 0 %} and can be restored for {{ retention_days }} days{% endif %}." data-confirm-title="Delete space?" data-confirm-label="Delete space" data-confirm-danger>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button type="submit" class="btn-danger"><span class="ms">delete</span>Delete space</button>
     </form>
+    {% else %}
+    <p class="mt-1 text-muted">Only the owner or a manager of the group that owns this space can delete it.</p>
+    {% endif %}
   </section>
   {% endif %}
 </div>

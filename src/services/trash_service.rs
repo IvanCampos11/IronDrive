@@ -53,7 +53,7 @@ impl TrashItem {
     }
 }
 
-fn item_dir(root: &Path, id: &str) -> PathBuf {
+pub(crate) fn item_dir(root: &Path, id: &str) -> PathBuf {
     root.join(TRASH_DIR).join(id)
 }
 
@@ -145,6 +145,32 @@ pub async fn move_to_trash(
     entry_ids::forget(pool, kind, target_id, user_path).await?;
     tracing::info!(target_id, path = user_path, trash_id = %id, "Moved to trash");
     Ok(item)
+}
+
+/// Record a single file as trashed without moving anything (the caller puts
+/// it at `item_dir(root, id)/<last part of original_path>`).
+pub(crate) async fn record(
+    pool: &DbPool,
+    id: &str,
+    kind: TargetKind,
+    target_id: &str,
+    original_path: &str,
+    size_bytes: u64,
+    deleted_by: Option<&str>,
+) -> Result<TrashItem, AppError> {
+    Ok(sqlx::query_as::<_, TrashItem>(
+        "INSERT INTO trash_items (id, target_type, target_id, original_path, is_dir, size_bytes, file_count, deleted_by)
+         VALUES (?, ?, ?, ?, 0, ?, 1, ?)
+         RETURNING id, target_type, target_id, original_path, is_dir, size_bytes, file_count, deleted_by, deleted_at",
+    )
+    .bind(id)
+    .bind(kind.as_str())
+    .bind(target_id)
+    .bind(original_path)
+    .bind(size_bytes as i64)
+    .bind(deleted_by)
+    .fetch_one(pool)
+    .await?)
 }
 
 /// Items in the trash of one library or space, newest first.
@@ -269,7 +295,7 @@ pub async fn restore(
     Ok(restored)
 }
 
-async fn forget(pool: &DbPool, id: &str) -> Result<(), AppError> {
+pub(crate) async fn forget(pool: &DbPool, id: &str) -> Result<(), AppError> {
     sqlx::query("DELETE FROM trash_items WHERE id = ?")
         .bind(id)
         .execute(pool)
@@ -318,13 +344,16 @@ pub async fn empty(
     Ok(items.len())
 }
 
-/// Drop the trash records of a space that is being deleted (its directory,
-/// trash included, is removed by the caller).
-pub async fn forget_space(pool: &DbPool, space_id: &str) -> Result<(), AppError> {
-    entry_ids::forget_space(pool, space_id).await?;
+/// Drop the trash records of a space that is being purged (its directory,
+/// trash included, is removed by the caller after the transaction commits).
+pub async fn forget_space(
+    conn: &mut sqlx::SqliteConnection,
+    space_id: &str,
+) -> Result<(), AppError> {
+    entry_ids::forget_space(&mut *conn, space_id).await?;
     sqlx::query("DELETE FROM trash_items WHERE target_type = 'space' AND target_id = ?")
         .bind(space_id)
-        .execute(pool)
+        .execute(&mut *conn)
         .await?;
     Ok(())
 }

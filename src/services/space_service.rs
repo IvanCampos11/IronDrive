@@ -247,43 +247,16 @@ pub async fn update_space(
     Ok(space)
 }
 
-/// Delete a space. Requires admin permission.
-/// Removes the DB row (cascade deletes access rows), the on-disk directory,
-/// and the key from UnlockState.
+/// Move a space to the trash (see `deleted_spaces`). Requires admin
+/// permission; for a group-owned space, the group's owner or a manager.
+/// Files, keys and grants stay until the trash retention period ends.
 pub async fn delete_space(
     pool: &DbPool,
-    config: &AppConfig,
     unlock_state: &UnlockState,
     user_id: &str,
     space_id: &str,
 ) -> Result<(), AppError> {
-    require_permission(pool, user_id, space_id, PERM_ADMIN).await?;
-
-    Space::delete_by_id(pool, space_id).await?;
-    crate::services::trash_service::forget_space(pool, space_id).await?;
-
-    // Remove the key from memory.
-    unlock_state.remove_space_key(space_id);
-    unlock_state.clear_space_unlocks(space_id);
-
-    // Remove the directory from disk (best-effort).
-    let dir = space_dir(config, space_id);
-    if let Err(e) = fs::remove_dir_all(&dir).await {
-        tracing::warn!(
-            space_id = %space_id,
-            path = %dir,
-            error = %e,
-            "Failed to remove space directory from disk after deletion"
-        );
-    }
-
-    tracing::info!(
-        space_id = %space_id,
-        user_id = %user_id,
-        "Space deleted"
-    );
-
-    Ok(())
+    crate::services::deleted_spaces::delete(pool, unlock_state, user_id, space_id).await
 }
 
 // ---------------------------------------------------------------------------
@@ -894,16 +867,28 @@ mod tests {
         .unwrap();
         let space_id = created.space.id.clone();
 
-        delete_space(&pool, &config, &unlock_state, &alice_id, &space_id)
+        delete_space(&pool, &unlock_state, &alice_id, &space_id)
             .await
             .unwrap();
 
-        // DB row gone.
-        assert!(Space::find_by_id(&pool, &space_id).await.unwrap().is_none());
-        // Key removed.
-        assert!(!unlock_state.is_space_unlocked(&space_id));
-        // Directory removed.
+        // Hidden, but nothing removed yet.
+        assert!(get_space(&pool, &alice_id, &space_id).await.is_err());
+        assert!(Space::find_by_id(&pool, &space_id).await.unwrap().is_some());
         let dir = format!("{}/spaces/{}", data_dir, space_id);
+        assert!(Path::new(&dir).exists());
+
+        // Removed for good from the trash.
+        crate::services::deleted_spaces::delete_forever(
+            &pool,
+            &config,
+            &unlock_state,
+            &alice_id,
+            &space_id,
+        )
+        .await
+        .unwrap();
+        assert!(Space::find_by_id(&pool, &space_id).await.unwrap().is_none());
+        assert!(!unlock_state.is_space_unlocked(&space_id));
         assert!(!Path::new(&dir).exists());
     }
 
@@ -928,7 +913,7 @@ mod tests {
             .await
             .unwrap();
 
-        let err = delete_space(&pool, &config, &unlock_state, &bob_id, &created.space.id)
+        let err = delete_space(&pool, &unlock_state, &bob_id, &created.space.id)
             .await
             .unwrap_err();
         assert!(matches!(err, AppError::Forbidden));
@@ -1154,7 +1139,7 @@ mod tests {
         assert!(matches!(err, AppError::Forbidden));
 
         // Writer cannot delete.
-        let err = delete_space(&pool, &config, &unlock_state, &bob_id, &created.space.id)
+        let err = delete_space(&pool, &unlock_state, &bob_id, &created.space.id)
             .await
             .unwrap_err();
         assert!(matches!(err, AppError::Forbidden));

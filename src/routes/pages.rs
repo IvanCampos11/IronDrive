@@ -27,7 +27,7 @@ use crate::services::rate_limit::{ClientIp, RateLimiter};
 use crate::services::unlock_state::UnlockState;
 use crate::services::{
     auth_service, chunk_service, fs_service, group_service, key_service, library_service,
-    quota_service, space_service, trash_service,
+    quota_service, replaced_files, space_service, trash_service,
 };
 
 // ---------------------------------------------------------------------------
@@ -1077,13 +1077,21 @@ pub async fn upload_file(
     )
     .await?;
 
-    let result = fs_service::upload_file_owned(
+    let result = replaced_files::replacing(
+        pool.inner(),
         config.inner(),
-        unlock_state.inner(),
+        TargetKind::Library,
         &lib.id,
         &path,
-        bytes,
-        false,
+        Some(&user.0.id),
+        fs_service::upload_file_owned(
+            config.inner(),
+            unlock_state.inner(),
+            &lib.id,
+            &path,
+            bytes,
+            false,
+        ),
     )
     .await?;
     Ok(rocket::serde::json::Json(serde_json::json!({
@@ -2450,6 +2458,7 @@ pub async fn search_grantees(
 #[get("/spaces/<space_id>/settings")]
 pub async fn space_settings_page(
     pool: &State<DbPool>,
+    config: &State<AppConfig>,
     unlock_state: &State<UnlockState>,
     cookies: &CookieJar<'_>,
     admin: SessionSpaceAdmin,
@@ -2474,6 +2483,8 @@ pub async fn space_settings_page(
     )
     .await
     .ok();
+    let can_delete =
+        crate::services::deleted_spaces::can_delete(pool.inner(), &admin.user.id, space_id).await;
 
     let access_display: Vec<serde_json::Value> = access_entries
         .into_iter()
@@ -2508,6 +2519,8 @@ pub async fn space_settings_page(
             user_permission: &admin.space.user_permission,
             is_admin: true,
             recovery: recovery,
+            can_delete: can_delete,
+            retention_days: config.trash_retention_days,
             access_entries: access_display,
             flash_kind: flash.as_ref().map(|f| f.kind().to_string()),
             flash_msg: flash.as_ref().map(|f| f.message().to_string()),
@@ -2545,6 +2558,16 @@ pub async fn space_rename_submit(
     }
 }
 
+fn deleted_space_message(retention_days: u64) -> String {
+    if retention_days == 0 {
+        "Space moved to the trash. You can restore it from Trash.".into()
+    } else {
+        format!(
+            "Space moved to the trash. You can restore it from Trash for {retention_days} days."
+        )
+    }
+}
+
 /// POST /spaces/<space_id>/settings/delete
 #[post("/spaces/<space_id>/settings/delete", data = "<form>")]
 pub async fn space_delete_submit(
@@ -2563,18 +2586,16 @@ pub async fn space_delete_submit(
         )
     })?;
 
-    match space_service::delete_space(
-        pool.inner(),
-        config.inner(),
-        unlock_state.inner(),
-        &admin.user.id,
-        space_id,
-    )
-    .await
+    match space_service::delete_space(pool.inner(), unlock_state.inner(), &admin.user.id, space_id)
+        .await
     {
         Ok(()) => Ok(Flash::success(
             Redirect::to(uri!(spaces_page)),
-            "Space deleted.",
+            deleted_space_message(config.trash_retention_days),
+        )),
+        Err(AppError::Forbidden) => Err(Flash::error(
+            Redirect::to(format!("/spaces/{}/settings", space_id)),
+            "Only the group's owner or a manager can delete this space.",
         )),
         Err(_) => Err(Flash::error(
             Redirect::to(format!("/spaces/{}/settings", space_id)),
@@ -2999,7 +3020,7 @@ pub async fn space_upload_file(
     config: &State<AppConfig>,
     unlock_state: &State<UnlockState>,
     _csrf: CsrfXhr,
-    _writer: SessionSpaceWriter,
+    writer: SessionSpaceWriter,
     space_id: &str,
     path: String,
     data: rocket::data::Data<'_>,
@@ -3029,13 +3050,21 @@ pub async fn space_upload_file(
     )
     .await?;
 
-    let result = fs_service::upload_space_file_owned(
+    let result = replaced_files::replacing(
+        pool.inner(),
         config.inner(),
-        unlock_state.inner(),
+        TargetKind::Space,
         space_id,
         &path,
-        bytes,
-        true,
+        Some(&writer.user.id),
+        fs_service::upload_space_file_owned(
+            config.inner(),
+            unlock_state.inner(),
+            space_id,
+            &path,
+            bytes,
+            true,
+        ),
     )
     .await?;
 

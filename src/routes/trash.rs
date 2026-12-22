@@ -1,8 +1,10 @@
 //! Trash: the browser page plus JSON endpoints (session + CSRF) and the
 //! token-authenticated API. Personal trash belongs to the library owner;
-//! a space's trash is visible to anyone who can write to the space.
+//! a space's trash is visible to anyone who can write to the space. The
+//! personal trash page also lists deleted spaces (`routes::deleted_spaces`).
 
 use rocket::http::{CookieJar, Status};
+use rocket::request::FlashMessage;
 use rocket::serde::json::{serde_json, Json};
 use rocket::Route;
 use rocket::State;
@@ -19,6 +21,7 @@ use crate::guards::SetupComplete;
 use crate::routes::pages::{
     file_icon, format_bytes, format_timestamp, icon_glyph, require_library, JsonResult,
 };
+use crate::services::deleted_spaces::{self, DeletedSpace};
 use crate::services::fs_service::TargetKind;
 use crate::services::trash_service::{self, TrashItem};
 
@@ -66,6 +69,17 @@ fn item_view(item: &TrashItem, root_name: &str, retention_days: u64) -> serde_js
     })
 }
 
+fn space_view(space: &DeletedSpace, retention_days: u64) -> serde_json::Value {
+    serde_json::json!({
+        "id": space.id,
+        "name": space.name,
+        "deleted": format_timestamp(&space.deleted_at),
+        "raw_deleted": format!("{}Z", space.deleted_at.replace(' ', "T")),
+        "deleted_by": space.deleted_by_name,
+        "days_left": days_left(&space.deleted_at, retention_days),
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_page(
     cookies: &CookieJar<'_>,
@@ -76,6 +90,8 @@ fn render_page(
     back_url: &str,
     space_id: Option<&str>,
     items: &[TrashItem],
+    spaces: &[DeletedSpace],
+    flash: Option<FlashMessage<'_>>,
     retention_days: u64,
 ) -> Template {
     let views: Vec<_> = items
@@ -94,8 +110,11 @@ fn render_page(
             root_name: root_name,
             space_id: space_id,
             items: views,
+            spaces: spaces.iter().map(|s| space_view(s, retention_days)).collect::<Vec<_>>(),
             total_size: format_bytes(total as u64),
             retention_days: retention_days,
+            flash_kind: flash.as_ref().map(|f| f.kind().to_string()),
+            flash_msg: flash.as_ref().map(|f| f.message().to_string()),
         },
     )
 }
@@ -162,11 +181,15 @@ pub async fn trash_page(
     config: &State<AppConfig>,
     cookies: &CookieJar<'_>,
     user: SessionSetupComplete,
+    flash: Option<FlashMessage<'_>>,
 ) -> Result<Template, Status> {
     let lib = require_library(pool.inner(), &user.0.id)
         .await
         .map_err(|_| Status::NotFound)?;
     let items = trash_service::list(pool.inner(), TargetKind::Library, &lib.id)
+        .await
+        .map_err(|_| Status::InternalServerError)?;
+    let spaces = deleted_spaces::list_for_user(pool.inner(), &user.0.id)
         .await
         .map_err(|_| Status::InternalServerError)?;
     Ok(render_page(
@@ -178,6 +201,8 @@ pub async fn trash_page(
         "/files",
         None,
         &items,
+        &spaces,
+        flash,
         config.trash_retention_days,
     ))
 }
@@ -262,6 +287,8 @@ pub async fn space_trash_page(
         &back,
         Some(space_id),
         &items,
+        &[],
+        None,
         config.trash_retention_days,
     ))
 }
