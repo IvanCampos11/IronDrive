@@ -171,8 +171,9 @@ is `docs/design/e2ee.md`; its §20 maps each item to where it is met.
 
 1. **Recovery is a choice the user makes, once.** Every E2EE account has at
    least one recovery path the user picked: a recovery key (as in 4), a second
-   device, or organisation escrow (an admin recovery public key, disclosed to
-   the user and recorded in the audit log). "No recovery" needs an explicit
+   device, a trusted contact (released only after a waiting period the user
+   can stop), or organisation escrow (an admin recovery public key, disclosed
+   to the user and recorded in the audit log). "No recovery" needs an explicit
    acknowledgement. The server never deletes files it can't decrypt.
 2. **Multiple devices.** The account key is wrapped once per device key, once
    per password and once per recovery key. Adding a device needs an existing
