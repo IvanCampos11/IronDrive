@@ -17,6 +17,7 @@ pub(super) async fn call(
         "GET" => client.get(url.to_string()),
         "POST" => client.post(url.to_string()),
         "DELETE" => client.delete(url.to_string()),
+        "PUT" => client.put(url.to_string()),
         _ => unreachable!(),
     };
     req = req.header(Header::new("Authorization", format!("Bearer {token}")));

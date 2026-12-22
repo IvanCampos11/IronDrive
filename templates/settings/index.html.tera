@@ -69,7 +69,7 @@
           <p class="mt-0.5 text-[13px] text-muted max-w-md">
             {% if tier == 'server' %}The server manages your keys.
             {% elif tier == 'failsafe_user' %}Your password locks your keys while you're signed out. An admin can recover them if you forget it.
-            {% else %}Only your password unlocks your keys. They can't be recovered.{% endif %}
+            {% else %}Only your password unlocks your keys. {% if recovery and recovery.enabled %}Your recovery key can reset it.{% else %}Without a recovery key, they can't be recovered.{% endif %}{% endif %}
           </p>
         </dd>
       </div>
@@ -159,6 +159,40 @@
     </details>
     {% endif %}
 
+    {% if recovery and recovery.available %}
+    <details class="group border-t border-outline" id="recovery-key">
+      <summary class="flex items-center gap-3 h-14 px-5 cursor-pointer select-none list-none hover:bg-fg/[0.03]">
+        <span class="flex-1">Recovery key</span>
+        <span class="text-[13px] text-muted">{% if recovery.enabled %}Set up{% else %}Not set up{% endif %}</span>
+        <span class="ms text-muted group-open:rotate-180 transition-transform">expand_more</span>
+      </summary>
+      <div class="px-5 pb-5 space-y-5">
+        <p class="text-[13px] text-muted max-w-xl">A code you print or write down. If you forget your {% if encryption.password_mode == 'separate' %}passwords{% else %}password{% endif %}, it lets you set a new one without losing your files. It's shown once; the server keeps no copy and can't use it on its own.{% if recovery.enabled %} Set up {{ recovery.created_at | split(pat=" ") | first }}{% if recovery.last_used_at %}, last used {{ recovery.last_used_at | split(pat=" ") | first }}{% endif %}.{% endif %}</p>
+        <form method="post" action="/settings/recovery-key" class="space-y-3"{% if recovery.enabled %} data-confirm="Your current recovery key will stop working." data-confirm-title="Make a new recovery key?" data-confirm-label="Make a new key"{% endif %}>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <div class="sm:max-w-xs"><label for="rk-pw" class="field-label">Your login password</label>
+            <input type="password" id="rk-pw" name="current_password" class="field" required autocomplete="current-password"></div>
+          <button type="submit" class="btn-tonal"><span class="ms">key</span>{% if recovery.enabled %}Make a new key{% else %}Create recovery key{% endif %}</button>
+        </form>
+        {% if recovery.enabled %}
+        <form method="post" action="/settings/recovery-key/check" class="space-y-3 pt-4 border-t border-outline">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <div class="sm:max-w-md"><label for="rk-check" class="field-label">Check a recovery key</label>
+            <input type="text" id="rk-check" name="recovery_key" class="field font-mono uppercase tracking-wider" required autocomplete="off" autocapitalize="characters" spellcheck="false"></div>
+          <button type="submit" class="btn-outline">Check</button>
+        </form>
+        <form method="post" action="/settings/recovery-key/revoke" class="space-y-3 pt-4 border-t border-outline"
+              data-confirm="{% if tier == 'pure_user' %}Without a recovery key, your files are gone for good if you forget your password.{% else %}Only an admin will be able to recover your keys.{% endif %}" data-confirm-title="Remove your recovery key?" data-confirm-label="Remove" data-confirm-danger>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <div class="sm:max-w-xs"><label for="rk-pw2" class="field-label">Your login password</label>
+            <input type="password" id="rk-pw2" name="current_password" class="field" required autocomplete="current-password"></div>
+          <button type="submit" class="btn-text text-danger -ml-3">Remove recovery key</button>
+        </form>
+        {% endif %}
+      </div>
+    </details>
+    {% endif %}
+
     {% if notices | length > 0 %}
     <div class="border-t border-outline px-5 py-4">
       <h3 class="text-[13px] font-medium text-muted mb-2">Password resets</h3>
@@ -167,8 +201,9 @@
         <li class="flex gap-3 text-[13px]">
           <span class="ms text-[18px] {% if n.target_type == 'keys' %}text-warning{% else %}text-muted{% endif %}">{% if n.target_type == 'keys' %}key{% else %}lock_reset{% endif %}</span>
           <span class="flex-1">
-            {% if n.target_type == 'keys' %}Your password was reset and your encryption keys recovered{% else %}Your password was reset{% endif %}
-            with a code from <strong class="font-medium">{{ n.admin_username }}</strong>{% if n.reason %}: “{{ n.reason }}”{% endif %}
+            {% if n.target_type == 'recovery_key' %}Your password was reset with your recovery key
+            {% else %}{% if n.target_type == 'keys' %}Your password was reset and your encryption keys recovered{% else %}Your password was reset{% endif %}
+            with a code from <strong class="font-medium">{{ n.admin_username }}</strong>{% if n.reason %}: “{{ n.reason }}”{% endif %}{% endif %}
             <span class="block text-xs text-subtle"><time datetime="{{ n.created_at }}" data-full>{{ n.created_at }}</time></span>
           </span>
         </li>

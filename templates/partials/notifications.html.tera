@@ -17,8 +17,9 @@
     <li class="flex gap-3 pl-4 pr-2 py-3 border-b border-outline/70 last:border-b-0 bg-warning/[0.06]" data-alert="sec-{{ n.id }}">
       <span class="ms text-warning mt-0.5">{% if n.target_type == 'keys' %}key{% else %}lock_reset{% endif %}</span>
       <div class="flex-1 min-w-0">
-        <p class="text-[13px] font-medium">{% if n.target_type == 'keys' %}Your password was reset and your keys recovered{% else %}Your password was reset{% endif %}</p>
-        <p class="text-[13px] text-muted">With a code from {{ n.admin_username }}{% if n.reason %}: “{{ n.reason }}”{% endif %}</p>
+        <p class="text-[13px] font-medium">{% if n.target_type == 'keys' %}Your password was reset and your keys recovered{% elif n.target_type == 'recovery_key' %}Your password was reset with your recovery key{% else %}Your password was reset{% endif %}</p>
+        {% if n.target_type == 'recovery_key' %}<p class="text-[13px] text-muted">With your recovery key. If that wasn't you, make a new key and change your password.</p>
+        {% else %}<p class="text-[13px] text-muted">With a code from {{ n.admin_username }}{% if n.reason %}: “{{ n.reason }}”{% endif %}</p>{% endif %}
         <p class="text-xs text-muted"><time datetime="{{ n.created_at }}">{{ n.created_at }}</time> · <a href="/settings#security" class="text-primary hover:underline">Security settings</a></p>
       </div>
       <button type="button" class="icon-btn-sm shrink-0" data-dismiss-alert="sec-{{ n.id }}" data-dismiss-url="/notifications/security/{{ n.id }}/dismiss" title="Dismiss" aria-label="Dismiss"><span class="ms">close</span></button>

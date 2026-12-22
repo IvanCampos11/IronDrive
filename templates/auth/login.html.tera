@@ -14,7 +14,7 @@
     <label for="password" class="field-label">Password</label>
     <input type="password" id="password" name="password" class="field" required autocomplete="current-password">
   </div>
-  <p class="-mt-2 text-right"><a href="/reset" class="text-[13px] text-primary hover:underline">Have a reset code?</a></p>
+  <p class="-mt-2 text-right"><a href="/reset" class="text-[13px] text-primary hover:underline">Have a reset code?</a> <span class="text-subtle">·</span> <a href="/recover" class="text-[13px] text-primary hover:underline">Have a recovery key?</a></p>
   <div class="flex items-center justify-between pt-2">
     <a href="/register" class="btn-text -ml-3">Create account</a>
     <button type="submit" class="btn-filled px-6">Sign in</button>

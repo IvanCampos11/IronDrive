@@ -180,6 +180,51 @@ Admin only. Body: `{"reason"?}`. Issues a one-time reset code for user `<id>`.
 `200`: the issued code. Errors: `forbidden`, `not_found`,
 `recovery_not_available`.
 
+### Recovery keys
+
+Optional, for accounts on a password tier (`failsafe_user`, `pure_user`) and
+password-protected spaces. A recovery key is 28 random bytes plus a 2-byte
+checksum, written as 12 groups of 4 Crockford base32 characters
+(`XXXX-XXXX-...`); case, dashes and spaces are ignored. It is returned once and
+never stored. The server keeps an extra wrap of the account's private key (or
+the space's data key) under it; the password wraps are unchanged. A malformed
+key or a failed checksum is `validation`; a well-formed wrong key is
+`bad_passphrase`.
+
+`RecoveryKeyStatus`: `{"enabled", "created_at"?, "last_used_at"?}`.
+
+### `GET /api/v1/auth/recovery-key`
+
+`200`: `RecoveryKeyStatus` plus `"available"` (false on the `server` tier).
+
+### `POST /api/v1/auth/recovery-key`
+
+Creates the account's recovery key, replacing any older one (which stops
+working). The account must be unlocked. Body: `{"password"}` (login password).
+`200`: `{"recovery_key"}`. Errors: `bad_passphrase`, `locked`, `validation`
+(`server` tier), `rate_limited`.
+
+### `POST /api/v1/auth/recovery-key/check`
+
+Body: `{"recovery_key"}`. `200`: `{"message"}` if it's this account's key;
+otherwise `bad_passphrase` or `validation`.
+
+### `POST /api/v1/auth/recovery-key/revoke`
+
+Body: `{"password"}`. `200`: `{"message"}`; `404` if there is none.
+
+### `POST /api/v1/auth/recover`
+
+No authentication. Forgotten password: sets a new login password and rewraps
+the account's keys under the password that unlocks them (the login password,
+or `new_encryption_password` for two-password accounts) in one transaction.
+Signs the account out everywhere and adds a security notice
+(`target_type: "recovery_key"`). The recovery key keeps working.
+Body: `{"username", "recovery_key", "new_password", "new_encryption_password"?}`.
+`200`: `{"message"}`. Errors: `bad_passphrase` (unknown user, no recovery key,
+or wrong key), `validation`, `conflict` (keys changed meanwhile),
+`rate_limited`.
+
 ### `GET /api/v1/users/me/security-notices`
 
 Notices about password resets on your account. `200`: an array of notices.
@@ -488,6 +533,30 @@ Body: `{"password"}`. `200`: `{"message"}`. Errors: `bad_passphrase`,
 
 Space admins only. Body: `{"mode": "server" | "members" | "password",
 "password"?}`. `200`: the new lock state (as `lock-state`).
+
+### `GET /api/v1/spaces/<_id>/recovery-key`
+
+Space admins only. `200`: `RecoveryKeyStatus` (see Recovery keys).
+
+### `POST /api/v1/spaces/<_id>/recovery-key`
+
+Space admins only; the space must be password-protected and unlocked by the
+caller. Creates or replaces the space's recovery key. `200`:
+`{"recovery_key"}`. Errors: `locked`, `validation`.
+
+### `POST /api/v1/spaces/<_id>/recovery-key/revoke`
+
+Space admins only. `200`: `{"message"}`; `404` if there is none.
+
+### `POST /api/v1/spaces/<_id>/recover`
+
+Space admins only; works while the space is locked. Forgotten space password:
+opens the data key with the recovery key and wraps it under a new password in
+one transaction (refused with `conflict` if the protection changed meanwhile).
+Other members' unlocks are cleared; the caller is left with the space open.
+Body: `{"recovery_key", "new_password"}`. `200`: `{"message"}`. Errors:
+`bad_passphrase`, `recovery_not_available` (no recovery key), `validation`,
+`rate_limited`.
 
 ### Space files
 

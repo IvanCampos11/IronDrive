@@ -1437,6 +1437,9 @@ pub async fn settings_page(
     let notices = crate::services::recovery_service::notices_for(pool.inner(), &user.0.id, false)
         .await
         .unwrap_or_default();
+    let recovery = crate::routes::recovery_keys::account_status(pool.inner(), &user.0.id)
+        .await
+        .ok();
 
     Ok(Template::render(
         "settings/index",
@@ -1454,6 +1457,7 @@ pub async fn settings_page(
             encryption_mode: lib.as_ref().map(|l| l.encryption_mode.as_str()),
             library_created: lib.as_ref().map(|l| l.created_at.as_str()),
             encryption: encryption,
+            recovery: recovery,
             notices: notices,
             flash_kind: flash.as_ref().map(|f| f.kind().to_string()),
             flash_msg: flash.as_ref().map(|f| f.message().to_string()),
@@ -2240,6 +2244,16 @@ pub async fn space_browser_page(
     .await
     .unwrap_or(key_service::SpaceLockState::Open);
     if lock_state != key_service::SpaceLockState::Open {
+        let is_admin = reader.space.user_permission == "admin";
+        let can_recover = is_admin
+            && lock_state == key_service::SpaceLockState::NeedsPassword
+            && crate::services::recovery_keys::status(
+                pool.inner(),
+                crate::services::recovery_keys::OWNER_SPACE,
+                space_id,
+            )
+            .await
+            .is_ok_and(|s| s.enabled);
         return Template::render(
             "spaces/locked",
             context! {
@@ -2247,7 +2261,8 @@ pub async fn space_browser_page(
                 csrf_token: csrf_token,
                 current_path: "spaces",
                 space: &reader.space.space,
-                is_admin: reader.space.user_permission == "admin",
+                is_admin: is_admin,
+                can_recover: can_recover,
                 state: crate::routes::encryption::lock_state_name(lock_state),
                 flash_kind: flash.as_ref().map(|f| f.kind().to_string()),
                 flash_msg: flash.as_ref().map(|f| f.message().to_string()),
@@ -2461,6 +2476,13 @@ pub async fn space_settings_page(
     let access_entries = space_service::list_access(pool.inner(), &admin.user.id, space_id)
         .await
         .unwrap_or_default();
+    let recovery = crate::services::recovery_keys::status(
+        pool.inner(),
+        crate::services::recovery_keys::OWNER_SPACE,
+        space_id,
+    )
+    .await
+    .ok();
     let can_delete =
         crate::services::deleted_spaces::can_delete(pool.inner(), &admin.user.id, space_id).await;
 
@@ -2496,6 +2518,7 @@ pub async fn space_settings_page(
             space_id: space_id,
             user_permission: &admin.space.user_permission,
             is_admin: true,
+            recovery: recovery,
             can_delete: can_delete,
             retention_days: config.trash_retention_days,
             access_entries: access_display,
