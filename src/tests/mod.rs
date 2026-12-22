@@ -10,6 +10,7 @@ mod icons;
 mod integrity;
 mod library_fs;
 mod page_routes;
+mod replace_keeps_old;
 mod setup_flow;
 mod space_keys;
 mod spaces;

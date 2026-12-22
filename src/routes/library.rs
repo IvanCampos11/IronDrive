@@ -16,7 +16,7 @@ use crate::routes::download::{stream_file, RangeHeader, StreamedDownload};
 use crate::services::entry_ids;
 use crate::services::fs_service::{self, FsEntry, TargetKind};
 use crate::services::unlock_state::UnlockState;
-use crate::services::{chunk_service, quota_service, trash_service};
+use crate::services::{chunk_service, quota_service, replaced_files, trash_service};
 use crate::utils::format_bytes;
 
 // Request and response types.
@@ -320,13 +320,21 @@ pub async fn upload(
     )
     .await?;
 
-    let result = fs_service::upload_file_owned(
+    let result = replaced_files::replacing(
+        pool.inner(),
         config.inner(),
-        unlock_state.inner(),
+        TargetKind::Library,
         &lib.id,
         &path,
-        bytes,
-        write_verify,
+        Some(&user.0.id),
+        fs_service::upload_file_owned(
+            config.inner(),
+            unlock_state.inner(),
+            &lib.id,
+            &path,
+            bytes,
+            write_verify,
+        ),
     )
     .await?;
 

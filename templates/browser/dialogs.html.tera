@@ -50,7 +50,7 @@
     <p id="conflict-dialog-message" class="text-muted leading-relaxed"></p>
     <div class="mt-4 flex flex-col gap-1">
       <label class="flex items-center gap-3 h-10 cursor-pointer"><input type="radio" name="conflict" value="keep" class="accent-[rgb(var(--c-primary))] w-4 h-4" checked> Keep both (rename the upload)</label>
-      <label class="flex items-center gap-3 h-10 cursor-pointer"><input type="radio" name="conflict" value="replace" class="accent-[rgb(var(--c-primary))] w-4 h-4"> Replace existing</label>
+      <label class="flex items-center gap-3 h-10 cursor-pointer"><input type="radio" name="conflict" value="replace" class="accent-[rgb(var(--c-primary))] w-4 h-4"> Replace (the old file goes to the trash)</label>
     </div>
     <div class="dialog-actions">
       <button type="submit" value="cancel" class="btn-text">Cancel upload</button>

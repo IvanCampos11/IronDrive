@@ -19,6 +19,7 @@ use crate::routes::library::{
 use crate::services::crypto_service::MasterKey;
 use crate::services::entry_ids;
 use crate::services::fs_service::{self, FsEntry, TargetKind};
+use crate::services::replaced_files;
 use crate::services::space_service;
 use crate::services::unlock_state::UnlockState;
 use crate::services::{chunk_service, key_service, quota_service, trash_service};
@@ -540,13 +541,21 @@ pub async fn upload(
     )
     .await?;
 
-    let result = fs_service::upload_space_file_owned(
+    let result = replaced_files::replacing(
+        pool.inner(),
         config.inner(),
-        unlock_state.inner(),
+        TargetKind::Space,
         space_id,
         &path,
-        bytes,
-        write_verify,
+        Some(&writer.user.id),
+        fs_service::upload_space_file_owned(
+            config.inner(),
+            unlock_state.inner(),
+            space_id,
+            &path,
+            bytes,
+            write_verify,
+        ),
     )
     .await?;
 
