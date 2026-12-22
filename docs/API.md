@@ -493,6 +493,8 @@ Space admins only. Body: `{"mode": "server" | "members" | "password",
 
 These work like the [personal library](#personal-library) routes, with the same
 bodies and responses, under `/api/v1/spaces/<_id>/files/`.
+Reading needs `read`, changes need `write`. Deleting with `permanent=true`
+skips the trash and needs `admin` (`403` otherwise).
 
 ### `GET /api/v1/spaces/<_id>/files/list?<path>&<integrity>`
 ### `POST /api/v1/spaces/<_id>/files/mkdir`
@@ -513,7 +515,9 @@ bodies and responses, under `/api/v1/spaces/<_id>/files/`.
 
 ### Space trash
 
-Same as the library trash.
+Same as the library trash, for members with `write`. Deleting an item for good
+needs `admin`, unless the caller put that item in the trash themselves;
+emptying the trash needs `admin` (`403` otherwise).
 
 ### `GET /api/v1/spaces/<_id>/trash`
 ### `POST /api/v1/spaces/<_id>/trash/<id>/restore`

@@ -45,7 +45,7 @@ After #103–#110 (open at the time of writing):
 | Chunk staging | chunks written to a temp name and published when synced (#110) | — |
 | Rename / move / restore | never replaces an existing entry (#106) | — |
 | Move to trash | record first, then move (#106); kept `IRONDRIVE_TRASH_RETENTION_DAYS` | purge trusts the wall clock (3.7) |
-| Permanent delete, empty trash | immediate | any space writer can do it in a shared space (3.2) |
+| Permanent delete, empty trash | immediate; in a space only admins, or a writer for items they trashed themselves (#113) | — |
 | Space delete | kept in the trash for the retention period, restorable; group-owned spaces need the group owner or a manager (#112) | — |
 | Group delete | owned spaces move to the group owner (#104) | — |
 | Members-only space keys | never kept only in memory, last envelope never dropped (#103) | — |

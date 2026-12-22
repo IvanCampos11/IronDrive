@@ -1,7 +1,9 @@
 //! Trash: the browser page plus JSON endpoints (session + CSRF) and the
 //! token-authenticated API. Personal trash belongs to the library owner;
-//! a space's trash is visible to anyone who can write to the space. The
-//! personal trash page also lists deleted spaces (`routes::deleted_spaces`).
+//! a space's trash is visible to anyone who can write to the space. In a
+//! space, writers can delete for good only what they put in the trash
+//! themselves; emptying the trash needs `admin`.
+//! The personal trash page also lists deleted spaces (`routes::deleted_spaces`).
 
 use rocket::http::{CookieJar, Status};
 use rocket::request::FlashMessage;
@@ -16,8 +18,9 @@ use crate::db::DbPool;
 use crate::errors::{AppError, BulkError};
 use crate::guards::csrf_guard::{ensure_csrf_token, CsrfXhr};
 use crate::guards::session_guard::SessionSetupComplete;
-use crate::guards::space_guard::{SessionSpaceWriter, SpaceWriter};
+use crate::guards::space_guard::{SessionSpaceAdmin, SessionSpaceWriter, SpaceAdmin, SpaceWriter};
 use crate::guards::SetupComplete;
+use crate::models::space::SpaceWithMeta;
 use crate::routes::pages::{
     file_icon, format_bytes, format_timestamp, icon_glyph, require_library, JsonResult,
 };
@@ -46,7 +49,22 @@ fn days_left(deleted_at: &str, retention_days: u64) -> Option<i64> {
     Some((retention_days as i64 - age.num_days()).max(0))
 }
 
-fn item_view(item: &TrashItem, root_name: &str, retention_days: u64) -> serde_json::Value {
+/// Whose trashed items `user_id` may delete for good in a space: `None` for
+/// everything (space admins), otherwise only their own.
+fn purge_limit<'a>(space: &SpaceWithMeta, user_id: &'a str) -> Option<&'a str> {
+    if space.user_permission == "admin" {
+        None
+    } else {
+        Some(user_id)
+    }
+}
+
+fn item_view(
+    item: &TrashItem,
+    root_name: &str,
+    retention_days: u64,
+    only_deleted_by: Option<&str>,
+) -> serde_json::Value {
     let icon = file_icon(item.name(), item.is_dir, None);
     let location = if item.parent().is_empty() {
         root_name.to_string()
@@ -66,6 +84,7 @@ fn item_view(item: &TrashItem, root_name: &str, retention_days: u64) -> serde_js
         "deleted": format_timestamp(&item.deleted_at),
         "raw_deleted": format!("{}Z", item.deleted_at.replace(' ', "T")),
         "days_left": days_left(&item.deleted_at, retention_days),
+        "can_delete": only_deleted_by.is_none() || item.deleted_by.as_deref() == only_deleted_by,
     })
 }
 
@@ -93,10 +112,11 @@ fn render_page(
     spaces: &[DeletedSpace],
     flash: Option<FlashMessage<'_>>,
     retention_days: u64,
+    only_deleted_by: Option<&str>,
 ) -> Template {
     let views: Vec<_> = items
         .iter()
-        .map(|i| item_view(i, root_name, retention_days))
+        .map(|i| item_view(i, root_name, retention_days, only_deleted_by))
         .collect();
     let total: i64 = items.iter().map(|i| i.size_bytes.max(0)).sum();
     Template::render(
@@ -113,6 +133,7 @@ fn render_page(
             spaces: spaces.iter().map(|s| space_view(s, retention_days)).collect::<Vec<_>>(),
             total_size: format_bytes(total as u64),
             retention_days: retention_days,
+            can_empty: only_deleted_by.is_none(),
             flash_kind: flash.as_ref().map(|f| f.kind().to_string()),
             flash_msg: flash.as_ref().map(|f| f.message().to_string()),
         },
@@ -154,13 +175,20 @@ async fn delete_many(
     kind: TargetKind,
     target_id: &str,
     ids: &[String],
+    only_deleted_by: Option<&str>,
 ) -> serde_json::Value {
     let mut deleted = 0;
     let mut errors = Vec::new();
     for id in ids.iter().take(500) {
-        match trash_service::delete_forever(pool, config, kind, target_id, id).await {
+        match trash_service::delete_forever(pool, config, kind, target_id, id, only_deleted_by)
+            .await
+        {
             Ok(()) => deleted += 1,
             Err(AppError::NotFound) => {}
+            Err(AppError::Forbidden) => errors.push(BulkError {
+                message: "Only space admins can delete items someone else put in the trash.".into(),
+                ..BulkError::for_id(id, &AppError::Forbidden)
+            }),
             Err(e) => errors.push(BulkError::for_id(id, &e)),
         }
     }
@@ -204,6 +232,7 @@ pub async fn trash_page(
         &spaces,
         flash,
         config.trash_retention_days,
+        None,
     ))
 }
 
@@ -244,6 +273,7 @@ pub async fn trash_delete(
             TargetKind::Library,
             &lib,
             &body.ids,
+            None,
         )
         .await,
     ))
@@ -290,6 +320,7 @@ pub async fn space_trash_page(
         &[],
         None,
         config.trash_retention_days,
+        purge_limit(&writer.space, &writer.user.id),
     ))
 }
 
@@ -319,7 +350,7 @@ pub async fn space_trash_delete(
     pool: &State<DbPool>,
     config: &State<AppConfig>,
     _csrf: CsrfXhr,
-    _writer: SessionSpaceWriter,
+    writer: SessionSpaceWriter,
     space_id: &str,
     body: Json<IdsRequest>,
 ) -> JsonResult {
@@ -330,6 +361,7 @@ pub async fn space_trash_delete(
             TargetKind::Space,
             space_id,
             &body.ids,
+            purge_limit(&writer.space, &writer.user.id),
         )
         .await,
     ))
@@ -340,7 +372,7 @@ pub async fn space_trash_empty(
     pool: &State<DbPool>,
     config: &State<AppConfig>,
     _csrf: CsrfXhr,
-    _writer: SessionSpaceWriter,
+    _admin: SessionSpaceAdmin,
     space_id: &str,
 ) -> JsonResult {
     let n = trash_service::empty(pool.inner(), config.inner(), TargetKind::Space, space_id).await?;
@@ -398,6 +430,7 @@ pub async fn api_library_delete_forever(
         TargetKind::Library,
         &lib.id,
         id,
+        None,
     )
     .await?;
     Ok(Status::NoContent)
@@ -462,6 +495,7 @@ pub async fn api_space_delete_forever(
         TargetKind::Space,
         &writer.space.space.id,
         id,
+        purge_limit(&writer.space, &writer.user.id),
     )
     .await?;
     Ok(Status::NoContent)
@@ -472,13 +506,13 @@ pub async fn api_space_empty(
     pool: &State<DbPool>,
     config: &State<AppConfig>,
     _id: &str,
-    writer: SpaceWriter,
+    admin: SpaceAdmin,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let n = trash_service::empty(
         pool.inner(),
         config.inner(),
         TargetKind::Space,
-        &writer.space.space.id,
+        &admin.space.space.id,
     )
     .await?;
     Ok(Json(serde_json::json!({ "deleted": n })))

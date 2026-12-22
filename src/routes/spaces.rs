@@ -604,6 +604,10 @@ pub async fn delete_file(
 ) -> Result<Json<DeleteResponse>, AppError> {
     let space_id = &writer.space.space.id;
     if permanent.unwrap_or(false) {
+        // Skipping the trash removes data for everyone: space admins only.
+        if writer.space.user_permission != "admin" {
+            return Err(AppError::Forbidden);
+        }
         fs_service::delete_space_entry(pool.inner(), config.inner(), space_id, &path).await?;
         return Ok(Json(DeleteResponse {
             message: "Entry deleted permanently.".into(),

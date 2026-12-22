@@ -303,15 +303,23 @@ pub(crate) async fn forget(pool: &DbPool, id: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Remove one item from the trash permanently.
+/// Remove one item from the trash permanently. With `only_deleted_by`, the
+/// item must have been put in the trash by that user (`Forbidden` otherwise):
+/// space writers may only delete their own trashed items for good.
 pub async fn delete_forever(
     pool: &DbPool,
     config: &AppConfig,
     kind: TargetKind,
     target_id: &str,
     id: &str,
+    only_deleted_by: Option<&str>,
 ) -> Result<(), AppError> {
     let item = get(pool, kind, target_id, id).await?;
+    if let Some(user_id) = only_deleted_by {
+        if item.deleted_by.as_deref() != Some(user_id) {
+            return Err(AppError::Forbidden);
+        }
+    }
     let root = fs_service::root_of(config, kind, target_id);
     remove_item_files(&root, &item.id).await?;
     forget(pool, &item.id).await
@@ -635,7 +643,7 @@ mod tests {
                         continue;
                     }
                     let (id, ..) = model.trash.remove(k);
-                    delete_forever(&env.pool, &env.config, kind, LIB, &id)
+                    delete_forever(&env.pool, &env.config, kind, LIB, &id, None)
                         .await
                         .unwrap();
                 }

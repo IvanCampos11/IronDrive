@@ -10,7 +10,7 @@
       <a href="{{ back_url }}" class="icon-btn" title="Back to {{ root_name }}" aria-label="Back to {{ root_name }}"><span class="ms">arrow_back</span></a>
       {% endif %}
       <h1 class="flex-1 min-w-0 truncate px-2 text-[22px] leading-none">{% if space_id %}Trash · {{ root_name }}{% else %}Trash{% endif %}</h1>
-      {% if items | length > 0 %}
+      {% if items | length > 0 and can_empty %}
       <button type="button" class="btn-text" data-trash="empty"><span class="ms">delete_forever</span>Empty trash</button>
       {% endif %}
     </div>
@@ -19,14 +19,14 @@
       <button type="button" class="icon-btn" data-trash="clear" aria-label="Clear selection" title="Clear selection"><span class="ms">close</span></button>
       <span id="trash-count" class="text-sm font-medium mr-3 whitespace-nowrap">0 selected</span>
       <button type="button" class="btn-text btn-sm" data-trash="restore"><span class="ms">restore_from_trash</span>Restore</button>
-      <button type="button" class="btn-text btn-sm text-danger" data-trash="delete"><span class="ms">delete_forever</span>Delete forever</button>
+      {% if can_empty %}<button type="button" class="btn-text btn-sm text-danger" data-trash="delete"><span class="ms">delete_forever</span>Delete forever</button>{% endif %}
     </div>
 
     {% if items | length > 0 %}
     <p class="mx-4 mb-2 flex items-center gap-2 px-4 py-2.5 rounded-xl bg-surface-2 text-[13px] text-muted">
       <span class="ms text-[18px]">info</span>
       {% if retention_days > 0 %}Items in the trash are deleted forever after {{ retention_days }} days.{% else %}Items stay in the trash until you delete them.{% endif %}
-      They still count toward {% if space_id %}the space owner's{% else %}your{% endif %} storage ({{ total_size }}).
+      They still count toward {% if space_id %}the space owner's{% else %}your{% endif %} storage ({{ total_size }}).{% if not can_empty %} Only space admins can delete items someone else put in the trash.{% endif %}
     </p>
     <div class="trash-head" role="row">
       <span class="item-check"><input type="checkbox" class="check" id="trash-all" aria-label="Select all"></span>
@@ -92,7 +92,7 @@
       <span class="col-meta text-muted">{{ item.size }}</span>
       <div class="flex justify-end gap-1">
         <button type="button" class="icon-btn-sm" data-row="restore" title="Restore" aria-label="Restore {{ item.name }}"><span class="ms">restore_from_trash</span></button>
-        <button type="button" class="icon-btn-sm" data-row="delete" title="Delete forever" aria-label="Delete {{ item.name }} forever"><span class="ms">delete_forever</span></button>
+        {% if item.can_delete %}<button type="button" class="icon-btn-sm" data-row="delete" title="Delete forever" aria-label="Delete {{ item.name }} forever"><span class="ms">delete_forever</span></button>{% endif %}
       </div>
     </div>
     {% endfor %}
