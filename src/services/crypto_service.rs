@@ -706,6 +706,7 @@ pub async fn stream_encrypt_chunks_to_file(
         None,
     )
     .await
+    .map(|_| ())
 }
 
 /// Same as [`stream_encrypt_chunks_to_file`], reporting each encrypted chunk's
@@ -717,9 +718,11 @@ pub async fn stream_encrypt_chunks_to_file_with_progress(
     dest: &Path,
     write_verify: bool,
     progress: Option<&crate::services::upload_progress::Tracker>,
-) -> Result<(), AppError> {
-    write_atomically(dest, |tmp| async move {
-        write_stream_file(
+) -> Result<String, AppError> {
+    let mut plaintext_sha256 = String::new();
+    let slot = &mut plaintext_sha256;
+    write_atomically(dest, move |tmp| async move {
+        *slot = write_stream_file(
             data_key,
             chunk_paths,
             total_plaintext_bytes,
@@ -727,9 +730,11 @@ pub async fn stream_encrypt_chunks_to_file_with_progress(
             write_verify,
             progress,
         )
-        .await
+        .await?;
+        Ok(())
     })
-    .await
+    .await?;
+    Ok(plaintext_sha256)
 }
 
 async fn write_stream_file(
@@ -739,7 +744,7 @@ async fn write_stream_file(
     dest: &Path,
     write_verify: bool,
     progress: Option<&crate::services::upload_progress::Tracker>,
-) -> Result<(), AppError> {
+) -> Result<String, AppError> {
     // Random 7-byte external stream nonce.
     let stream_nonce: [u8; STREAM_NONCE_LEN] = crate::utils::rng::random_array();
 
@@ -749,6 +754,8 @@ async fn write_stream_file(
 
     // We hash everything we write so we can append the file hash at the end.
     let mut hasher = Sha256::new();
+    // And the plaintext, for the file's content fingerprint.
+    let mut plain_hasher = Sha256::new();
 
     // Header: magic (3) + stream nonce (7).
     out.write_all(&STREAM_MAGIC)
@@ -774,6 +781,7 @@ async fn write_stream_file(
             .map_err(|_| AppError::Validation(format!("Missing chunk {}.", i)))?;
         let plain_len = buf.len() as u64;
         bytes_read += plain_len;
+        plain_hasher.update(&buf);
 
         let is_last = i + 1 == total;
         if is_last {
@@ -835,7 +843,7 @@ async fn write_stream_file(
         verify_file_hash(dest).await?;
     }
 
-    Ok(())
+    Ok(hex::encode(plain_hasher.finalize()))
 }
 
 /// Read and decrypt a STREAM-encrypted file, returning all plaintext.

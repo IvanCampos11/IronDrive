@@ -17,7 +17,7 @@ use crate::guards::SetupComplete;
 use crate::routes::library::{InfoResponse, UploadResponse};
 use crate::services::fs_service;
 use crate::services::unlock_state::UnlockState;
-use crate::services::{entry_ids, quota_service, replaced_files};
+use crate::services::{entry_ids, fingerprints, quota_service, replaced_files};
 use crate::utils::format_bytes;
 
 #[derive(Deserialize)]
@@ -46,6 +46,7 @@ pub async fn create_folder(
         ));
     }
     ops::mkdir(config, parent.kind, &parent.target_id, &path).await?;
+    fingerprints::changed(pool, parent.kind, &parent.target_id, &path).await;
 
     let mut entry = ops::info(
         config,
@@ -56,8 +57,9 @@ pub async fn create_folder(
         false,
     )
     .await?;
-    entry_ids::attach(
+    fingerprints::describe(
         pool,
+        config,
         parent.kind,
         &parent.target_id,
         std::slice::from_mut(&mut entry),

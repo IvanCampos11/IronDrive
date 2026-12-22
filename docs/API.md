@@ -237,8 +237,8 @@ Marks a notice as read. `200`: `{"message"}`.
 
 All routes need a set-up, unlocked account.
 
-`FsEntry`: `{"id", "parent_id", "name", "path", "is_dir", "size"?,
-"disk_size"?, "mime_type"?, "modified"?, "integrity"?}`.
+`FsEntry`: `{"id", "parent_id", "etag", "content_sha256"?, "name", "path",
+"is_dir", "size"?, "disk_size"?, "mime_type"?, "modified"?, "integrity"?}`.
 
 `id` is permanent: it stays the same when the entry is renamed, moved or
 overwritten, and a folder's contents keep their IDs when the folder moves. It
@@ -246,6 +246,19 @@ is dropped when the entry is deleted or moved to the trash (a restored entry
 gets a new one). `parent_id` is the ID of the containing folder; for
 top-level entries it is the ID of the library (or space) itself. IDs are
 assigned the first time an entry is listed or looked up.
+
+`etag` is the entry's current revision, an opaque string. It changes when a
+file's content changes, when the entry is renamed or moved, and for a folder
+when anything inside it changes (at any depth). Renaming a folder above an
+entry doesn't change the entry's etag. Changes made directly on disk, outside
+IronDrive, change the etag of the entry itself and of its folder; folders
+further up only notice changes made through IronDrive.
+
+`content_sha256` is the SHA-256 of the file's (plaintext) content. It is
+recorded when the file is uploaded and only reported while the file is
+unchanged on disk; files written before this field existed, or changed
+outside IronDrive, have none until `GET /api/v1/files/<id>?hash=true` computes
+it. Absent for folders.
 
 ### `GET /api/v1/library/list?<path>&<integrity>`
 
@@ -264,8 +277,9 @@ Raw file bytes as the body (any content type). Overwrites an existing file.
 Limited to 50 MiB (or the server's upload limit if lower); use chunked upload
 above that.
 `200`: `{"path", "size", "disk_size", "checksum_sha256", "mime_type", "id",
-"parent_id", "message"}`. Errors: `payload_too_large`, `quota_exceeded`,
-`validation`.
+"parent_id", "message"}`. `checksum_sha256` is the SHA-256 of the uploaded
+content (also for chunked uploads). Errors: `payload_too_large`,
+`quota_exceeded`, `validation`.
 
 ### `GET /api/v1/library/download?<path>`
 
@@ -301,9 +315,11 @@ space you're not a member of is `not_found`. In spaces the usual permissions
 apply: writes need `write` (`forbidden` otherwise), `permanent=true` needs
 `admin`, and a locked password-protected space is `locked`.
 
-### `GET /api/v1/files/<id>?<integrity>`
+### `GET /api/v1/files/<id>?<integrity>&<hash>`
 
-`200`: one `FsEntry`, like `library/info`.
+`200`: one `FsEntry`, like `library/info`. `hash=true` computes
+`content_sha256` for a file that has none yet (this reads and decrypts the
+whole file once) and records it.
 
 ### `GET /api/v1/files/<id>/list?<integrity>`
 

@@ -8,11 +8,11 @@ use rocket::serde::json::serde_json::{self, json, Value};
 use super::library_fs::{auth_header, create_ready_user, test_client};
 use super::page_routes::page_test_client;
 
-fn password() -> String {
+pub(super) fn password() -> String {
     format!("pw-{}", uuid::Uuid::new_v4())
 }
 
-async fn call(
+pub(super) async fn call(
     client: &Client,
     token: &str,
     method: &str,
@@ -35,7 +35,13 @@ async fn call(
     (status, serde_json::from_str(&text).unwrap_or(Value::Null))
 }
 
-async fn raw(client: &Client, token: &str, method: &str, url: &str, body: &str) -> (Status, Value) {
+pub(super) async fn raw(
+    client: &Client,
+    token: &str,
+    method: &str,
+    url: &str,
+    body: &str,
+) -> (Status, Value) {
     let req = match method {
         "PUT" => client.put(url.to_string()),
         _ => client.post(url.to_string()),

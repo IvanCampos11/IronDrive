@@ -14,6 +14,7 @@ use crate::guards::SetupComplete;
 use crate::models::library::PersonalLibrary;
 use crate::routes::download::{stream_file, RangeHeader, StreamedDownload};
 use crate::services::entry_ids;
+use crate::services::fingerprints;
 use crate::services::fs_service::{self, FsEntry, TargetKind};
 use crate::services::unlock_state::UnlockState;
 use crate::services::{chunk_service, quota_service, replaced_files, trash_service};
@@ -304,7 +305,14 @@ pub async fn list(
         check_integrity,
     )
     .await?;
-    entry_ids::attach(pool.inner(), TargetKind::Library, &lib.id, &mut entries).await?;
+    fingerprints::describe(
+        pool.inner(),
+        config.inner(),
+        TargetKind::Library,
+        &lib.id,
+        &mut entries,
+    )
+    .await?;
 
     Ok(Json(ListResponse {
         path: user_path.to_string(),
@@ -325,6 +333,7 @@ pub async fn mkdir(
     let lib = require_library(pool.inner(), &user.0.id).await?;
 
     let path = fs_service::create_directory(config.inner(), &lib.id, &body.path).await?;
+    fingerprints::changed(pool.inner(), TargetKind::Library, &lib.id, &path).await;
     let (id, _) =
         entry_ids::after_write(pool.inner(), TargetKind::Library, &lib.id, &path, true).await;
 
@@ -540,8 +549,9 @@ pub async fn info(
         check_integrity,
     )
     .await?;
-    entry_ids::attach(
+    fingerprints::describe(
         pool.inner(),
+        config.inner(),
         TargetKind::Library,
         &lib.id,
         std::slice::from_mut(&mut entry),
