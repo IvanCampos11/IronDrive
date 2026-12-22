@@ -400,8 +400,7 @@ async fn concurrent_conditional_uploads_never_both_win() {
     let mut statuses = [a.0.code, b.0.code];
     statuses.sort();
     assert_eq!(statuses, [200, 412], "{a:?} {b:?}");
-    let (winner, loser) = if a.0 == Status::Ok { (a, b) } else { (b, a) };
-    let _ = winner;
+    let loser = if a.0 == Status::Ok { b } else { a };
     let copy = loser.1["error"]["details"]["conflict_copy"]["path"]
         .as_str()
         .unwrap()
