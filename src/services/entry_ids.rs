@@ -252,10 +252,13 @@ async fn forget_in(
 }
 
 /// Drop every ID of a space that is being deleted.
-pub async fn forget_space(pool: &DbPool, space_id: &str) -> Result<(), AppError> {
+pub async fn forget_space(
+    conn: &mut sqlx::SqliteConnection,
+    space_id: &str,
+) -> Result<(), AppError> {
     sqlx::query("DELETE FROM entry_ids WHERE target_type = 'space' AND target_id = ?")
         .bind(space_id)
-        .execute(pool)
+        .execute(conn)
         .await?;
     Ok(())
 }

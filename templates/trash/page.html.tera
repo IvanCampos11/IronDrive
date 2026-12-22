@@ -39,7 +39,33 @@
     {% endif %}
   </div>
 
-  {% if items | length == 0 %}
+  {% if spaces | length > 0 %}
+  <section class="mx-4 mb-4" aria-labelledby="deleted-spaces-title">
+    <h2 id="deleted-spaces-title" class="px-2 pt-2 pb-1 text-sm font-medium text-muted">Deleted spaces</h2>
+    {% for space in spaces %}
+    <div class="flex items-center gap-3 px-4 py-3 mb-2 rounded-xl bg-surface-2" data-space-id="{{ space.id }}">
+      <span class="ms ms-fill text-muted" aria-hidden="true">workspaces</span>
+      <div class="flex-1 min-w-0">
+        <p class="truncate">{{ space.name }}</p>
+        <p class="text-xs text-muted truncate">
+          Deleted <time datetime="{{ space.raw_deleted }}">{{ space.deleted }}</time>{% if space.deleted_by %} by {{ space.deleted_by }}{% endif %}{% if space.days_left is number %} · {% if space.days_left == 0 %}Deleted forever today{% elif space.days_left == 1 %}1 day left{% else %}{{ space.days_left }} days left{% endif %}{% endif %}
+        </p>
+      </div>
+      <form method="post" action="/trash/spaces/{{ space.id }}/restore">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn-text btn-sm"><span class="ms">restore_from_trash</span>Restore</button>
+      </form>
+      <form method="post" action="/trash/spaces/{{ space.id }}/delete"
+            data-confirm="Every file in “{{ space.name }}” will be permanently deleted for everyone. This can't be undone." data-confirm-title="Delete space forever?" data-confirm-label="Delete forever" data-confirm-danger>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn-text btn-sm text-danger"><span class="ms">delete_forever</span>Delete forever</button>
+      </form>
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  {% if items | length == 0 and spaces | length == 0 %}
   <div class="flex-1 flex flex-col items-center justify-center text-center px-6 py-16">
     <div class="w-28 h-28 rounded-full bg-surface-2 flex items-center justify-center mb-6">
       <span class="ms text-muted" style="font-size:56px">delete</span>
@@ -47,7 +73,7 @@
     <h2 class="text-lg text-fg">Trash is empty</h2>
     <p class="mt-1.5 text-muted max-w-sm">Things you delete end up here{% if retention_days > 0 %} for {{ retention_days }} days{% endif %}, so you can put them back if you change your mind.</p>
   </div>
-  {% else %}
+  {% elif items | length > 0 %}
   <div role="grid" aria-label="Deleted items" aria-multiselectable="true">
     {% for item in items %}
     <div class="trash-row" role="row" aria-selected="false" data-id="{{ item.id }}" data-name="{{ item.name }}">

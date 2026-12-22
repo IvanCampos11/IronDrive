@@ -36,7 +36,7 @@ impl BackgroundRunner {
         tokio::spawn(integrity_scan::integrity_scan_loop(
             pool.clone(),
             config.clone(),
-            unlock_state,
+            unlock_state.clone(),
         ));
 
         tokio::spawn(chunk_cleanup::chunk_cleanup_loop(
@@ -50,7 +50,11 @@ impl BackgroundRunner {
             backups,
         ));
 
-        tokio::spawn(trash_cleanup::trash_cleanup_loop(pool, config));
+        tokio::spawn(trash_cleanup::trash_cleanup_loop(
+            pool,
+            config,
+            unlock_state,
+        ));
 
         tracing::info!("BackgroundRunner: all workers launched");
     }

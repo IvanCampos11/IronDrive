@@ -14,7 +14,7 @@ use crate::db::DbPool;
 use crate::errors::AppError;
 use crate::services::fs_service::{self, TargetKind, UploadResult};
 use crate::services::unlock_state::UnlockState;
-use crate::services::{crypto_service, quota_service, upload_progress};
+use crate::services::{crypto_service, quota_service, replaced_files, upload_progress};
 use crate::utils::format_bytes;
 
 const DOWNLOAD_TOKEN_VERSION: &str = "v1";
@@ -561,31 +561,44 @@ pub async fn complete_upload(
             "This upload is already being completed.".into(),
         ));
     };
-    let upload = if target_type == "space" {
-        fs_service::upload_space_file_streaming(
-            config,
-            unlock_state,
-            target_id,
-            &row.target_path,
-            &chunk_paths,
-            total_bytes,
-            write_verify,
-            Some(&tracker),
-        )
-        .await?
-    } else {
-        fs_service::upload_file_streaming(
-            config,
-            unlock_state,
-            target_id,
-            &row.target_path,
-            &chunk_paths,
-            total_bytes,
-            write_verify,
-            Some(&tracker),
-        )
-        .await?
+    // Whatever this replaces is kept in the trash (see `replaced_files`).
+    let write = async {
+        if target_type == "space" {
+            fs_service::upload_space_file_streaming(
+                config,
+                unlock_state,
+                target_id,
+                &row.target_path,
+                &chunk_paths,
+                total_bytes,
+                write_verify,
+                Some(&tracker),
+            )
+            .await
+        } else {
+            fs_service::upload_file_streaming(
+                config,
+                unlock_state,
+                target_id,
+                &row.target_path,
+                &chunk_paths,
+                total_bytes,
+                write_verify,
+                Some(&tracker),
+            )
+            .await
+        }
     };
+    let upload = replaced_files::replacing(
+        pool,
+        config,
+        kind,
+        target_id,
+        &row.target_path,
+        Some(user_id),
+        write,
+    )
+    .await?;
 
     drop(tracker);
     let _ = tokio::fs::remove_dir_all(staging_dir(config, upload_id)).await;
