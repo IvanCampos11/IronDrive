@@ -153,10 +153,13 @@ pub async fn describe(
         } else {
             stored(pool, &id).await?
         };
+        // The root's name is the folder's name on disk; it never changes and
+        // isn't shown, so leave it out (as `current` does).
+        let name = if path.is_empty() { "" } else { &entry.name };
         entry.etag = Some(etag(
             &id,
             entry.parent_id.as_deref().unwrap_or(""),
-            &entry.name,
+            name,
             entry.is_dir,
             &stamp,
             stored.revision,
@@ -166,6 +169,41 @@ pub async fn describe(
         }
     }
     Ok(())
+}
+
+/// ID and etag of whatever is at `path` now, or `None` if nothing is. Gives
+/// the same etag as [`describe`].
+pub async fn current(
+    pool: &DbPool,
+    config: &AppConfig,
+    kind: TargetKind,
+    target_id: &str,
+    path: &str,
+) -> Result<Option<(String, String)>, AppError> {
+    let path = normalize(path);
+    let root = fs_service::root_of(config, kind, target_id);
+    // A path that isn't valid has nothing at it; the write reports why.
+    let Ok(disk) = fs_service::safe_join_async(root, path.clone()).await else {
+        return Ok(None);
+    };
+    let Ok(meta) = tokio::fs::symlink_metadata(&disk).await else {
+        return Ok(None);
+    };
+    let is_dir = meta.is_dir();
+    let id = entry_ids::ensure(pool, kind, target_id, &path, is_dir).await?;
+    let (parent_id, name, revision) = if path.is_empty() {
+        (
+            String::new(),
+            "",
+            root_revision(pool, kind, target_id).await?,
+        )
+    } else {
+        let parent = entry_ids::ensure(pool, kind, target_id, parent_of(&path), true).await?;
+        let name = path.rsplit_once('/').map_or(path.as_str(), |(_, n)| n);
+        (parent, name, stored(pool, &id).await?.revision)
+    };
+    let tag = etag(&id, &parent_id, name, is_dir, &stamp_of(&meta), revision);
+    Ok(Some((id, tag)))
 }
 
 /// Something at `path` was created, changed, moved away or deleted: bump the

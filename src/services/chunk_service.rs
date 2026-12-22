@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::config::AppConfig;
 use crate::db::DbPool;
 use crate::errors::AppError;
+use crate::services::conditions::Precondition;
 use crate::services::fs_service::{self, TargetKind, UploadResult};
 use crate::services::unlock_state::UnlockState;
 use crate::services::{crypto_service, quota_service, replaced_files, upload_progress};
@@ -510,6 +511,7 @@ pub async fn complete_upload(
     target_type: &str,
     upload_id: &str,
     write_verify: bool,
+    condition: &Precondition,
 ) -> Result<UploadResult, AppError> {
     validate_upload_id(upload_id)?;
     let row = load_upload_row(pool, upload_id, target_type)
@@ -561,18 +563,21 @@ pub async fn complete_upload(
             "This upload is already being completed.".into(),
         ));
     };
-    // Whatever this replaces is kept in the trash (see `replaced_files`).
-    let write = async {
+    // Whatever this replaces is kept in the trash, and an upload whose
+    // condition fails is kept as a conflict copy (see `replaced_files`).
+    let tracker_ref = &tracker;
+    let chunks = &chunk_paths;
+    let write = move |path: String| async move {
         if target_type == "space" {
             fs_service::upload_space_file_streaming(
                 config,
                 unlock_state,
                 target_id,
-                &row.target_path,
-                &chunk_paths,
+                &path,
+                chunks,
                 total_bytes,
                 write_verify,
-                Some(&tracker),
+                Some(tracker_ref),
             )
             .await
         } else {
@@ -580,34 +585,39 @@ pub async fn complete_upload(
                 config,
                 unlock_state,
                 target_id,
-                &row.target_path,
-                &chunk_paths,
+                &path,
+                chunks,
                 total_bytes,
                 write_verify,
-                Some(&tracker),
+                Some(tracker_ref),
             )
             .await
         }
     };
-    let upload = replaced_files::replacing(
+    let result = replaced_files::replacing_if(
         pool,
         config,
         kind,
         target_id,
         &row.target_path,
         Some(user_id),
+        condition,
         write,
     )
-    .await?;
-
+    .await;
+    // A conflict copy used the chunks too, so the session is done either way.
+    let finished = matches!(result, Ok(_) | Err(AppError::PreconditionFailed(_)));
     drop(tracker);
+    if !finished {
+        return result;
+    }
     let _ = tokio::fs::remove_dir_all(staging_dir(config, upload_id)).await;
     let _ = sqlx::query("DELETE FROM chunked_uploads WHERE id = ?")
         .bind(upload_id)
         .execute(pool)
         .await;
 
-    Ok(upload)
+    result
 }
 
 pub async fn cancel_upload(

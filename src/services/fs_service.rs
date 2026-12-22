@@ -82,6 +82,9 @@ pub struct UploadResult {
     /// Plaintext SHA-256 hex digest, computed while the file is encrypted.
     pub checksum_sha256: String,
     pub mime_type: Option<String>,
+    /// The file's etag after the write (set by `replaced_files`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub etag: Option<String>,
 }
 
 /// Result of [`download_file`].
@@ -629,6 +632,7 @@ pub async fn upload_file_owned(
         disk_size: disk_meta.len(),
         checksum_sha256: checksum_hex,
         mime_type: mime_from_filename(&filename),
+        etag: None,
     })
 }
 
@@ -688,6 +692,7 @@ pub async fn upload_file_streaming(
         disk_size: disk_meta.len(),
         checksum_sha256,
         mime_type: mime_from_filename(&filename),
+        etag: None,
     })
 }
 
@@ -742,6 +747,7 @@ pub async fn upload_space_file_streaming(
         disk_size: disk_meta.len(),
         checksum_sha256,
         mime_type: mime_from_filename(&filename),
+        etag: None,
     })
 }
 
@@ -1293,6 +1299,7 @@ pub async fn upload_space_file_owned(
         disk_size: disk_meta.len(),
         checksum_sha256: checksum_hex,
         mime_type: mime_from_filename(&filename),
+        etag: None,
     })
 }
 

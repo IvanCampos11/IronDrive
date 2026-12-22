@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::AppConfig;
 use crate::db::DbPool;
 use crate::errors::AppError;
+use crate::guards::conditions_guard::WriteConditions;
 use crate::guards::setup_guard::SetupComplete;
 use crate::guards::space_guard::{SpaceAdmin, SpaceReader, SpaceWriter};
 use crate::routes::download::{stream_file, RangeHeader, StreamedDownload};
@@ -23,7 +24,7 @@ use crate::services::fs_service::{self, FsEntry, TargetKind};
 use crate::services::replaced_files;
 use crate::services::space_service;
 use crate::services::unlock_state::UnlockState;
-use crate::services::{chunk_service, key_service, quota_service, trash_service};
+use crate::services::{chunk_service, conditions, key_service, quota_service, trash_service};
 use crate::utils::format_bytes;
 
 // Request and response DTOs.
@@ -143,6 +144,8 @@ pub struct RenameResponse {
     pub new_path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub etag: Option<String>,
     pub message: String,
 }
 
@@ -172,6 +175,8 @@ pub struct UploadResponse {
     pub id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub etag: Option<String>,
     pub message: String,
 }
 
@@ -519,6 +524,7 @@ pub async fn upload(
     unlock_state: &State<UnlockState>,
     _id: &str,
     writer: SpaceWriter,
+    cond: WriteConditions,
     path: String,
     verify: Option<bool>,
     data: Data<'_>,
@@ -553,21 +559,26 @@ pub async fn upload(
     )
     .await?;
 
-    let result = replaced_files::replacing(
+    let space_id = space_id.as_str();
+    let result = replaced_files::replacing_if(
         pool.inner(),
         config.inner(),
         TargetKind::Space,
         space_id,
         &path,
         Some(&writer.user.id),
-        fs_service::upload_space_file_owned(
-            config.inner(),
-            unlock_state.inner(),
-            space_id,
-            &path,
-            bytes,
-            write_verify,
-        ),
+        &cond.0,
+        move |to: String| async move {
+            fs_service::upload_space_file_owned(
+                config.inner(),
+                unlock_state.inner(),
+                space_id,
+                &to,
+                bytes,
+                write_verify,
+            )
+            .await
+        },
     )
     .await?;
     let (id, parent_id) = entry_ids::after_write(
@@ -587,6 +598,7 @@ pub async fn upload(
         mime_type: result.mime_type,
         id,
         parent_id,
+        etag: result.etag,
         message: "File uploaded successfully.".into(),
     }))
 }
@@ -618,35 +630,38 @@ pub async fn download(
 
 /// DELETE /api/v1/spaces/<_id>/files/delete?path=<path>
 #[delete("/api/v1/spaces/<_id>/files/delete?<path>&<permanent>")]
+#[allow(clippy::too_many_arguments)]
 pub async fn delete_file(
     pool: &State<DbPool>,
     config: &State<AppConfig>,
     _id: &str,
     writer: SpaceWriter,
+    cond: WriteConditions,
     path: String,
     permanent: Option<bool>,
 ) -> Result<Json<DeleteResponse>, AppError> {
     let space_id = &writer.space.space.id;
+    let (pool, config) = (pool.inner(), config.inner());
+    let kind = TargetKind::Space;
     if permanent.unwrap_or(false) {
         // Skipping the trash removes data for everyone: space admins only.
         if writer.space.user_permission != "admin" {
             return Err(AppError::Forbidden);
         }
-        fs_service::delete_space_entry(pool.inner(), config.inner(), space_id, &path).await?;
+        conditions::guarded(pool, config, kind, space_id, &path, &cond.0, async {
+            fs_service::delete_space_entry(pool, config, space_id, &path).await
+        })
+        .await?;
         return Ok(Json(DeleteResponse {
             message: "Entry deleted permanently.".into(),
             trash_id: None,
         }));
     }
 
-    let item = trash_service::move_to_trash(
-        pool.inner(),
-        config.inner(),
-        TargetKind::Space,
-        space_id,
-        &path,
-        Some(&writer.user.id),
-    )
+    let item = conditions::guarded(pool, config, kind, space_id, &path, &cond.0, async {
+        trash_service::move_to_trash(pool, config, kind, space_id, &path, Some(&writer.user.id))
+            .await
+    })
     .await?;
     Ok(Json(DeleteResponse {
         message: "Moved to trash.".into(),
@@ -661,28 +676,34 @@ pub async fn rename_file(
     config: &State<AppConfig>,
     _id: &str,
     writer: SpaceWriter,
+    cond: WriteConditions,
     body: Json<RenameRequest>,
 ) -> Result<Json<RenameResponse>, AppError> {
-    let result = fs_service::rename_space_entry(
-        pool.inner(),
-        config.inner(),
-        &writer.space.space.id,
+    let space_id = &writer.space.space.id;
+    let (pool, config) = (pool.inner(), config.inner());
+    let kind = TargetKind::Space;
+    let result = conditions::guarded(
+        pool,
+        config,
+        kind,
+        space_id,
         &body.old_path,
-        &body.new_path,
+        &cond.0,
+        fs_service::rename_space_entry(pool, config, space_id, &body.old_path, &body.new_path),
     )
     .await?;
-    let id = entry_ids::recorded(
-        pool.inner(),
-        TargetKind::Space,
-        &writer.space.space.id,
-        &result.new_path,
-    )
-    .await;
+    let id = entry_ids::recorded(pool, kind, space_id, &result.new_path).await;
+    let etag = fingerprints::current(pool, config, kind, space_id, &result.new_path)
+        .await
+        .ok()
+        .flatten()
+        .map(|(_, etag)| etag);
 
     Ok(Json(RenameResponse {
         old_path: result.old_path,
         new_path: result.new_path,
         id,
+        etag,
         message: "Entry renamed successfully.".into(),
     }))
 }
@@ -848,6 +869,7 @@ pub async fn chunked_complete_upload(
     unlock_state: &State<UnlockState>,
     _id: &str,
     writer: SpaceWriter,
+    cond: WriteConditions,
     body: Json<CompleteChunkUploadRequest>,
 ) -> Result<Json<UploadResponse>, AppError> {
     let result = chunk_service::complete_upload(
@@ -859,6 +881,7 @@ pub async fn chunked_complete_upload(
         "space",
         &body.upload_id,
         body.verify.unwrap_or(false),
+        &cond.0,
     )
     .await?;
     let (id, parent_id) = entry_ids::after_write(
@@ -878,6 +901,7 @@ pub async fn chunked_complete_upload(
         mime_type: result.mime_type,
         id,
         parent_id,
+        etag: result.etag,
         message: "Chunked upload completed successfully.".into(),
     }))
 }

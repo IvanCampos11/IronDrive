@@ -57,6 +57,7 @@ fn api_doc_lists_every_error_code() {
         "validation",
         "unauthorized",
         "bad_passphrase",
+        "precondition_failed",
         "forbidden",
         "registration_closed",
         "not_found",

@@ -10,6 +10,11 @@
 //!
 //! The trashed copy is an ordinary trash item: it can be restored (next to the
 //! new file), counts toward storage, and is purged after the retention period.
+//!
+//! Every upload holds the path's write lock (`conditions::lock`) while it
+//! runs. `replacing_if` also checks `If-Match` / `If-None-Match` under that
+//! lock; an upload whose condition fails is never written over the file but
+//! kept next to it as `name (conflict YYYY-MM-DD HH.MM).ext`.
 
 use std::future::Future;
 use std::path::Path;
@@ -19,7 +24,8 @@ use uuid::Uuid;
 
 use crate::config::AppConfig;
 use crate::db::DbPool;
-use crate::errors::AppError;
+use crate::errors::{AppError, ConflictCopy, PreconditionDetails};
+use crate::services::conditions::{self, Precondition};
 use crate::services::fingerprints;
 use crate::services::fs_service::{self, TargetKind, UploadResult};
 use crate::services::trash_service::{self, TrashItem};
@@ -28,9 +34,90 @@ use crate::services::trash_service::{self, TrashItem};
 const MAX_NAME_BYTES: usize = 255;
 
 /// Run `write` (an upload to `user_path`), keeping any file it replaces in
-/// the trash. Returns `write`'s result unchanged. After a successful write
-/// the file's fingerprint is recorded (see `fingerprints`).
+/// the trash. Returns `write`'s result, with the file's new `etag`. After a
+/// successful write the file's fingerprint is recorded (see `fingerprints`).
 pub async fn replacing<F>(
+    pool: &DbPool,
+    config: &AppConfig,
+    kind: TargetKind,
+    target_id: &str,
+    user_path: &str,
+    replaced_by: Option<&str>,
+    write: F,
+) -> Result<UploadResult, AppError>
+where
+    F: Future<Output = Result<UploadResult, AppError>>,
+{
+    let _lock = conditions::lock(kind, target_id, user_path).await;
+    replace_locked(pool, config, kind, target_id, user_path, replaced_by, write).await
+}
+
+/// [`replacing`], if `condition` holds for what is at `user_path` now.
+/// `write` is called with the path to write to. When the condition fails,
+/// the upload is written as a conflict copy next to `user_path` instead, and
+/// the result is `PreconditionFailed` naming the copy.
+#[allow(clippy::too_many_arguments)]
+pub async fn replacing_if<W, F>(
+    pool: &DbPool,
+    config: &AppConfig,
+    kind: TargetKind,
+    target_id: &str,
+    user_path: &str,
+    replaced_by: Option<&str>,
+    condition: &Precondition,
+    write: W,
+) -> Result<UploadResult, AppError>
+where
+    W: FnOnce(String) -> F,
+    F: Future<Output = Result<UploadResult, AppError>>,
+{
+    let lock = conditions::lock(kind, target_id, user_path).await;
+    let current = if condition.is_empty() {
+        None
+    } else {
+        fingerprints::current(pool, config, kind, target_id, user_path).await?
+    };
+    if condition.allows(current.as_ref().map(|(_, etag)| etag.as_str())) {
+        let write = write(user_path.to_string());
+        return replace_locked(pool, config, kind, target_id, user_path, replaced_by, write).await;
+    }
+    drop(lock);
+
+    let copy_path = conflict_path(config, kind, target_id, user_path).await?;
+    let copy = {
+        let _lock = conditions::lock(kind, target_id, &copy_path).await;
+        let write = write(copy_path.clone());
+        replace_locked(
+            pool,
+            config,
+            kind,
+            target_id,
+            &copy_path,
+            replaced_by,
+            write,
+        )
+        .await?
+    };
+    let copy_id = fingerprints::current(pool, config, kind, target_id, &copy.path)
+        .await?
+        .map(|(id, _)| id);
+    tracing::info!(target_id, path = %user_path, copy = %copy.path, "Upload conflicted; kept it as a copy");
+    let (current_id, current_etag) = current.unzip();
+    Err(AppError::PreconditionFailed(Box::new(
+        PreconditionDetails {
+            current_etag,
+            current_id,
+            conflict_copy: Some(ConflictCopy {
+                path: copy.path,
+                id: copy_id,
+                etag: copy.etag,
+            }),
+        },
+    )))
+}
+
+/// The body of [`replacing`], for a caller that holds the path's lock.
+async fn replace_locked<F>(
     pool: &DbPool,
     config: &AppConfig,
     kind: TargetKind,
@@ -53,28 +140,72 @@ where
             tracing::warn!(trash_id = %item.id, error = %e, "Failed to drop unused replaced-file copy");
         }
     }
-    if let Ok(upload) = &result {
-        fingerprints::written(
-            pool,
-            config,
-            kind,
-            target_id,
-            &upload.path,
-            &upload.checksum_sha256,
-        )
-        .await;
+    let mut upload = result?;
+    fingerprints::written(
+        pool,
+        config,
+        kind,
+        target_id,
+        &upload.path,
+        &upload.checksum_sha256,
+    )
+    .await;
+    upload.etag = fingerprints::current(pool, config, kind, target_id, &upload.path)
+        .await
+        .ok()
+        .flatten()
+        .map(|(_, etag)| etag);
+    Ok(upload)
+}
+
+/// A free name for a conflict copy of `user_path`, in the same folder.
+async fn conflict_path(
+    config: &AppConfig,
+    kind: TargetKind,
+    target_id: &str,
+    user_path: &str,
+) -> Result<String, AppError> {
+    let user_path = user_path.replace('\\', "/");
+    let user_path = user_path.trim_matches('/');
+    let (dir, name) = match user_path.rsplit_once('/') {
+        Some((dir, name)) => (Some(dir), name),
+        None => (None, user_path),
+    };
+    let stamp = chrono::Utc::now().format("%Y-%m-%d %H.%M").to_string();
+    for n in 1..=100 {
+        let label = if n == 1 {
+            format!("conflict {stamp}")
+        } else {
+            format!("conflict {stamp} {n}")
+        };
+        let candidate = suffixed_name(name, &label);
+        let candidate = match dir {
+            Some(dir) => format!("{dir}/{candidate}"),
+            None => candidate,
+        };
+        if !fs_service::entry_exists(config, kind, target_id, &candidate).await? {
+            return Ok(candidate);
+        }
     }
-    result
+    Err(AppError::Conflict(
+        "Too many conflict copies of this file.".into(),
+    ))
 }
 
 /// `report.pdf` → `report (replaced 2026-12-22 14.05).pdf`, kept within the
 /// file name length limit.
 pub fn replaced_name(name: &str, stamp: &str) -> String {
+    suffixed_name(name, &format!("replaced {stamp}"))
+}
+
+/// `report.pdf` + `label` → `report (label).pdf`, kept within the file name
+/// length limit.
+fn suffixed_name(name: &str, label: &str) -> String {
     let (stem, ext) = match name.rfind('.') {
         Some(i) if i > 0 => (&name[..i], &name[i..]),
         _ => (name, ""),
     };
-    let suffix = format!(" (replaced {stamp})");
+    let suffix = format!(" ({label})");
     let room = MAX_NAME_BYTES.saturating_sub(suffix.len() + ext.len());
     let mut cut = stem.len().min(room);
     while !stem.is_char_boundary(cut) {
@@ -155,7 +286,15 @@ async fn link_or_copy(source: &Path, dir: &Path, name: &str) -> std::io::Result<
 
 #[cfg(test)]
 mod tests {
-    use super::replaced_name;
+    use super::{replaced_name, suffixed_name};
+
+    #[test]
+    fn conflict_names() {
+        assert_eq!(
+            suffixed_name("report.pdf", "conflict 2026-12-22 14.05"),
+            "report (conflict 2026-12-22 14.05).pdf"
+        );
+    }
 
     #[test]
     fn names_keep_the_extension_last() {
