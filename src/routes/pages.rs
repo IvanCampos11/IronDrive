@@ -730,6 +730,7 @@ pub async fn mkdir_submit(
                 fs_service::TargetKind::Library,
                 &lib.id,
                 &path,
+                true,
             )
             .await;
             Ok(Flash::success(
@@ -2066,6 +2067,7 @@ pub async fn api_mkdir(
         fs_service::TargetKind::Library,
         &lib.id,
         &full,
+        true,
     )
     .await;
     Ok(rocket::serde::json::Json(
@@ -2111,7 +2113,14 @@ pub async fn space_api_mkdir(
     )
     .await?;
     fs_service::create_space_directory(config.inner(), space_id, &full).await?;
-    fingerprints::changed(pool.inner(), fs_service::TargetKind::Space, space_id, &full).await;
+    fingerprints::changed(
+        pool.inner(),
+        fs_service::TargetKind::Space,
+        space_id,
+        &full,
+        true,
+    )
+    .await;
     Ok(rocket::serde::json::Json(
         serde_json::json!({ "path": full }),
     ))
@@ -2810,8 +2819,14 @@ pub async fn space_mkdir_submit(
 
     match fs_service::create_space_directory(config.inner(), space_id, &full_path).await {
         Ok(path) => {
-            fingerprints::changed(pool.inner(), fs_service::TargetKind::Space, space_id, &path)
-                .await;
+            fingerprints::changed(
+                pool.inner(),
+                fs_service::TargetKind::Space,
+                space_id,
+                &path,
+                true,
+            )
+            .await;
             Ok(Flash::success(
                 Redirect::to(redir_url.clone()),
                 format!("Folder \"{}\" created.", form.name),

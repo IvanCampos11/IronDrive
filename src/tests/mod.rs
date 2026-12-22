@@ -1,5 +1,6 @@
 mod api_docs;
 mod backups;
+mod change_feed;
 mod chunk_retries;
 mod chunked_transfers;
 mod conditional_writes;

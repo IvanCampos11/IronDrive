@@ -920,11 +920,23 @@ pub async fn rename_entry(
         })?;
     }
 
-    no_replace::rename(source, dest)
+    no_replace::rename(source, dest.clone())
         .await
         .map_err(rename_error)?;
+    let is_dir = fs::symlink_metadata(&dest)
+        .await
+        .map(|m| m.is_dir())
+        .unwrap_or(false);
 
-    entry_ids::moved(pool, TargetKind::Library, library_id, old_path, new_path).await?;
+    entry_ids::moved(
+        pool,
+        TargetKind::Library,
+        library_id,
+        old_path,
+        new_path,
+        is_dir,
+    )
+    .await?;
 
     Ok(RenameResult {
         old_path: old_path.to_string(),
@@ -1389,11 +1401,23 @@ pub async fn rename_space_entry(
         })?;
     }
 
-    no_replace::rename(source, dest)
+    no_replace::rename(source, dest.clone())
         .await
         .map_err(rename_error)?;
+    let is_dir = fs::symlink_metadata(&dest)
+        .await
+        .map(|m| m.is_dir())
+        .unwrap_or(false);
 
-    entry_ids::moved(pool, TargetKind::Space, space_id, old_path, new_path).await?;
+    entry_ids::moved(
+        pool,
+        TargetKind::Space,
+        space_id,
+        old_path,
+        new_path,
+        is_dir,
+    )
+    .await?;
 
     Ok(RenameResult {
         old_path: old_path.to_string(),

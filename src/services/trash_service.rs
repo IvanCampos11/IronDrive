@@ -293,7 +293,7 @@ pub async fn restore(
         format!("{parent}/{name}")
     };
     tracing::info!(target_id, path = %restored, trash_id = id, "Restored from trash");
-    fingerprints::changed(pool, kind, target_id, &restored).await;
+    fingerprints::changed(pool, kind, target_id, &restored, item.is_dir).await;
     Ok(restored)
 }
 

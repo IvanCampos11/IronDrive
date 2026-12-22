@@ -48,7 +48,7 @@ pub async fn create_folder(
         ));
     }
     ops::mkdir(config, parent.kind, &parent.target_id, &path).await?;
-    fingerprints::changed(pool, parent.kind, &parent.target_id, &path).await;
+    fingerprints::changed(pool, parent.kind, &parent.target_id, &path, true).await;
 
     let mut entry = ops::info(
         config,

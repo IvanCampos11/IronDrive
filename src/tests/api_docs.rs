@@ -69,6 +69,7 @@ fn api_doc_lists_every_error_code() {
         "internal",
         "quota_exceeded",
         "client_error",
+        "cursor_expired",
     ] {
         assert!(
             API_DOC.contains(&format!("`{code}`")),

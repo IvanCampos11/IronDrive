@@ -1,3 +1,4 @@
+mod change_feed_cleanup;
 mod chunk_cleanup;
 mod integrity_scan;
 mod scheduled_backup;
@@ -49,6 +50,8 @@ impl BackgroundRunner {
             config.clone(),
             backups,
         ));
+
+        tokio::spawn(change_feed_cleanup::change_feed_cleanup_loop(pool.clone()));
 
         tokio::spawn(trash_cleanup::trash_cleanup_loop(
             pool,
