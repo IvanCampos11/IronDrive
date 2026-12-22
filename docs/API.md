@@ -255,7 +255,7 @@ Lists a folder. `integrity=true` adds each file's last integrity result.
 ### `POST /api/v1/library/mkdir`
 
 Body: `{"path"}`. Creates the folder and any missing parents.
-`200`: `{"path", "message"}`.
+`200`: `{"path", "id", "message"}`.
 
 ### `POST /api/v1/library/upload?<path>&<verify>`
 
@@ -263,8 +263,9 @@ Raw file bytes as the body (any content type). Overwrites an existing file.
 `verify=true` decrypts the stored file once and checks it before answering.
 Limited to 50 MiB (or the server's upload limit if lower); use chunked upload
 above that.
-`200`: `{"path", "size", "disk_size", "checksum_sha256", "mime_type", "message"}`.
-Errors: `payload_too_large`, `quota_exceeded`, `validation`.
+`200`: `{"path", "size", "disk_size", "checksum_sha256", "mime_type", "id",
+"parent_id", "message"}`. Errors: `payload_too_large`, `quota_exceeded`,
+`validation`.
 
 ### `GET /api/v1/library/download?<path>`
 
@@ -282,7 +283,8 @@ Moves the file or folder to the trash, or deletes it for good with
 ### `POST /api/v1/library/rename`
 
 Body: `{"old_path", "new_path"}`. Renames or moves. `200`:
-`{"old_path", "new_path", "message"}`. Errors: `conflict`, `not_found`.
+`{"old_path", "new_path", "id"?, "message"}` (`id` once the entry has one).
+Errors: `conflict`, `not_found`.
 
 ### `GET /api/v1/library/info?<path>&<integrity>`
 
@@ -290,10 +292,14 @@ Body: `{"old_path", "new_path"}`. Renames or moves. `200`:
 
 ### ID-based file routes
 
-The same operations as the path-based library routes, addressed by the entry
-`id` from listings and `info`. An ID stays valid after a rename or move. The
-library's own ID (the `parent_id` of top-level entries) addresses the root
-folder. An unknown ID, or one from another user's library, is `not_found`.
+The same operations as the path-based library and space routes, addressed by
+the entry `id` from listings and `info`. An ID stays valid after a rename or
+move. IDs work for your library and for every space you are a member of; the
+library's or space's own ID (the `parent_id` of top-level entries) addresses
+its root folder. An unknown ID, an ID from another user's library or from a
+space you're not a member of is `not_found`. In spaces the usual permissions
+apply: writes need `write` (`forbidden` otherwise), `permanent=true` needs
+`admin`, and a locked password-protected space is `locked`.
 
 ### `GET /api/v1/files/<id>?<integrity>`
 
@@ -316,8 +322,28 @@ be deleted (`validation`).
 
 Body: `{"name"?, "parent_id"?}`. `name` is the new name (no slashes);
 `parent_id` is the ID of the destination folder. Either one, or both, to
-rename, move, or both. `200`: `{"old_path", "new_path", "message"}`. Errors:
-`validation`, `conflict`, `not_found`.
+rename, move, or both. The destination must be in the same library or space.
+`200`: `{"old_path", "new_path", "id", "message"}`. Errors: `validation`,
+`conflict`, `not_found`.
+
+### `POST /api/v1/files/<id>/folders`
+
+Body: `{"name"}`. Creates a folder called `name` in folder `<id>`. `200`: the
+new folder's `FsEntry`. Errors: `conflict` (something of that name exists),
+`validation` (bad name, or `<id>` is a file).
+
+### `POST /api/v1/files/<id>/upload?<name>&<verify>`
+
+Raw file bytes as the body. Writes a file called `name` into folder `<id>`;
+an existing file of that name is replaced (the old one is kept in the trash).
+`200`: same body as `library/upload`, with the file's `id` and `parent_id`.
+Limits and errors as for `library/upload`.
+
+### `PUT /api/v1/files/<id>/content?<verify>`
+
+Raw file bytes as the body. Replaces the content of file `<id>`; the ID stays
+the same and the old content is kept in the trash. `200`: same body as
+`library/upload`. `invalid_request` if `<id>` is a folder.
 
 ### `GET /api/v1/library/usage?<path>`
 
@@ -326,7 +352,9 @@ rename, move, or both. `200`: `{"old_path", "new_path", "message"}`. Errors:
 ### Chunked upload
 
 1. `POST /api/v1/library/chunked/init` with
-   `{"path", "total_chunks", "total_bytes", "checksum_sha256"?}`.
+   `{"path", "total_chunks", "total_bytes", "checksum_sha256"?}`. Instead of
+   `path`, send `"id"` to replace that file, or `"parent_id"` and `"name"`
+   for a file in that folder (IDs from the same library or space).
    `200`: `{"upload_id", "chunk_size_bytes", "total_chunks", "total_bytes",
    "expires_at", "message"}`. Errors: `validation`, `quota_exceeded`.
 2. `PUT /api/v1/library/chunked/upload/<upload_id>/<chunk_index>` with the raw

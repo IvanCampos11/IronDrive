@@ -47,6 +47,58 @@ pub async fn ensure(
         .ok_or_else(|| AppError::Internal("Entry ID missing after insert".into()))
 }
 
+/// `(id, parent_id)` of the entry just written at `path`, for API responses.
+/// The write has already happened, so a failure here is logged and gives
+/// `(None, None)` instead of failing the request.
+pub async fn after_write(
+    pool: &DbPool,
+    kind: TargetKind,
+    target_id: &str,
+    path: &str,
+    is_dir: bool,
+) -> (Option<String>, Option<String>) {
+    let path = normalize(path);
+    let ids = async {
+        let id = ensure(pool, kind, target_id, &path, is_dir).await?;
+        let parent = ensure(pool, kind, target_id, parent_of(&path), true).await?;
+        Ok::<_, AppError>((id, parent))
+    };
+    match ids.await {
+        Ok((id, parent)) => (Some(id), Some(parent)),
+        Err(e) => {
+            tracing::warn!(target_id, path = %path, error = %e, "Could not look up entry ID after a write");
+            (None, None)
+        }
+    }
+}
+
+/// ID already recorded for `path`, whatever its type, without creating one.
+/// Used after a rename, where the entry kept its ID. Errors are logged and
+/// give `None` (the rename itself has happened).
+pub async fn recorded(
+    pool: &DbPool,
+    kind: TargetKind,
+    target_id: &str,
+    path: &str,
+) -> Option<String> {
+    let path = normalize(path);
+    if path.is_empty() {
+        return Some(target_id.to_string());
+    }
+    sqlx::query_scalar(
+        "SELECT id FROM entry_ids WHERE target_type = ? AND target_id = ? AND path = ?",
+    )
+    .bind(kind.as_str())
+    .bind(target_id)
+    .bind(&path)
+    .fetch_optional(pool)
+    .await
+    .unwrap_or_else(|e| {
+        tracing::warn!(target_id, path = %path, error = %e, "Could not look up entry ID");
+        None
+    })
+}
+
 /// IDs for several `(path, is_dir)` entries at once, in one transaction.
 /// A row whose type no longer matches (a file replaced by a folder of the
 /// same name, or the reverse) gets a fresh ID.

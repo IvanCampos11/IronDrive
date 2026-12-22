@@ -8,6 +8,7 @@ mod entry_ids;
 mod group_spaces;
 mod groups;
 mod icons;
+mod id_routes;
 mod integrity;
 mod library_fs;
 mod page_routes;

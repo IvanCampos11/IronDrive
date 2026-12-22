@@ -1,9 +1,14 @@
-//! ID-based file routes for the personal library.
+//! ID-based file routes for the personal library and spaces.
 //!
-//! Same operations as the path-based `/api/v1/library/*` routes, addressed by
-//! the permanent entry ID (see `services::entry_ids`) instead of a path. An
-//! ID keeps pointing at the same entry after it is renamed or moved. The ID
-//! of the library itself addresses its root folder.
+//! Same operations as the path-based `/api/v1/library/*` and
+//! `/api/v1/spaces/<id>/files/*` routes, addressed by the permanent entry ID
+//! (see `services::entry_ids`) instead of a path. An ID keeps pointing at the
+//! same entry after it is renamed or moved. The ID of the library or of a
+//! space addresses its root folder. Writes are in `files/write.rs`.
+
+pub(crate) mod access;
+mod ops;
+mod write;
 
 use rocket::serde::json::Json;
 use rocket::Route;
@@ -13,28 +18,23 @@ use serde::Deserialize;
 use crate::config::AppConfig;
 use crate::db::DbPool;
 use crate::errors::AppError;
+use crate::guards::space_guard::SpaceNeed;
 use crate::guards::SetupComplete;
-use crate::models::library::PersonalLibrary;
 use crate::routes::download::{stream_file, RangeHeader, StreamedDownload};
 use crate::routes::library::{DeleteResponse, InfoResponse, ListResponse, RenameResponse};
 use crate::services::entry_ids;
-use crate::services::fs_service::{self, TargetKind};
 use crate::services::trash_service;
 use crate::services::unlock_state::UnlockState;
+
+use access::{locate, locate_folder, valid_name};
 
 #[derive(Deserialize)]
 pub struct MoveRequest {
     /// New name inside the destination folder. Defaults to the current name.
     pub name: Option<String>,
-    /// ID of the destination folder (or of the library, for its root).
-    /// Defaults to the current folder.
+    /// ID of the destination folder (or of the library or space, for its
+    /// root). Defaults to the current folder.
     pub parent_id: Option<String>,
-}
-
-async fn library_of(pool: &DbPool, user_id: &str) -> Result<PersonalLibrary, AppError> {
-    PersonalLibrary::find_by_user(pool, user_id)
-        .await?
-        .ok_or(AppError::NotFound)
 }
 
 /// GET /api/v1/files/<id>?integrity=<bool>
@@ -47,20 +47,20 @@ pub async fn info(
     id: &str,
     integrity: Option<bool>,
 ) -> Result<Json<InfoResponse>, AppError> {
-    let lib = library_of(pool.inner(), &user.0.id).await?;
-    let (path, _) = entry_ids::resolve(pool.inner(), TargetKind::Library, &lib.id, id).await?;
-    let mut entry = fs_service::get_entry_info(
-        config.inner(),
-        unlock_state.inner(),
-        &lib.id,
-        &path,
+    let at = locate(pool, unlock_state, &user.0.id, id, SpaceNeed::Read).await?;
+    let mut entry = ops::info(
+        config,
+        unlock_state,
+        at.kind,
+        &at.target_id,
+        &at.path,
         integrity.unwrap_or(false),
     )
     .await?;
     entry_ids::attach(
-        pool.inner(),
-        TargetKind::Library,
-        &lib.id,
+        pool,
+        at.kind,
+        &at.target_id,
         std::slice::from_mut(&mut entry),
     )
     .await?;
@@ -77,21 +77,24 @@ pub async fn list(
     id: &str,
     integrity: Option<bool>,
 ) -> Result<Json<ListResponse>, AppError> {
-    let lib = library_of(pool.inner(), &user.0.id).await?;
-    let (path, is_dir) = entry_ids::resolve(pool.inner(), TargetKind::Library, &lib.id, id).await?;
-    if !is_dir {
+    let at = locate(pool, unlock_state, &user.0.id, id, SpaceNeed::Read).await?;
+    if !at.is_dir {
         return Err(AppError::BadRequest("Not a folder.".into()));
     }
-    let mut entries = fs_service::list_directory(
-        config.inner(),
-        unlock_state.inner(),
-        &lib.id,
-        &path,
+    let mut entries = ops::list(
+        config,
+        unlock_state,
+        at.kind,
+        &at.target_id,
+        &at.path,
         integrity.unwrap_or(false),
     )
     .await?;
-    entry_ids::attach(pool.inner(), TargetKind::Library, &lib.id, &mut entries).await?;
-    Ok(Json(ListResponse { path, entries }))
+    entry_ids::attach(pool, at.kind, &at.target_id, &mut entries).await?;
+    Ok(Json(ListResponse {
+        path: at.path,
+        entries,
+    }))
 }
 
 /// GET /api/v1/files/<id>/download
@@ -104,18 +107,17 @@ pub async fn download(
     range: RangeHeader,
     id: &str,
 ) -> Result<StreamedDownload, AppError> {
-    let lib = library_of(pool.inner(), &user.0.id).await?;
-    let (path, is_dir) = entry_ids::resolve(pool.inner(), TargetKind::Library, &lib.id, id).await?;
-    if is_dir {
+    let at = locate(pool, unlock_state, &user.0.id, id, SpaceNeed::Read).await?;
+    if at.is_dir {
         return Err(AppError::BadRequest("Not a file.".into()));
     }
     stream_file(
         pool.inner(),
         config.inner(),
         unlock_state.inner(),
-        TargetKind::Library,
-        &lib.id,
-        &path,
+        at.kind,
+        &at.target_id,
+        &at.path,
         &range,
     )
     .await
@@ -126,19 +128,22 @@ pub async fn download(
 pub async fn delete(
     pool: &State<DbPool>,
     config: &State<AppConfig>,
+    unlock_state: &State<UnlockState>,
     user: SetupComplete,
     id: &str,
     permanent: Option<bool>,
 ) -> Result<Json<DeleteResponse>, AppError> {
-    let lib = library_of(pool.inner(), &user.0.id).await?;
-    let (path, _) = entry_ids::resolve(pool.inner(), TargetKind::Library, &lib.id, id).await?;
-    if path.is_empty() {
+    let at = locate(pool, unlock_state, &user.0.id, id, SpaceNeed::Write).await?;
+    if at.is_root() {
         return Err(AppError::Validation(
-            "The library root can't be deleted.".into(),
+            "The root folder can't be deleted.".into(),
         ));
     }
     if permanent.unwrap_or(false) {
-        fs_service::delete_entry(pool.inner(), config.inner(), &lib.id, &path).await?;
+        if !at.may_delete_permanently() {
+            return Err(AppError::Forbidden);
+        }
+        ops::delete(pool, config, at.kind, &at.target_id, &at.path).await?;
         return Ok(Json(DeleteResponse {
             message: "Entry deleted permanently.".into(),
             trash_id: None,
@@ -147,9 +152,9 @@ pub async fn delete(
     let item = trash_service::move_to_trash(
         pool.inner(),
         config.inner(),
-        TargetKind::Library,
-        &lib.id,
-        &path,
+        at.kind,
+        &at.target_id,
+        &at.path,
         Some(&user.0.id),
     )
     .await?;
@@ -166,58 +171,62 @@ pub async fn delete(
 pub async fn rename(
     pool: &State<DbPool>,
     config: &State<AppConfig>,
+    unlock_state: &State<UnlockState>,
     user: SetupComplete,
     id: &str,
     body: Json<MoveRequest>,
 ) -> Result<Json<RenameResponse>, AppError> {
-    let lib = library_of(pool.inner(), &user.0.id).await?;
-    let (old_path, _) = entry_ids::resolve(pool.inner(), TargetKind::Library, &lib.id, id).await?;
-    if old_path.is_empty() {
+    let at = locate(pool, unlock_state, &user.0.id, id, SpaceNeed::Write).await?;
+    if at.is_root() {
         return Err(AppError::Validation(
-            "The library root can't be renamed.".into(),
+            "The root folder can't be renamed.".into(),
         ));
     }
 
     let name = match body.name.as_deref() {
-        Some(n) => {
-            let n = n.trim();
-            if n.is_empty() || n == "." || n == ".." || n.contains('/') || n.contains('\\') {
-                return Err(AppError::Validation("Invalid name.".into()));
-            }
-            n.to_string()
-        }
-        None => old_path
-            .rsplit_once('/')
-            .map_or(old_path.as_str(), |(_, last)| last)
-            .to_string(),
+        Some(n) => valid_name(n)?,
+        None => at.name().to_string(),
     };
-    let parent = match body.parent_id.as_deref() {
+    let new_path = match body.parent_id.as_deref() {
         Some(pid) => {
-            let (p, is_dir) =
-                entry_ids::resolve(pool.inner(), TargetKind::Library, &lib.id, pid).await?;
-            if !is_dir {
-                return Err(AppError::Validation("Destination is not a folder.".into()));
+            let parent =
+                locate_folder(pool, unlock_state, &user.0.id, pid, SpaceNeed::Write).await?;
+            if !parent.same_target(&at) {
+                return Err(AppError::Validation(
+                    "Moving between a library and a space, or between spaces, isn't supported."
+                        .into(),
+                ));
             }
-            p
+            parent.child_path(&name)
         }
-        None => entry_ids::parent_of(&old_path).to_string(),
-    };
-    let new_path = if parent.is_empty() {
-        name
-    } else {
-        format!("{parent}/{name}")
+        None => {
+            let parent = entry_ids::parent_of(&at.path);
+            if parent.is_empty() {
+                name
+            } else {
+                format!("{parent}/{name}")
+            }
+        }
     };
 
-    let result =
-        fs_service::rename_entry(pool.inner(), config.inner(), &lib.id, &old_path, &new_path)
-            .await?;
+    let result = ops::rename(pool, config, at.kind, &at.target_id, &at.path, &new_path).await?;
     Ok(Json(RenameResponse {
         old_path: result.old_path,
         new_path: result.new_path,
+        id: Some(id.to_string()),
         message: "Entry renamed successfully.".into(),
     }))
 }
 
 pub fn routes() -> Vec<Route> {
-    routes![info, list, download, delete, rename]
+    routes![
+        info,
+        list,
+        download,
+        delete,
+        rename,
+        write::create_folder,
+        write::upload,
+        write::replace_content,
+    ]
 }

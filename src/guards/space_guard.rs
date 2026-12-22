@@ -125,6 +125,43 @@ async fn check_space_permission(
     Ok(space_meta)
 }
 
+/// What a caller needs to be allowed to do in a space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpaceNeed {
+    Read,
+    Write,
+}
+
+/// The checks the file guards run, for routes that learn the space from
+/// something other than the URI (the ID-based `/api/v1/files/<id>` routes).
+/// Not a member (or a deleted space) is `NotFound`, too little permission is
+/// `Forbidden`, and a space whose key this member hasn't opened is `Locked`.
+pub async fn space_for_user(
+    pool: &DbPool,
+    unlock: &UnlockState,
+    user_id: &str,
+    space_id: &str,
+    need: SpaceNeed,
+) -> Result<SpaceWithMeta, AppError> {
+    let space_meta = Space::find_for_user(pool, user_id, space_id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let required = match need {
+        SpaceNeed::Read => LEVEL_READ,
+        SpaceNeed::Write => LEVEL_WRITE,
+    };
+    if permission_level(&space_meta.user_permission) < required {
+        return Err(AppError::Forbidden);
+    }
+    if space_meta.space.encryption_mode != key_service::SPACE_SERVER
+        && key_service::space_access_state(pool, unlock, &space_meta.space, user_id).await?
+            != SpaceLockState::Open
+    {
+        return Err(AppError::Locked);
+    }
+    Ok(space_meta)
+}
+
 /// Routes under a space that don't touch its files: the space page itself
 /// (which shows the unlock form when needed), access management, settings,
 /// unlocking/locking, and recovering a forgotten space password.
