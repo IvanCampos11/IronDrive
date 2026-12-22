@@ -277,18 +277,16 @@ pub async fn update_space(
     Ok(Json(space_response(&refreshed)))
 }
 
-/// DELETE /api/v1/spaces/<_id> — Delete a space.
+/// DELETE /api/v1/spaces/<_id> — Move a space to the trash.
 #[delete("/api/v1/spaces/<_id>")]
 pub async fn delete_space(
     pool: &State<DbPool>,
-    config: &State<AppConfig>,
     unlock_state: &State<UnlockState>,
     _id: &str,
     admin: SpaceAdmin,
 ) -> Result<Json<MessageResponse>, AppError> {
     space_service::delete_space(
         pool.inner(),
-        config.inner(),
         unlock_state.inner(),
         &admin.user.id,
         &admin.space.space.id,
@@ -296,7 +294,7 @@ pub async fn delete_space(
     .await?;
 
     Ok(Json(MessageResponse {
-        message: "Space deleted successfully.".into(),
+        message: "Space moved to the trash.".into(),
     }))
 }
 

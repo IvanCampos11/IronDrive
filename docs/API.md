@@ -444,7 +444,10 @@ Body: `{"name"}`. `200`: `Space`.
 
 ### `DELETE /api/v1/spaces/<_id>`
 
-Deletes the space and its files. `200`: `{"message"}`.
+Moves the space to the trash. Its files, keys and members are kept, and it can
+be restored (see "Deleted spaces") until `IRONDRIVE_TRASH_RETENTION_DAYS` have
+passed; then it is removed for good. Needs `admin`; for a group-owned space, the
+group's owner or a manager (`403` otherwise). `200`: `{"message"}`.
 
 ### `GET /api/v1/spaces/<_id>/access`
 
@@ -516,3 +519,27 @@ Same as the library trash.
 ### `POST /api/v1/spaces/<_id>/trash/<id>/restore`
 ### `DELETE /api/v1/spaces/<_id>/trash/<id>`
 ### `DELETE /api/v1/spaces/<_id>/trash`
+
+### Deleted spaces
+
+A deleted space is hidden from `GET /api/v1/spaces` and every
+`/api/v1/spaces/<_id>/...` route (`404`). It is listed for whoever deleted it,
+the owning user, and the owning group's owner and managers; for anyone else
+these routes return `404`.
+
+`DeletedSpace`: `{"id", "name", "owner_type", "owner_id", "encryption_mode",
+"deleted_at", "deleted_by", "deleted_by_name"}`. `deleted_at` is UTC,
+`YYYY-MM-DD HH:MM:SS`.
+
+### `GET /api/v1/trash/spaces`
+
+`200`: `[DeletedSpace]`, most recently deleted first.
+
+### `POST /api/v1/trash/spaces/<space_id>/restore`
+
+Restores the space with its files, members and protection. Members of a
+password-protected space type the password again. `200`: `{"id", "name"}`.
+
+### `DELETE /api/v1/trash/spaces/<space_id>`
+
+Deletes the space and its files for good. `204`.
