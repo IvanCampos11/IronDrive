@@ -5,6 +5,7 @@ mod chunk_retries;
 mod chunked_transfers;
 mod conditional_writes;
 mod deleted_spaces;
+mod devices;
 mod encryption;
 mod entry_ids;
 mod fingerprints;

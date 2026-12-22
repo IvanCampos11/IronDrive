@@ -16,6 +16,10 @@ pub enum AppError {
     #[error("unauthorized")]
     Unauthorized,
 
+    /// A device token that was revoked (#100): sign in again (401).
+    #[error("token revoked")]
+    TokenRevoked,
+
     #[error("forbidden")]
     Forbidden,
 
@@ -207,6 +211,7 @@ impl AppError {
         match self {
             AppError::NotFound => Status::NotFound,
             AppError::Unauthorized => Status::Unauthorized,
+            AppError::TokenRevoked => Status::Unauthorized,
             AppError::Forbidden => Status::Forbidden,
             AppError::Conflict(_) => Status::Conflict,
             AppError::QuotaExceeded { .. } => Status::InsufficientStorage,
@@ -232,6 +237,7 @@ impl AppError {
         match self {
             AppError::NotFound => "not_found",
             AppError::Unauthorized => "unauthorized",
+            AppError::TokenRevoked => "token_revoked",
             AppError::Forbidden => "forbidden",
             AppError::Conflict(_) => "conflict",
             AppError::QuotaExceeded { .. } => "quota_exceeded",
@@ -267,6 +273,9 @@ impl AppError {
         match self {
             AppError::NotFound => "The requested resource was not found.".into(),
             AppError::Unauthorized => "Authentication required.".into(),
+            AppError::TokenRevoked => {
+                "This device was signed out. Sign in again to keep using it.".into()
+            }
             AppError::Forbidden => "You do not have permission to perform this action.".into(),
             AppError::Conflict(msg) => msg.clone(),
             AppError::QuotaExceeded { needed, available } => {

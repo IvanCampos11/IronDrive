@@ -98,6 +98,35 @@ pub async fn login(
     username: &str,
     password: &str,
 ) -> Result<LoginResult, AppError> {
+    let user = check_credentials(pool, username, password).await?;
+
+    let raw_token = generate_session_token();
+    let token_hash = crate::guards::auth_guard::hash_token(&raw_token);
+
+    let expires_at = Utc::now().naive_utc() + Duration::hours(config.session_expiry_hours as i64);
+
+    Session::create(pool, &user.id, &token_hash, expires_at).await?;
+
+    tracing::info!(
+        user_id = %user.id,
+        username = %user.username,
+        "User logged in"
+    );
+
+    Ok(LoginResult {
+        token: raw_token,
+        setup_complete: user.setup_complete,
+        user,
+    })
+}
+
+/// The active user with this username and password, or `Unauthorized`.
+/// Timing-safe: sleeps on unknown username to prevent enumeration.
+pub(crate) async fn check_credentials(
+    pool: &DbPool,
+    username: &str,
+    password: &str,
+) -> Result<User, AppError> {
     let username = normalize_username(username)?;
     let lookup = User::get_password_hash(pool, &username).await?;
 
@@ -137,25 +166,7 @@ pub async fn login(
         );
         return Err(AppError::Unauthorized);
     }
-
-    let raw_token = generate_session_token();
-    let token_hash = crate::guards::auth_guard::hash_token(&raw_token);
-
-    let expires_at = Utc::now().naive_utc() + Duration::hours(config.session_expiry_hours as i64);
-
-    Session::create(pool, &user.id, &token_hash, expires_at).await?;
-
-    tracing::info!(
-        user_id = %user.id,
-        username = %user.username,
-        "User logged in"
-    );
-
-    Ok(LoginResult {
-        token: raw_token,
-        setup_complete: user.setup_complete,
-        user,
-    })
+    Ok(user)
 }
 
 /// Destroy a single session by user ID + token hash.
@@ -309,7 +320,7 @@ async fn is_first_user(pool: &DbPool) -> Result<bool, AppError> {
 }
 
 /// Random 256-bit session token as URL-safe base64 (no padding).
-fn generate_session_token() -> String {
+pub(crate) fn generate_session_token() -> String {
     use base64::Engine;
     let bytes: [u8; 32] = crate::utils::rng::random_array();
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)

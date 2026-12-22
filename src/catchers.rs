@@ -10,7 +10,8 @@ use rocket::response::{self, Responder, Response};
 use rocket::Catcher;
 use rocket_dyn_templates::{context, Template};
 
-use crate::errors::{code_for_status, ErrorBody};
+use crate::errors::{code_for_status, AppError, ErrorBody};
+use crate::guards::auth_guard::AuthNote;
 
 /// Every catcher, for `Rocket::register("/", ...)`.
 pub fn all() -> Vec<Catcher> {
@@ -119,7 +120,15 @@ pub fn catch_400() -> CatcherJsonBody {
 }
 
 #[catch(401)]
-pub fn catch_401() -> CatcherJsonBody {
+pub fn catch_401(req: &Request<'_>) -> CatcherJsonBody {
+    // A revoked device token gets its own code, so apps can say why.
+    if req.local_cache(AuthNote::default).revoked {
+        let e = AppError::TokenRevoked;
+        return CatcherJsonBody {
+            status: Status::Unauthorized,
+            json: ErrorBody::new(e.code(), e.client_message()).to_json(),
+        };
+    }
     catcher_response(Status::Unauthorized, "Authentication required.")
 }
 

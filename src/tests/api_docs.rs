@@ -70,6 +70,7 @@ fn api_doc_lists_every_error_code() {
         "quota_exceeded",
         "client_error",
         "cursor_expired",
+        "token_revoked",
     ] {
         assert!(
             API_DOC.contains(&format!("`{code}`")),

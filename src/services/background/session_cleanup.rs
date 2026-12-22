@@ -3,8 +3,8 @@ use std::time::Duration;
 use sqlx::SqlitePool;
 
 use crate::models::session::Session;
-use crate::services::key_service;
 use crate::services::unlock_state::UnlockState;
+use crate::services::{devices, key_service};
 
 /// How often to prune expired sessions and lock accounts left without one.
 /// Short, because an expired session's keys stay in memory until this runs.
@@ -27,6 +27,10 @@ pub async fn session_cleanup_loop(pool: SqlitePool, unlock_state: UnlockState) {
             Err(e) => {
                 tracing::error!(error = %e, "Session cleanup: failed to prune sessions");
             }
+        }
+
+        if let Err(e) = devices::prune_revoked(&pool).await {
+            tracing::error!(error = %e, "Session cleanup: failed to prune revoked device tokens");
         }
 
         if let Err(e) = key_service::lock_users_without_sessions(&pool, &unlock_state).await {

@@ -6,13 +6,42 @@ use crate::db::DbPool;
 use crate::errors::AppError;
 use crate::models::session::Session;
 use crate::models::user::User;
+use crate::services::devices::{self, TokenCheck};
 
 const TOKEN_MIN_LEN: usize = 32;
 const TOKEN_MAX_LEN: usize = 512;
 
-/// Request guard: extracts bearer token, validates the session, loads the user.
-/// Returns 401 if missing/invalid/expired, 403 if the account is deactivated.
+/// Request guard: extracts bearer token, validates the session or device
+/// token (#100), loads the user. Returns 401 if missing/invalid/expired
+/// (`token_revoked` for a revoked device token), 403 if the account is
+/// deactivated.
 pub struct AuthenticatedUser(pub User);
+
+/// What [`AuthenticatedUser`] learned about the token, kept for the rest of
+/// the request: the device it belongs to, or that it was revoked (read by
+/// the 401 catcher).
+#[derive(Debug, Default, Clone)]
+pub struct AuthNote {
+    pub device_id: Option<String>,
+    pub revoked: bool,
+}
+
+/// The device whose token authenticated this request; `None` for a session.
+/// Runs the [`AuthenticatedUser`] check first if no guard has yet.
+pub struct CurrentDevice(pub Option<String>);
+
+#[rocket::async_trait]
+impl<'r> FromRequest<'r> for CurrentDevice {
+    type Error = std::convert::Infallible;
+
+    async fn from_request(request: &'r Request<'_>) -> Outcome<Self, Self::Error> {
+        // The note is written while the token is checked; make sure it was.
+        let _ = request.guard::<AuthenticatedUser>().await;
+        Outcome::Success(CurrentDevice(
+            request.local_cache(AuthNote::default).device_id.clone(),
+        ))
+    }
+}
 
 #[rocket::async_trait]
 impl<'r> FromRequest<'r> for AuthenticatedUser {
@@ -43,29 +72,59 @@ impl<'r> FromRequest<'r> for AuthenticatedUser {
 
         let token_hash = hash_token(&token);
 
-        let session = match Session::validate(pool, &token_hash).await {
-            Ok(Some(s)) => s,
-            Ok(None) => {
-                return Outcome::Error((Status::Unauthorized, AppError::Unauthorized));
+        let (user_id, session_id) = if devices::is_device_token(&token) {
+            match devices::check(pool, &token_hash).await {
+                Ok(TokenCheck::Active { device_id, user_id }) => {
+                    request.local_cache(|| AuthNote {
+                        device_id: Some(device_id),
+                        revoked: false,
+                    });
+                    (user_id, None)
+                }
+                Ok(TokenCheck::Revoked) => {
+                    request.local_cache(|| AuthNote {
+                        device_id: None,
+                        revoked: true,
+                    });
+                    return Outcome::Error((Status::Unauthorized, AppError::TokenRevoked));
+                }
+                Ok(TokenCheck::Unknown) => {
+                    return Outcome::Error((Status::Unauthorized, AppError::Unauthorized));
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "Failed to check device token");
+                    return Outcome::Error((
+                        Status::InternalServerError,
+                        AppError::Internal("Device token check failed".into()),
+                    ));
+                }
             }
-            Err(e) => {
-                tracing::error!(error = %e, "Failed to validate session");
-                return Outcome::Error((
-                    Status::InternalServerError,
-                    AppError::Internal("Session validation failed".into()),
-                ));
+        } else {
+            match Session::validate(pool, &token_hash).await {
+                Ok(Some(s)) => (s.user_id, Some(s.id)),
+                Ok(None) => {
+                    return Outcome::Error((Status::Unauthorized, AppError::Unauthorized));
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "Failed to validate session");
+                    return Outcome::Error((
+                        Status::InternalServerError,
+                        AppError::Internal("Session validation failed".into()),
+                    ));
+                }
             }
         };
 
-        let user = match User::find_by_id(pool, &session.user_id).await {
+        let user = match User::find_by_id(pool, &user_id).await {
             Ok(Some(u)) => u,
             Ok(None) => {
                 tracing::warn!(
-                    user_id = %session.user_id,
-                    session_id = %session.id,
-                    "Session references a deleted user — removing session"
+                    user_id = %user_id,
+                    "Token references a deleted user — removing session"
                 );
-                let _ = Session::delete(pool, &session.id).await;
+                if let Some(id) = session_id {
+                    let _ = Session::delete(pool, &id).await;
+                }
                 return Outcome::Error((Status::Unauthorized, AppError::Unauthorized));
             }
             Err(e) => {

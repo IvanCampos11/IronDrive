@@ -1,0 +1,103 @@
+//! `/api/v1/devices`: per-device tokens (#100).
+
+use rocket::serde::json::Json;
+use rocket::Route;
+use rocket::State;
+use serde::{Deserialize, Serialize};
+
+use crate::db::DbPool;
+use crate::errors::AppError;
+use crate::guards::auth_guard::{AuthenticatedUser, CurrentDevice};
+use crate::services::devices::{self, DeviceView};
+use crate::services::key_service;
+use crate::services::unlock_state::UnlockState;
+
+#[derive(Deserialize)]
+pub struct DeviceNameRequest {
+    pub name: String,
+}
+
+#[derive(Serialize)]
+pub struct DeviceListResponse {
+    pub devices: Vec<DeviceView>,
+}
+
+#[derive(Serialize)]
+pub struct CreatedDeviceResponse {
+    pub device: DeviceView,
+    /// The device's token. Shown only here; store it on the device.
+    pub token: String,
+}
+
+#[derive(Serialize)]
+pub struct RevokedResponse {
+    pub message: String,
+}
+
+/// GET /api/v1/devices — the caller's devices, most recently used first.
+#[get("/api/v1/devices")]
+pub async fn list_devices(
+    pool: &State<DbPool>,
+    user: AuthenticatedUser,
+    current: CurrentDevice,
+) -> Result<Json<DeviceListResponse>, AppError> {
+    let devices = devices::list(pool.inner(), &user.0.id)
+        .await?
+        .into_iter()
+        .map(|d| d.view(current.0.as_deref()))
+        .collect();
+    Ok(Json(DeviceListResponse { devices }))
+}
+
+/// POST /api/v1/devices — make a device token. Only from a signed-in
+/// session, not from another device's token.
+#[post("/api/v1/devices", format = "json", data = "<body>")]
+pub async fn create_device(
+    pool: &State<DbPool>,
+    user: AuthenticatedUser,
+    current: CurrentDevice,
+    body: Json<DeviceNameRequest>,
+) -> Result<Json<CreatedDeviceResponse>, AppError> {
+    if current.0.is_some() {
+        return Err(AppError::Forbidden);
+    }
+    let (device, token) =
+        devices::create(pool.inner(), &user.0.id, &body.name, devices::VIA_SETTINGS).await?;
+    Ok(Json(CreatedDeviceResponse {
+        device: device.view(None),
+        token,
+    }))
+}
+
+/// PUT /api/v1/devices/<id> — rename a device.
+#[put("/api/v1/devices/<id>", format = "json", data = "<body>")]
+pub async fn rename_device(
+    pool: &State<DbPool>,
+    user: AuthenticatedUser,
+    current: CurrentDevice,
+    id: &str,
+    body: Json<DeviceNameRequest>,
+) -> Result<Json<DeviceView>, AppError> {
+    let device = devices::rename(pool.inner(), &user.0.id, id, &body.name).await?;
+    Ok(Json(device.view(current.0.as_deref())))
+}
+
+/// DELETE /api/v1/devices/<id> — revoke a device. Its token stops working
+/// at once and gets `401 token_revoked` from then on.
+#[delete("/api/v1/devices/<id>")]
+pub async fn revoke_device(
+    pool: &State<DbPool>,
+    unlock_state: &State<UnlockState>,
+    user: AuthenticatedUser,
+    id: &str,
+) -> Result<Json<RevokedResponse>, AppError> {
+    devices::revoke(pool.inner(), &user.0.id, id).await?;
+    key_service::lock_if_no_sessions(pool.inner(), unlock_state.inner(), &user.0.id).await?;
+    Ok(Json(RevokedResponse {
+        message: "Device signed out.".into(),
+    }))
+}
+
+pub fn routes() -> Vec<Route> {
+    routes![list_devices, create_device, rename_device, revoke_device]
+}
