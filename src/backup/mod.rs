@@ -2,8 +2,9 @@
 //!
 //! - [`run`]: snapshot the database (`VACUUM INTO`), check the snapshot with
 //!   `PRAGMA integrity_check`, encrypt it into
-//!   `<backup dir>/irondrive-YYYYMMDD-HHMMSS.db.enc`, copy it to the
-//!   configured S3 bucket ([`s3`]), and keep the newest
+//!   `<backup dir>/irondrive-YYYYMMDD-HHMMSS.db.enc`, read it back (decrypt
+//!   and check again), copy it to the configured S3 bucket ([`s3`]), and
+//!   keep the newest
 //!   `IRONDRIVE_BACKUP_KEEP` in both places. Runs every
 //!   `IRONDRIVE_BACKUP_INTERVAL_HOURS` ([`schedule`]), from the admin page
 //!   and from `irondrive backup`.
@@ -288,6 +289,7 @@ async fn run_inner(
             .await
             .map_err(|e| BackupError::Failed(e.to_string()))??;
         tokio::fs::rename(&part, &dest).await?;
+        sync_dir(&config.dir).await;
         Ok::<_, BackupError>(())
     }
     .await;
@@ -296,6 +298,15 @@ async fn run_inner(
         let _ = tokio::fs::remove_file(&part).await;
     }
     result?;
+
+    // Read the new archive back before older ones are pruned or it goes
+    // off-site: an archive that can't be restored mustn't replace one that can.
+    if let Err(e) = verify_archive(&dest, config, app).await {
+        let _ = tokio::fs::remove_file(&dest).await;
+        return Err(BackupError::Failed(format!(
+            "the new backup could not be read back, so older backups were kept: {e}"
+        )));
+    }
 
     let size_bytes = tokio::fs::metadata(&dest).await?.len();
     if let Err(e) = prune(&config.dir, ARCHIVE_PREFIX, ARCHIVE_SUFFIX, config.keep).await {
@@ -311,6 +322,37 @@ async fn run_inner(
         size_bytes,
         offsite,
     })
+}
+
+/// Decrypt `archive` into a temp file next to it and run
+/// `PRAGMA integrity_check` on the result.
+async fn verify_archive(
+    archive: &Path,
+    config: &BackupConfig,
+    app: &AppConfig,
+) -> Result<(), BackupError> {
+    let plain = config
+        .dir
+        .join(format!(".verify-{}.db", uuid::Uuid::new_v4().simple()));
+    let keys = config.archive_keys(app);
+    let (src, dest) = (archive.to_path_buf(), plain.clone());
+    let decrypted = tokio::task::spawn_blocking(move || archive::decrypt_file(&src, &dest, &keys))
+        .await
+        .map_err(|e| BackupError::Failed(e.to_string()))
+        .and_then(|r| r.map_err(BackupError::from));
+    let result = match decrypted {
+        Ok(()) => integrity_check(&plain).await,
+        Err(e) => Err(e),
+    };
+    let _ = tokio::fs::remove_file(&plain).await;
+    result
+}
+
+/// Persist renames in `dir` (best effort).
+async fn sync_dir(dir: &Path) {
+    if let Ok(dir) = tokio::fs::File::open(dir).await {
+        let _ = dir.sync_all().await;
+    }
 }
 
 /// Upload a finished archive to the bucket and prune it there.
@@ -772,6 +814,31 @@ pub(crate) mod tests {
         let status = last_status(&pool).await.unwrap();
         assert!(!status.ok);
         assert!(!is_running());
+    }
+
+    #[tokio::test]
+    async fn a_damaged_archive_fails_verification() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = test_app_config(tmp.path().to_str().unwrap());
+        let pool = test_pool(&app).await;
+        let config = backup_config(tmp.path(), 7, None);
+        let _turn = RUN_LOCK.lock().await;
+        let archive = run(&pool, &app, &config).await.unwrap();
+        verify_archive(&archive.path, &config, &app).await.unwrap();
+
+        let mut raw = std::fs::read(&archive.path).unwrap();
+        let middle = raw.len() / 2;
+        raw[middle] ^= 0xFF;
+        std::fs::write(&archive.path, raw).unwrap();
+        assert!(verify_archive(&archive.path, &config, &app).await.is_err());
+        let leftovers = std::fs::read_dir(&config.dir)
+            .unwrap()
+            .filter(|e| {
+                let name = e.as_ref().unwrap().file_name();
+                name.to_string_lossy().starts_with(".verify-")
+            })
+            .count();
+        assert_eq!(leftovers, 0);
     }
 
     #[tokio::test]
