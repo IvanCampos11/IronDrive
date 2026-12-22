@@ -12,6 +12,7 @@ mod library_fs;
 mod page_routes;
 mod setup_flow;
 mod space_keys;
+mod space_trash_permissions;
 mod spaces;
 mod storage;
 mod trash_safety;
