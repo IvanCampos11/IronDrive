@@ -24,6 +24,7 @@ use crate::services::crypto_service::{
 use crate::services::entry_ids;
 use crate::services::unlock_state::UnlockState;
 use crate::utils::mime::mime_from_filename;
+use crate::utils::no_replace;
 use crate::utils::path_safety::safe_join;
 
 // ---------------------------------------------------------------------------
@@ -845,6 +846,16 @@ pub async fn delete_entry(
     Ok(())
 }
 
+/// A move that found something at the destination is a conflict, the same as
+/// the check before it.
+fn rename_error(e: std::io::Error) -> AppError {
+    if e.kind() == std::io::ErrorKind::AlreadyExists {
+        AppError::Conflict("An entry already exists at the destination path.".into())
+    } else {
+        AppError::Internal(format!("Failed to rename entry: {e}"))
+    }
+}
+
 /// Rename or move an entry within the same library.
 ///
 /// Both `old_path` and `new_path` are relative to the library root.
@@ -868,10 +879,9 @@ pub async fn rename_entry(
     let source = safe_join_async(root.clone(), old_path.to_string()).await?;
     let dest = safe_join_async(root, new_path.to_string()).await?;
 
-    // Pre-flight checks. Note: there is a small TOCTOU window between these
-    // checks and the rename below. On Linux, rename(2) atomically replaces
-    // the destination, so the worst case is an unexpected overwrite — not a
-    // security issue since both paths are validated by safe_join.
+    // Pre-flight checks for clear errors. The move itself never replaces
+    // anything (see `no_replace`), so something created at the destination
+    // after this check is a conflict, not an overwrite.
 
     // Source must exist.
     if !fs::try_exists(&source).await.unwrap_or(false) {
@@ -894,9 +904,9 @@ pub async fn rename_entry(
         })?;
     }
 
-    fs::rename(&source, &dest)
+    no_replace::rename(source, dest)
         .await
-        .map_err(|e| AppError::Internal(format!("Failed to rename entry: {e}")))?;
+        .map_err(rename_error)?;
 
     entry_ids::moved(pool, TargetKind::Library, library_id, old_path, new_path).await?;
 
@@ -1358,9 +1368,9 @@ pub async fn rename_space_entry(
         })?;
     }
 
-    fs::rename(&source, &dest)
+    no_replace::rename(source, dest)
         .await
-        .map_err(|e| AppError::Internal(format!("Failed to rename entry: {e}")))?;
+        .map_err(rename_error)?;
 
     entry_ids::moved(pool, TargetKind::Space, space_id, old_path, new_path).await?;
 

@@ -11,3 +11,4 @@ mod page_routes;
 mod setup_flow;
 mod spaces;
 mod storage;
+mod trash_safety;
