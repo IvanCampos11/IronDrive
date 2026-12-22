@@ -318,13 +318,16 @@ pub async fn empty(
     Ok(items.len())
 }
 
-/// Drop the trash records of a space that is being deleted (its directory,
-/// trash included, is removed by the caller).
-pub async fn forget_space(pool: &DbPool, space_id: &str) -> Result<(), AppError> {
-    entry_ids::forget_space(pool, space_id).await?;
+/// Drop the trash records of a space that is being purged (its directory,
+/// trash included, is removed by the caller after the transaction commits).
+pub async fn forget_space(
+    conn: &mut sqlx::SqliteConnection,
+    space_id: &str,
+) -> Result<(), AppError> {
+    entry_ids::forget_space(&mut *conn, space_id).await?;
     sqlx::query("DELETE FROM trash_items WHERE target_type = 'space' AND target_id = ?")
         .bind(space_id)
-        .execute(pool)
+        .execute(&mut *conn)
         .await?;
     Ok(())
 }

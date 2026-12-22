@@ -2,6 +2,7 @@ pub mod auth_service;
 pub mod background;
 pub mod chunk_service;
 pub mod crypto_service;
+pub mod deleted_spaces;
 pub mod entry_ids;
 pub mod fs_service;
 pub mod group_service;

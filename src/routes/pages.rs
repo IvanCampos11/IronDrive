@@ -2435,6 +2435,7 @@ pub async fn search_grantees(
 #[get("/spaces/<space_id>/settings")]
 pub async fn space_settings_page(
     pool: &State<DbPool>,
+    config: &State<AppConfig>,
     unlock_state: &State<UnlockState>,
     cookies: &CookieJar<'_>,
     admin: SessionSpaceAdmin,
@@ -2452,6 +2453,8 @@ pub async fn space_settings_page(
     let access_entries = space_service::list_access(pool.inner(), &admin.user.id, space_id)
         .await
         .unwrap_or_default();
+    let can_delete =
+        crate::services::deleted_spaces::can_delete(pool.inner(), &admin.user.id, space_id).await;
 
     let access_display: Vec<serde_json::Value> = access_entries
         .into_iter()
@@ -2485,6 +2488,8 @@ pub async fn space_settings_page(
             space_id: space_id,
             user_permission: &admin.space.user_permission,
             is_admin: true,
+            can_delete: can_delete,
+            retention_days: config.trash_retention_days,
             access_entries: access_display,
             flash_kind: flash.as_ref().map(|f| f.kind().to_string()),
             flash_msg: flash.as_ref().map(|f| f.message().to_string()),
@@ -2522,6 +2527,16 @@ pub async fn space_rename_submit(
     }
 }
 
+fn deleted_space_message(retention_days: u64) -> String {
+    if retention_days == 0 {
+        "Space moved to the trash. You can restore it from Trash.".into()
+    } else {
+        format!(
+            "Space moved to the trash. You can restore it from Trash for {retention_days} days."
+        )
+    }
+}
+
 /// POST /spaces/<space_id>/settings/delete
 #[post("/spaces/<space_id>/settings/delete", data = "<form>")]
 pub async fn space_delete_submit(
@@ -2540,18 +2555,16 @@ pub async fn space_delete_submit(
         )
     })?;
 
-    match space_service::delete_space(
-        pool.inner(),
-        config.inner(),
-        unlock_state.inner(),
-        &admin.user.id,
-        space_id,
-    )
-    .await
+    match space_service::delete_space(pool.inner(), unlock_state.inner(), &admin.user.id, space_id)
+        .await
     {
         Ok(()) => Ok(Flash::success(
             Redirect::to(uri!(spaces_page)),
-            "Space deleted.",
+            deleted_space_message(config.trash_retention_days),
+        )),
+        Err(AppError::Forbidden) => Err(Flash::error(
+            Redirect::to(format!("/spaces/{}/settings", space_id)),
+            "Only the group's owner or a manager can delete this space.",
         )),
         Err(_) => Err(Flash::error(
             Redirect::to(format!("/spaces/{}/settings", space_id)),

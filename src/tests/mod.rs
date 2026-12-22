@@ -2,6 +2,7 @@ mod api_docs;
 mod backups;
 mod chunk_retries;
 mod chunked_transfers;
+mod deleted_spaces;
 mod encryption;
 mod entry_ids;
 mod group_spaces;

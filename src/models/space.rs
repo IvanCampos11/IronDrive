@@ -183,6 +183,7 @@ impl Space {
                    bp.perm AS user_permission
             FROM spaces s
             INNER JOIN best_perm bp ON bp.space_id = s.id
+            WHERE s.deleted_at IS NULL
             ORDER BY s.name ASC",
         )
         .bind(user_id)
@@ -230,7 +231,7 @@ impl Space {
     }
 
     /// Single space with meta for a specific user. Returns `None` if the user
-    /// has no access.
+    /// has no access or the space is deleted (see `deleted_spaces`).
     pub async fn find_for_user(
         pool: &DbPool,
         user_id: &str,
@@ -290,7 +291,7 @@ impl Space {
                    (SELECT COUNT(*) FROM space_access WHERE space_id = s.id) AS grantee_count,
                    b.perm AS user_permission
             FROM spaces s, best b
-            WHERE s.id = ?2 AND b.perm != 'none'",
+            WHERE s.id = ?2 AND b.perm != 'none' AND s.deleted_at IS NULL",
         )
         .bind(user_id)
         .bind(space_id)
@@ -351,8 +352,9 @@ impl Space {
         Self::find_by_id(pool, id).await?.ok_or(AppError::NotFound)
     }
 
-    /// Delete a space. Access rows are cascade-deleted by the DB.
-    /// The caller is responsible for removing the directory from disk.
+    /// Delete a space row. Access rows are cascade-deleted by the DB.
+    /// Deleting through the app goes via `deleted_spaces` instead.
+    #[cfg(test)]
     pub async fn delete_by_id(pool: &DbPool, id: &str) -> Result<(), AppError> {
         let result = sqlx::query("DELETE FROM spaces WHERE id = ?")
             .bind(id)
@@ -533,7 +535,8 @@ impl SpaceAccess {
 
     /// Resolve a user's effective permission on a space. Checks ownership
     /// (user or group) and all access grants (direct user or group membership).
-    /// Returns the highest permission found, or `None` if no access.
+    /// Returns the highest permission found, or `None` if no access or the
+    /// space is deleted.
     pub async fn resolve_user_permission(
         pool: &DbPool,
         user_id: &str,
@@ -574,6 +577,7 @@ impl SpaceAccess {
                        ELSE 'none'
                    END AS best
             FROM perms
+            WHERE EXISTS (SELECT 1 FROM spaces WHERE id = ?2 AND deleted_at IS NULL)
             HAVING COUNT(*) > 0",
         )
         .bind(user_id)
