@@ -62,6 +62,15 @@ pub struct FsEntry {
     /// ID of the containing folder (the library or space ID for top-level entries).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
+    /// Revision for `If-Match`: changes whenever the entry changes (content,
+    /// name or folder) and, for folders, when anything inside changes.
+    /// Filled in with `id` (see `fingerprints`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub etag: Option<String>,
+    /// Plaintext SHA-256 of a file, when known for its current content.
+    /// Absent for folders and for files it hasn't been computed for yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content_sha256: Option<String>,
 }
 
 /// Result of [`upload_file`].
@@ -70,8 +79,7 @@ pub struct UploadResult {
     pub path: String,
     pub size: u64,
     pub disk_size: u64,
-    /// Plaintext SHA-256 hex digest, computed on the fly for API responses.
-    /// Empty for streaming uploads (computing it would defeat the point).
+    /// Plaintext SHA-256 hex digest, computed while the file is encrypted.
     pub checksum_sha256: String,
     pub mime_type: Option<String>,
 }
@@ -476,6 +484,8 @@ pub async fn list_directory(
             integrity,
             id: None,
             parent_id: None,
+            etag: None,
+            content_sha256: None,
         });
     }
 
@@ -653,7 +663,7 @@ pub async fn upload_file_streaming(
             .map_err(|e| AppError::Internal(format!("Failed to create parent directories: {e}")))?;
     }
 
-    stream_encrypt_chunks_to_file_with_progress(
+    let checksum_sha256 = stream_encrypt_chunks_to_file_with_progress(
         &data_key,
         chunk_paths,
         total_plaintext_bytes,
@@ -676,7 +686,7 @@ pub async fn upload_file_streaming(
         path: user_path.to_string(),
         size: total_plaintext_bytes,
         disk_size: disk_meta.len(),
-        checksum_sha256: String::new(),
+        checksum_sha256,
         mime_type: mime_from_filename(&filename),
     })
 }
@@ -707,7 +717,7 @@ pub async fn upload_space_file_streaming(
             .map_err(|e| AppError::Internal(format!("Failed to create parent directories: {e}")))?;
     }
 
-    stream_encrypt_chunks_to_file_with_progress(
+    let checksum_sha256 = stream_encrypt_chunks_to_file_with_progress(
         &data_key,
         chunk_paths,
         total_plaintext_bytes,
@@ -730,7 +740,7 @@ pub async fn upload_space_file_streaming(
         path: user_path.to_string(),
         size: total_plaintext_bytes,
         disk_size: disk_meta.len(),
-        checksum_sha256: String::new(),
+        checksum_sha256,
         mime_type: mime_from_filename(&filename),
     })
 }
@@ -983,6 +993,8 @@ pub async fn get_entry_info(
         integrity,
         id: None,
         parent_id: None,
+        etag: None,
+        content_sha256: None,
     })
 }
 
@@ -1181,6 +1193,8 @@ pub async fn list_space_directory(
             integrity,
             id: None,
             parent_id: None,
+            etag: None,
+            content_sha256: None,
         });
     }
 
@@ -1446,6 +1460,8 @@ pub async fn get_space_entry_info(
         integrity,
         id: None,
         parent_id: None,
+        etag: None,
+        content_sha256: None,
     })
 }
 

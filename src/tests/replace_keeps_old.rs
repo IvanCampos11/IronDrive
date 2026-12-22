@@ -10,7 +10,7 @@ use super::page_routes::page_test_client;
 use crate::config::AppConfig;
 use crate::db::DbPool;
 use crate::errors::AppError;
-use crate::services::fs_service::TargetKind;
+use crate::services::fs_service::{TargetKind, UploadResult};
 use crate::services::replaced_files;
 
 fn auth(token: &str) -> Header<'static> {
@@ -242,7 +242,7 @@ async fn a_failed_upload_leaves_the_file_and_no_trash_entry() {
         .fetch_one(pool)
         .await
         .unwrap();
-    let result: Result<(), AppError> = replaced_files::replacing(
+    let result: Result<UploadResult, AppError> = replaced_files::replacing(
         pool,
         config,
         TargetKind::Library,

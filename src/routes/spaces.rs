@@ -18,6 +18,7 @@ use crate::routes::library::{
 };
 use crate::services::crypto_service::MasterKey;
 use crate::services::entry_ids;
+use crate::services::fingerprints;
 use crate::services::fs_service::{self, FsEntry, TargetKind};
 use crate::services::replaced_files;
 use crate::services::space_service;
@@ -472,8 +473,9 @@ pub async fn list_files(
         check_integrity,
     )
     .await?;
-    entry_ids::attach(
+    fingerprints::describe(
         pool.inner(),
+        config.inner(),
         TargetKind::Space,
         &reader.space.space.id,
         &mut entries,
@@ -497,6 +499,7 @@ pub async fn mkdir(
 ) -> Result<Json<MkdirResponse>, AppError> {
     let space_id = &writer.space.space.id;
     let path = fs_service::create_space_directory(config.inner(), space_id, &body.path).await?;
+    fingerprints::changed(pool.inner(), TargetKind::Space, space_id, &path).await;
     let (id, _) =
         entry_ids::after_write(pool.inner(), TargetKind::Space, space_id, &path, true).await;
 
@@ -706,8 +709,9 @@ pub async fn file_info(
         check_integrity,
     )
     .await?;
-    entry_ids::attach(
+    fingerprints::describe(
         pool.inner(),
+        config.inner(),
         TargetKind::Space,
         &reader.space.space.id,
         std::slice::from_mut(&mut entry),

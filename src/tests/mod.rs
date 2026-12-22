@@ -5,6 +5,7 @@ mod chunked_transfers;
 mod deleted_spaces;
 mod encryption;
 mod entry_ids;
+mod fingerprints;
 mod group_spaces;
 mod groups;
 mod icons;

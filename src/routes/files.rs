@@ -23,6 +23,7 @@ use crate::guards::SetupComplete;
 use crate::routes::download::{stream_file, RangeHeader, StreamedDownload};
 use crate::routes::library::{DeleteResponse, InfoResponse, ListResponse, RenameResponse};
 use crate::services::entry_ids;
+use crate::services::fingerprints;
 use crate::services::trash_service;
 use crate::services::unlock_state::UnlockState;
 
@@ -37,8 +38,12 @@ pub struct MoveRequest {
     pub parent_id: Option<String>,
 }
 
-/// GET /api/v1/files/<id>?integrity=<bool>
-#[get("/api/v1/files/<id>?<integrity>")]
+/// GET /api/v1/files/<id>?integrity=<bool>&hash=<bool>
+///
+/// `hash=true` computes a file's `content_sha256` if it isn't known yet
+/// (this decrypts the whole file once).
+#[get("/api/v1/files/<id>?<integrity>&<hash>")]
+#[allow(clippy::too_many_arguments)]
 pub async fn info(
     pool: &State<DbPool>,
     config: &State<AppConfig>,
@@ -46,6 +51,7 @@ pub async fn info(
     user: SetupComplete,
     id: &str,
     integrity: Option<bool>,
+    hash: Option<bool>,
 ) -> Result<Json<InfoResponse>, AppError> {
     let at = locate(pool, unlock_state, &user.0.id, id, SpaceNeed::Read).await?;
     let mut entry = ops::info(
@@ -57,13 +63,25 @@ pub async fn info(
         integrity.unwrap_or(false),
     )
     .await?;
-    entry_ids::attach(
+    fingerprints::describe(
         pool,
+        config,
         at.kind,
         &at.target_id,
         std::slice::from_mut(&mut entry),
     )
     .await?;
+    if hash.unwrap_or(false) {
+        fingerprints::hash_now(
+            pool,
+            config,
+            unlock_state,
+            at.kind,
+            &at.target_id,
+            &mut entry,
+        )
+        .await?;
+    }
     Ok(Json(InfoResponse { entry }))
 }
 
@@ -90,7 +108,7 @@ pub async fn list(
         integrity.unwrap_or(false),
     )
     .await?;
-    entry_ids::attach(pool, at.kind, &at.target_id, &mut entries).await?;
+    fingerprints::describe(pool, config, at.kind, &at.target_id, &mut entries).await?;
     Ok(Json(ListResponse {
         path: at.path,
         entries,

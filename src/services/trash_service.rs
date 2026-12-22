@@ -17,6 +17,7 @@ use crate::config::AppConfig;
 use crate::db::DbPool;
 use crate::errors::AppError;
 use crate::services::entry_ids;
+use crate::services::fingerprints;
 use crate::services::fs_service::{self, TargetKind};
 use crate::utils::no_replace;
 
@@ -292,6 +293,7 @@ pub async fn restore(
         format!("{parent}/{name}")
     };
     tracing::info!(target_id, path = %restored, trash_id = id, "Restored from trash");
+    fingerprints::changed(pool, kind, target_id, &restored).await;
     Ok(restored)
 }
 

@@ -26,8 +26,8 @@ use crate::services::fs_service::TargetKind;
 use crate::services::rate_limit::{ClientIp, RateLimiter};
 use crate::services::unlock_state::UnlockState;
 use crate::services::{
-    auth_service, chunk_service, fs_service, group_service, key_service, library_service,
-    quota_service, replaced_files, space_service, trash_service,
+    auth_service, chunk_service, fingerprints, fs_service, group_service, key_service,
+    library_service, quota_service, replaced_files, space_service, trash_service,
 };
 
 // ---------------------------------------------------------------------------
@@ -723,10 +723,19 @@ pub async fn mkdir_submit(
     };
 
     match fs_service::create_directory(config.inner(), &lib.id, &full_path).await {
-        Ok(_) => Ok(Flash::success(
-            Redirect::to(uri!(files_page(path = Some(form.path.clone())))),
-            format!("Folder \"{}\" created.", form.name),
-        )),
+        Ok(path) => {
+            fingerprints::changed(
+                pool.inner(),
+                fs_service::TargetKind::Library,
+                &lib.id,
+                &path,
+            )
+            .await;
+            Ok(Flash::success(
+                Redirect::to(uri!(files_page(path = Some(form.path.clone())))),
+                format!("Folder \"{}\" created.", form.name),
+            ))
+        }
         Err(AppError::Conflict(msg)) => Err(Flash::error(
             Redirect::to(uri!(files_page(path = Some(form.path.clone())))),
             msg,
@@ -2050,6 +2059,13 @@ pub async fn api_mkdir(
     )
     .await?;
     fs_service::create_directory(config.inner(), &lib.id, &full).await?;
+    fingerprints::changed(
+        pool.inner(),
+        fs_service::TargetKind::Library,
+        &lib.id,
+        &full,
+    )
+    .await;
     Ok(rocket::serde::json::Json(
         serde_json::json!({ "path": full }),
     ))
@@ -2076,6 +2092,7 @@ pub async fn api_rename(
 /// POST /spaces/<space_id>/api/mkdir — XHR: create a folder in a space.
 #[post("/spaces/<space_id>/api/mkdir", data = "<body>")]
 pub async fn space_api_mkdir(
+    pool: &State<DbPool>,
     config: &State<AppConfig>,
     _csrf: CsrfXhr,
     _writer: SessionSpaceWriter,
@@ -2092,6 +2109,7 @@ pub async fn space_api_mkdir(
     )
     .await?;
     fs_service::create_space_directory(config.inner(), space_id, &full).await?;
+    fingerprints::changed(pool.inner(), fs_service::TargetKind::Space, space_id, &full).await;
     Ok(rocket::serde::json::Json(
         serde_json::json!({ "path": full }),
     ))
@@ -2761,6 +2779,7 @@ pub async fn space_revoke_access_submit(
 /// POST /spaces/<space_id>/mkdir
 #[post("/spaces/<space_id>/mkdir", data = "<form>")]
 pub async fn space_mkdir_submit(
+    pool: &State<DbPool>,
     config: &State<AppConfig>,
     cookies: &CookieJar<'_>,
     _writer: SessionSpaceWriter,
@@ -2788,10 +2807,14 @@ pub async fn space_mkdir_submit(
     };
 
     match fs_service::create_space_directory(config.inner(), space_id, &full_path).await {
-        Ok(_) => Ok(Flash::success(
-            Redirect::to(redir_url.clone()),
-            format!("Folder \"{}\" created.", form.name),
-        )),
+        Ok(path) => {
+            fingerprints::changed(pool.inner(), fs_service::TargetKind::Space, space_id, &path)
+                .await;
+            Ok(Flash::success(
+                Redirect::to(redir_url.clone()),
+                format!("Folder \"{}\" created.", form.name),
+            ))
+        }
         Err(AppError::Conflict(msg)) => Err(Flash::error(Redirect::to(redir_url.clone()), msg)),
         Err(AppError::Validation(msg)) => Err(Flash::error(Redirect::to(redir_url.clone()), msg)),
         Err(_) => Err(Flash::error(

@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::db::DbPool;
 use crate::errors::AppError;
+use crate::services::fingerprints;
 use crate::services::fs_service::{FsEntry, TargetKind};
 
 /// Normalize a user path the way listings report it: `/`-separated, with no
@@ -238,6 +239,9 @@ pub async fn moved(
     .bind(&old)
     .execute(&mut *tx)
     .await?;
+    // Both the old and the new folder changed.
+    fingerprints::bump_ancestors(&mut *tx, kind, target_id, &old).await?;
+    fingerprints::bump_ancestors(&mut *tx, kind, target_id, &new).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -278,6 +282,7 @@ pub async fn forget(
     }
     let mut tx = pool.begin().await?;
     forget_in(&mut tx, kind, target_id, &path).await?;
+    fingerprints::bump_ancestors(&mut *tx, kind, target_id, &path).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -310,7 +315,11 @@ pub async fn forget_space(
 ) -> Result<(), AppError> {
     sqlx::query("DELETE FROM entry_ids WHERE target_type = 'space' AND target_id = ?")
         .bind(space_id)
-        .execute(conn)
+        .execute(&mut *conn)
+        .await?;
+    sqlx::query("DELETE FROM root_revisions WHERE target_type = 'space' AND target_id = ?")
+        .bind(space_id)
+        .execute(&mut *conn)
         .await?;
     Ok(())
 }

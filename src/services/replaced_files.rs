@@ -20,15 +20,17 @@ use uuid::Uuid;
 use crate::config::AppConfig;
 use crate::db::DbPool;
 use crate::errors::AppError;
-use crate::services::fs_service::{self, TargetKind};
+use crate::services::fingerprints;
+use crate::services::fs_service::{self, TargetKind, UploadResult};
 use crate::services::trash_service::{self, TrashItem};
 
 /// Longest file name most filesystems accept, in bytes.
 const MAX_NAME_BYTES: usize = 255;
 
 /// Run `write` (an upload to `user_path`), keeping any file it replaces in
-/// the trash. Returns `write`'s result unchanged.
-pub async fn replacing<T, F>(
+/// the trash. Returns `write`'s result unchanged. After a successful write
+/// the file's fingerprint is recorded (see `fingerprints`).
+pub async fn replacing<F>(
     pool: &DbPool,
     config: &AppConfig,
     kind: TargetKind,
@@ -36,9 +38,9 @@ pub async fn replacing<T, F>(
     user_path: &str,
     replaced_by: Option<&str>,
     write: F,
-) -> Result<T, AppError>
+) -> Result<UploadResult, AppError>
 where
-    F: Future<Output = Result<T, AppError>>,
+    F: Future<Output = Result<UploadResult, AppError>>,
 {
     let kept = keep(pool, config, kind, target_id, user_path, replaced_by).await?;
     let result = write.await;
@@ -50,6 +52,17 @@ where
         if let Err(e) = trash_service::forget(pool, &item.id).await {
             tracing::warn!(trash_id = %item.id, error = %e, "Failed to drop unused replaced-file copy");
         }
+    }
+    if let Ok(upload) = &result {
+        fingerprints::written(
+            pool,
+            config,
+            kind,
+            target_id,
+            &upload.path,
+            &upload.checksum_sha256,
+        )
+        .await;
     }
     result
 }
