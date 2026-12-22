@@ -1,0 +1,24 @@
+{% extends "base" %}
+{# Shown once, right after a device token is made. The server keeps only its hash. #}
+{% block title %}Device token – IronDrive{% endblock %}
+
+{% block content %}
+<div class="max-w-2xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+  <div>
+    <h1 class="page-title">Sign-in token for {{ name }}</h1>
+    <p class="mt-2 text-muted">Paste it into the app where it asks for a token.</p>
+  </div>
+
+  <section class="section p-6">
+    <label for="device-token" class="field-label">Token</label>
+    <input type="text" id="device-token" class="field font-mono" value="{{ token }}" readonly autocomplete="off" spellcheck="false">
+  </section>
+
+  <div class="space-y-2 text-muted">
+    <p class="flex gap-2"><span class="ms text-warning">key</span><span><strong class="font-medium text-fg">This is the only time it's shown.</strong> Anyone with it can use your account until you sign the device out, so treat it like a password.</span></p>
+    <p class="flex gap-2"><span class="ms">info</span><span>The device is listed under Settings › Devices with when it was last used. Sign it out there if you lose it.</span></p>
+  </div>
+
+  <a href="{{ back_url }}" class="btn-filled">Done</a>
+</div>
+{% endblock %}
