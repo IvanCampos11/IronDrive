@@ -81,7 +81,7 @@ async fn writers_trash_but_only_admins_delete_for_good() {
     )
     .await;
     assert_eq!(s, Status::Forbidden, "{v}");
-    assert_eq!(v["code"], "forbidden");
+    assert_eq!(v["error"]["code"], "forbidden");
     assert_eq!(
         download(&client, &alice, &space, "a.txt").await,
         (Status::Ok, "a.txt".to_string())
