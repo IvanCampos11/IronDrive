@@ -437,32 +437,38 @@ pub async fn receive_chunk(
         .map_err(|e| AppError::Internal(format!("Failed to ensure staging directory: {e}")))?;
 
     let path = chunk_path(config, upload_id, chunk_index);
-    let mut file = match tokio::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .await
-    {
-        Ok(file) => file,
+    if tokio::fs::try_exists(&path).await.unwrap_or(false) {
+        return Err(AppError::Conflict("Chunk already uploaded.".into()));
+    }
+    // Written under a temporary name and published once synced, so a
+    // `.chunk` file is always complete: a crash or a full disk mid-write
+    // used to leave a short chunk that blocked every retry ("already
+    // uploaded") and failed the upload at the very end.
+    let tmp = path.with_extension(format!("{}.part", uuid::Uuid::new_v4().simple()));
+    let written = async {
+        let mut file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+            .await?;
+        file.write_all(data).await?;
+        file.flush().await?;
+        file.sync_data().await
+    }
+    .await;
+    if let Err(e) = written {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(AppError::Internal(format!("Failed to write chunk: {e}")));
+    }
+    let published = publish_chunk(&tmp, &path).await;
+    let _ = tokio::fs::remove_file(&tmp).await;
+    match published {
+        Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             return Err(AppError::Conflict("Chunk already uploaded.".into()))
         }
-        Err(e) => {
-            return Err(AppError::Internal(format!(
-                "Failed to create chunk file: {e}"
-            )))
-        }
-    };
-
-    file.write_all(data)
-        .await
-        .map_err(|e| AppError::Internal(format!("Failed to write chunk: {e}")))?;
-    file.flush()
-        .await
-        .map_err(|e| AppError::Internal(format!("Failed to flush chunk: {e}")))?;
-    file.sync_data()
-        .await
-        .map_err(|e| AppError::Internal(format!("Failed to sync chunk to disk: {e}")))?;
+        Err(e) => return Err(AppError::Internal(format!("Failed to store chunk: {e}"))),
+    }
 
     let received_chunks = count_uploaded_chunks(config, upload_id).await?;
     sqlx::query("UPDATE chunked_uploads SET received_chunks = ? WHERE id = ?")
@@ -477,6 +483,21 @@ pub async fn receive_chunk(
         received_chunks,
         total_chunks,
     })
+}
+
+/// Give a fully written chunk its final name without replacing one that
+/// arrived meanwhile (a hard link fails if the name is taken). Falls back to a
+/// checked rename where hard links aren't available.
+async fn publish_chunk(tmp: &std::path::Path, path: &std::path::Path) -> std::io::Result<()> {
+    match tokio::fs::hard_link(tmp, path).await {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) if tokio::fs::try_exists(path).await.unwrap_or(false) => Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "chunk exists",
+        )),
+        Err(_) => tokio::fs::rename(tmp, path).await,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -535,7 +556,11 @@ pub async fn complete_upload(
     // Streaming encrypt: reads each chunk file, encrypts segment-by-segment,
     // and writes the STREAM format. RAM stays bounded to one chunk.
     // The tracker lets the client poll progress (`upload_progress::snapshot`).
-    let tracker = upload_progress::start(upload_id, user_id, total_bytes);
+    let Some(tracker) = upload_progress::start(upload_id, user_id, total_bytes) else {
+        return Err(AppError::Conflict(
+            "This upload is already being completed.".into(),
+        ));
+    };
     let upload = if target_type == "space" {
         fs_service::upload_space_file_streaming(
             config,
@@ -697,6 +722,10 @@ pub async fn cleanup_expired_uploads(pool: &DbPool, config: &AppConfig) -> Resul
 
     let mut cleaned = 0u64;
     for (upload_id,) in &rows {
+        // Expired while its `complete` is still encrypting: leave it be.
+        if upload_progress::is_active(upload_id) {
+            continue;
+        }
         let dir = staging_dir(config, upload_id);
         if tokio::fs::try_exists(&dir).await.unwrap_or(false) {
             let _ = tokio::fs::remove_dir_all(&dir).await;

@@ -50,19 +50,30 @@ impl Drop for Tracker {
     }
 }
 
-pub fn start(upload_id: &str, user_id: &str, total: u64) -> Tracker {
-    PROGRESS.insert(
-        upload_id.to_string(),
-        Entry {
-            user_id: user_id.to_string(),
-            done: 0,
-            total,
-            started: Instant::now(),
-        },
-    );
-    Tracker {
-        upload_id: upload_id.to_string(),
+/// Start tracking an upload's encryption. `None` if it is already being
+/// encrypted (a second `complete` for the same upload, e.g. a client retrying
+/// after a proxy timeout), so the two can't race each other.
+pub fn start(upload_id: &str, user_id: &str, total: u64) -> Option<Tracker> {
+    match PROGRESS.entry(upload_id.to_string()) {
+        dashmap::Entry::Occupied(_) => None,
+        dashmap::Entry::Vacant(slot) => {
+            slot.insert(Entry {
+                user_id: user_id.to_string(),
+                done: 0,
+                total,
+                started: Instant::now(),
+            });
+            Some(Tracker {
+                upload_id: upload_id.to_string(),
+            })
+        }
     }
+}
+
+/// Whether this upload is being encrypted right now (cleanup must leave its
+/// chunks alone, even if the session expired meanwhile).
+pub fn is_active(upload_id: &str) -> bool {
+    PROGRESS.contains_key(upload_id)
 }
 
 /// Current progress, or `None` if this upload isn't being encrypted right now
@@ -100,7 +111,7 @@ mod tests {
 
     #[test]
     fn tracks_progress_for_the_owner_only_and_cleans_up() {
-        let t = start("up-progress-1", "alice", 100);
+        let t = start("up-progress-1", "alice", 100).unwrap();
         t.add(30);
         t.add(30);
         let s = snapshot("up-progress-1", "alice").unwrap();
@@ -110,6 +121,16 @@ mod tests {
         assert_eq!(snapshot("up-progress-1", "alice").unwrap().done, 100);
         drop(t);
         assert!(snapshot("up-progress-1", "alice").is_none());
+    }
+
+    #[test]
+    fn one_upload_is_encrypted_once_at_a_time() {
+        let t = start("up-progress-2", "alice", 10).unwrap();
+        assert!(is_active("up-progress-2"));
+        assert!(start("up-progress-2", "alice", 10).is_none());
+        drop(t);
+        assert!(!is_active("up-progress-2"));
+        assert!(start("up-progress-2", "alice", 10).is_some());
     }
 
     #[test]
