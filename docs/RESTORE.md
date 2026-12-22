@@ -119,6 +119,23 @@ To roll back an upgrade: stop the server, replace `irondrive.db` with the
 pre-upgrade file (delete `irondrive.db-wal` and `irondrive.db-shm`), and
 start the previous image tag.
 
+### When the database and the files don't match
+
+At startup IronDrive compares the libraries and spaces in the database with
+the folders in `data/libraries` and `data/spaces`, and refuses to start when:
+
+- the database has none but the data folder holds some (usually the database
+  volume isn't mounted, or `IRONDRIVE_DB_DIR` is wrong), or
+- the database has some but none of their folders exist (usually the data
+  volume isn't mounted, or `IRONDRIVE_DATA_DIR` is wrong).
+
+Starting anyway would create a new master key and new accounts next to the
+old files, and its scheduled backups would push the real database's backups
+out of retention. Fix the mount and start again. If the mismatch is intended
+(for example a database restored from before any library existed), set
+`IRONDRIVE_SKIP_DATA_CHECK=true` for that start. A few missing folders don't
+stop startup; each one is logged as an error.
+
 ## Restoring from scratch
 
 1. **Get the pieces:** the newest database archive (or export), the secret
