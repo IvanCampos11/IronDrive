@@ -240,8 +240,8 @@ pub async fn moved(
     .execute(&mut *tx)
     .await?;
     // Both the old and the new folder changed.
-    fingerprints::bump_ancestors(&mut *tx, kind, target_id, &old).await?;
-    fingerprints::bump_ancestors(&mut *tx, kind, target_id, &new).await?;
+    fingerprints::bump_ancestors(&mut tx, kind, target_id, &old).await?;
+    fingerprints::bump_ancestors(&mut tx, kind, target_id, &new).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -282,7 +282,7 @@ pub async fn forget(
     }
     let mut tx = pool.begin().await?;
     forget_in(&mut tx, kind, target_id, &path).await?;
-    fingerprints::bump_ancestors(&mut *tx, kind, target_id, &path).await?;
+    fingerprints::bump_ancestors(&mut tx, kind, target_id, &path).await?;
     tx.commit().await?;
     Ok(())
 }
