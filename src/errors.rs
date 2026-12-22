@@ -49,6 +49,10 @@ pub enum AppError {
     #[error("incorrect passphrase")]
     BadPassphrase,
 
+    /// `If-Match` / `If-None-Match` didn't hold: the entry changed (412).
+    #[error("precondition failed")]
+    PreconditionFailed(Box<PreconditionDetails>),
+
     /// Request body larger than the endpoint accepts.
     #[error("payload too large: {0}")]
     PayloadTooLarge(String),
@@ -61,6 +65,28 @@ pub enum AppError {
 
     #[error(transparent)]
     Io(#[from] std::io::Error),
+}
+
+/// `details` of a `precondition_failed` error.
+#[derive(Debug, Default, Clone, Serialize)]
+pub struct PreconditionDetails {
+    /// The entry's etag now; `None` if nothing is there any more.
+    pub current_etag: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_id: Option<String>,
+    /// Where a rejected upload was kept instead of being dropped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conflict_copy: Option<ConflictCopy>,
+}
+
+/// A rejected upload, saved under another name next to the original.
+#[derive(Debug, Clone, Serialize)]
+pub struct ConflictCopy {
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub etag: Option<String>,
 }
 
 /// `{"error": {"code", "message", "details"}}`, shared by `AppError` and the
@@ -161,6 +187,7 @@ pub fn code_for_status(status: Status) -> &'static str {
         403 => "forbidden",
         404 => "not_found",
         409 => "conflict",
+        412 => "precondition_failed",
         413 => "payload_too_large",
         423 => "locked",
         429 => "rate_limited",
@@ -185,6 +212,7 @@ impl AppError {
             AppError::Validation(_) => Status::UnprocessableEntity,
             AppError::BadRequest(_) => Status::BadRequest,
             AppError::BadPassphrase => Status::Forbidden,
+            AppError::PreconditionFailed(_) => Status::PreconditionFailed,
             AppError::PayloadTooLarge(_) => Status::PayloadTooLarge,
             AppError::Internal(_) => Status::InternalServerError,
             AppError::Sqlx(_) => Status::InternalServerError,
@@ -208,6 +236,7 @@ impl AppError {
             AppError::Validation(_) => "validation",
             AppError::BadRequest(_) => "invalid_request",
             AppError::BadPassphrase => "bad_passphrase",
+            AppError::PreconditionFailed(_) => "precondition_failed",
             AppError::PayloadTooLarge(_) => "payload_too_large",
             AppError::Internal(_) | AppError::Sqlx(_) | AppError::Io(_) => "internal",
         }
@@ -221,6 +250,7 @@ impl AppError {
                 "needed": needed,
                 "available": available,
             })),
+            AppError::PreconditionFailed(d) => serde_json::to_value(d).ok(),
             _ => None,
         }
     }
@@ -251,6 +281,13 @@ impl AppError {
             }
             AppError::Validation(msg) | AppError::BadRequest(msg) => msg.clone(),
             AppError::BadPassphrase => "Incorrect password.".into(),
+            AppError::PreconditionFailed(d) => match &d.conflict_copy {
+                Some(copy) => format!(
+                    "The file changed since you last saw it. Your upload was kept as \"{}\".",
+                    copy.path
+                ),
+                None => "This changed since you last saw it. Reload and try again.".into(),
+            },
             AppError::PayloadTooLarge(msg) => msg.clone(),
 
             AppError::Internal(_) | AppError::Sqlx(_) | AppError::Io(_) => {
@@ -312,6 +349,7 @@ mod tests {
             AppError::Validation("bad name".into()),
             AppError::BadRequest("not json".into()),
             AppError::BadPassphrase,
+            AppError::PreconditionFailed(Box::default()),
             AppError::PayloadTooLarge("too big".into()),
             AppError::Internal("secret detail".into()),
             AppError::Sqlx(sqlx::Error::RowNotFound),
@@ -340,6 +378,7 @@ mod tests {
             (422, "validation"),
             (400, "invalid_request"),
             (403, "bad_passphrase"),
+            (412, "precondition_failed"),
             (413, "payload_too_large"),
             (500, "internal"),
             (500, "internal"),

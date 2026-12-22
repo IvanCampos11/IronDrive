@@ -21,6 +21,7 @@ use crate::guards::space_guard::{SessionSpaceAdmin, SessionSpaceReader, SessionS
 use crate::models::group::Group;
 use crate::models::library::PersonalLibrary;
 use crate::models::user::User;
+use crate::services::conditions::Precondition;
 use crate::services::crypto_service::MasterKey;
 use crate::services::fs_service::TargetKind;
 use crate::services::rate_limit::{ClientIp, RateLimiter};
@@ -1232,6 +1233,7 @@ pub async fn chunked_complete_upload(
         "library",
         &body.upload_id,
         body.verify.unwrap_or(false),
+        &Precondition::none(),
     )
     .await?;
 
@@ -3231,6 +3233,7 @@ pub async fn space_chunked_complete_upload(
         "space",
         &body.upload_id,
         body.verify.unwrap_or(false),
+        &Precondition::none(),
     )
     .await?;
 

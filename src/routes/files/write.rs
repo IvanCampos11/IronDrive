@@ -12,9 +12,11 @@ use super::ops;
 use crate::config::AppConfig;
 use crate::db::DbPool;
 use crate::errors::AppError;
+use crate::guards::conditions_guard::WriteConditions;
 use crate::guards::space_guard::SpaceNeed;
 use crate::guards::SetupComplete;
 use crate::routes::library::{InfoResponse, UploadResponse};
+use crate::services::conditions::Precondition;
 use crate::services::fs_service;
 use crate::services::unlock_state::UnlockState;
 use crate::services::{entry_ids, fingerprints, quota_service, replaced_files};
@@ -79,6 +81,7 @@ pub async fn upload(
     config: &State<AppConfig>,
     unlock_state: &State<UnlockState>,
     user: SetupComplete,
+    cond: WriteConditions,
     id: &str,
     name: String,
     verify: Option<bool>,
@@ -96,6 +99,7 @@ pub async fn upload(
         &path,
         bytes,
         verify.unwrap_or(false),
+        &cond.0,
     )
     .await
     .map(Json)
@@ -106,11 +110,13 @@ pub async fn upload(
 /// Replace the content of file `<id>` with the raw body. The ID stays the
 /// same; the old content is kept in the trash.
 #[put("/api/v1/files/<id>/content?<verify>", data = "<data>")]
+#[allow(clippy::too_many_arguments)]
 pub async fn replace_content(
     pool: &State<DbPool>,
     config: &State<AppConfig>,
     unlock_state: &State<UnlockState>,
     user: SetupComplete,
+    cond: WriteConditions,
     id: &str,
     verify: Option<bool>,
     data: Data<'_>,
@@ -130,6 +136,7 @@ pub async fn replace_content(
         &path,
         bytes,
         verify.unwrap_or(false),
+        &cond.0,
     )
     .await
     .map(Json)
@@ -163,6 +170,7 @@ async fn write_file(
     path: &str,
     bytes: Vec<u8>,
     verify: bool,
+    cond: &Precondition,
 ) -> Result<UploadResponse, AppError> {
     quota_service::ensure_room(
         pool,
@@ -174,14 +182,18 @@ async fn write_file(
         None,
     )
     .await?;
-    let result = replaced_files::replacing(
+    let (kind, target_id) = (at.kind, at.target_id.as_str());
+    let result = replaced_files::replacing_if(
         pool,
         config,
-        at.kind,
-        &at.target_id,
+        kind,
+        target_id,
         path,
         Some(user_id),
-        ops::upload(config, unlock, at.kind, &at.target_id, path, bytes, verify),
+        cond,
+        move |to: String| async move {
+            ops::upload(config, unlock, kind, target_id, &to, bytes, verify).await
+        },
     )
     .await?;
     let (id, parent_id) =
@@ -194,6 +206,7 @@ async fn write_file(
         mime_type: result.mime_type,
         id,
         parent_id,
+        etag: result.etag,
         message: "File uploaded successfully.".into(),
     })
 }

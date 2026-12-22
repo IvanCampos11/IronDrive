@@ -79,6 +79,7 @@ Status codes follow these rules:
 | `invalid_request` | 400 | The request couldn't be parsed: malformed JSON, missing or mistyped fields, bad query string. | |
 | `unauthorized` | 401 | No session, or the session expired; or wrong username/password at login. | |
 | `bad_passphrase` | 403 | A password or passphrase in the request body is wrong (unlock, password change, reset code). | |
+| `precondition_failed` | 412 | `If-Match` / `If-None-Match` didn't hold: the entry changed since you saw it. See [Conditional writes](#conditional-writes). | `current_etag`, `current_id`?, `conflict_copy`? |
 | `forbidden` | 403 | Signed in, but not allowed to do this. | |
 | `registration_closed` | 403 | Registration is disabled on this server. | |
 | `not_found` | 404 | The resource doesn't exist or isn't visible to you. | |
@@ -93,6 +94,34 @@ Status codes follow these rules:
 
 Statuses Rocket raises for which there's no specific code use `client_error`
 (4xx) or `internal` (5xx).
+
+## Conditional writes
+
+Uploads, renames, moves and deletes of files and folders accept the
+standard `If-Match` and `If-None-Match` headers with the `etag` values from
+listings, `info` and write responses (quoted or not; `W/` is ignored), so two
+clients can't overwrite each other's changes:
+
+- `If-Match: "<etag>"`: only if the entry is still at that etag. `If-Match: *`:
+  only if something is there.
+- `If-None-Match: *`: only if nothing is there yet (create, never replace).
+
+The check and the write happen together: two writes to the same path that
+both send the old etag can't both succeed. Without these headers writes are
+unconditional, as before.
+
+When the condition fails the answer is `412 precondition_failed` with
+`details.current_etag` (`null` if the entry is gone) and `current_id`.
+For an **upload**, the content is never thrown away and never replaces the
+file: it is saved next to it as `name (conflict YYYY-MM-DD HH.MM).ext` (with a
+number added if that is taken), and `details.conflict_copy` has its `path`,
+`id` and `etag`. The client can keep it, rename it, or delete it. This also
+applies to the last step of a chunked upload, which uses up the session.
+Renames, moves and deletes have no copy; reload and retry.
+
+Upload and rename responses include the entry's new `etag` for the next
+write. Folder etags change when anything inside them changes, so
+`If-Match` on a folder delete or move fails if its contents changed.
 
 ## Health
 
@@ -276,10 +305,11 @@ Raw file bytes as the body (any content type). Overwrites an existing file.
 `verify=true` decrypts the stored file once and checks it before answering.
 Limited to 50 MiB (or the server's upload limit if lower); use chunked upload
 above that.
+Takes `If-Match` / `If-None-Match` ([Conditional writes](#conditional-writes)).
 `200`: `{"path", "size", "disk_size", "checksum_sha256", "mime_type", "id",
-"parent_id", "message"}`. `checksum_sha256` is the SHA-256 of the uploaded
-content (also for chunked uploads). Errors: `payload_too_large`,
-`quota_exceeded`, `validation`.
+"parent_id", "etag", "message"}`. `checksum_sha256` is the SHA-256 of the
+uploaded content (also for chunked uploads). Errors: `payload_too_large`,
+`quota_exceeded`, `validation`, `precondition_failed`.
 
 ### `GET /api/v1/library/download?<path>`
 
@@ -292,13 +322,14 @@ A folder (or the whole library for `path=""`) as a streamed ZIP.
 ### `DELETE /api/v1/library/delete?<path>&<permanent>`
 
 Moves the file or folder to the trash, or deletes it for good with
-`permanent=true`. `200`: `{"message", "trash_id"?}`.
+`permanent=true`. Takes `If-Match`. `200`: `{"message", "trash_id"?}`.
 
 ### `POST /api/v1/library/rename`
 
-Body: `{"old_path", "new_path"}`. Renames or moves. `200`:
-`{"old_path", "new_path", "id"?, "message"}` (`id` once the entry has one).
-Errors: `conflict`, `not_found`.
+Body: `{"old_path", "new_path"}`. Renames or moves. Takes `If-Match` (for
+the entry at `old_path`). `200`: `{"old_path", "new_path", "id"?, "etag",
+"message"}` (`id` once the entry has one). Errors: `conflict`, `not_found`,
+`precondition_failed`.
 
 ### `GET /api/v1/library/info?<path>&<integrity>`
 
@@ -331,16 +362,16 @@ Streams a file; `Range` is supported. `invalid_request` if the ID is a folder.
 
 ### `DELETE /api/v1/files/<id>?<permanent>`
 
-Like `library/delete`. `200`: `{"message", "trash_id"?}`. The library root can't
-be deleted (`validation`).
+Like `library/delete`, including `If-Match`. `200`: `{"message", "trash_id"?}`.
+The root can't be deleted (`validation`).
 
 ### `POST /api/v1/files/<id>/rename`
 
 Body: `{"name"?, "parent_id"?}`. `name` is the new name (no slashes);
 `parent_id` is the ID of the destination folder. Either one, or both, to
 rename, move, or both. The destination must be in the same library or space.
-`200`: `{"old_path", "new_path", "id", "message"}`. Errors: `validation`,
-`conflict`, `not_found`.
+Takes `If-Match`. `200`: `{"old_path", "new_path", "id", "etag", "message"}`.
+Errors: `validation`, `conflict`, `not_found`, `precondition_failed`.
 
 ### `POST /api/v1/files/<id>/folders`
 
@@ -353,13 +384,15 @@ new folder's `FsEntry`. Errors: `conflict` (something of that name exists),
 Raw file bytes as the body. Writes a file called `name` into folder `<id>`;
 an existing file of that name is replaced (the old one is kept in the trash).
 `200`: same body as `library/upload`, with the file's `id` and `parent_id`.
-Limits and errors as for `library/upload`.
+Limits, errors and conditions as for `library/upload`; send
+`If-None-Match: *` to never replace an existing file.
 
 ### `PUT /api/v1/files/<id>/content?<verify>`
 
 Raw file bytes as the body. Replaces the content of file `<id>`; the ID stays
-the same and the old content is kept in the trash. `200`: same body as
-`library/upload`. `invalid_request` if `<id>` is a folder.
+the same and the old content is kept in the trash. Send `If-Match` with the
+etag your edit is based on. `200`: same body as `library/upload`.
+`invalid_request` if `<id>` is a folder.
 
 ### `GET /api/v1/library/usage?<path>`
 
@@ -378,6 +411,7 @@ the same and the old content is kept in the trash. `200`: same body as
    shorter). `200`: `{"upload_id", "chunk_index", "received_chunks",
    "total_chunks", "message"}`. Errors: `payload_too_large`, `not_found`.
 3. `POST /api/v1/library/chunked/complete` with `{"upload_id", "verify"?}`.
+   Takes `If-Match` / `If-None-Match` like a direct upload.
    `200`: same body as a direct upload.
 
 ### `POST /api/v1/library/chunked/init`

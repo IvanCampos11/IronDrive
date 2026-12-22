@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::AppConfig;
 use crate::db::DbPool;
 use crate::errors::AppError;
+use crate::guards::conditions_guard::WriteConditions;
 use crate::guards::SetupComplete;
 use crate::models::library::PersonalLibrary;
 use crate::routes::download::{stream_file, RangeHeader, StreamedDownload};
@@ -17,7 +18,7 @@ use crate::services::entry_ids;
 use crate::services::fingerprints;
 use crate::services::fs_service::{self, FsEntry, TargetKind};
 use crate::services::unlock_state::UnlockState;
-use crate::services::{chunk_service, quota_service, replaced_files, trash_service};
+use crate::services::{chunk_service, conditions, quota_service, replaced_files, trash_service};
 use crate::utils::format_bytes;
 
 // Request and response types.
@@ -49,6 +50,9 @@ pub struct RenameResponse {
     /// ID of the entry, unchanged by the rename.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
+    /// The entry's etag after the rename.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub etag: Option<String>,
     pub message: String,
 }
 
@@ -81,6 +85,9 @@ pub struct UploadResponse {
     pub id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
+    /// The file's etag after the upload, for the next `If-Match`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub etag: Option<String>,
     pub message: String,
 }
 
@@ -351,11 +358,13 @@ pub async fn mkdir(
 /// to write the file (relative to library root, including filename).
 /// `verify` enables write-verify (read-back after write); defaults to `false`.
 #[post("/api/v1/library/upload?<path>&<verify>", data = "<data>")]
+#[allow(clippy::too_many_arguments)]
 pub async fn upload(
     pool: &State<DbPool>,
     config: &State<AppConfig>,
     unlock_state: &State<UnlockState>,
     user: SetupComplete,
+    cond: WriteConditions,
     path: String,
     verify: Option<bool>,
     data: Data<'_>,
@@ -391,21 +400,26 @@ pub async fn upload(
     )
     .await?;
 
-    let result = replaced_files::replacing(
+    let lib_id = lib.id.as_str();
+    let result = replaced_files::replacing_if(
         pool.inner(),
         config.inner(),
         TargetKind::Library,
-        &lib.id,
+        lib_id,
         &path,
         Some(&user.0.id),
-        fs_service::upload_file_owned(
-            config.inner(),
-            unlock_state.inner(),
-            &lib.id,
-            &path,
-            bytes,
-            write_verify,
-        ),
+        &cond.0,
+        move |to: String| async move {
+            fs_service::upload_file_owned(
+                config.inner(),
+                unlock_state.inner(),
+                lib_id,
+                &to,
+                bytes,
+                write_verify,
+            )
+            .await
+        },
     )
     .await?;
 
@@ -426,6 +440,7 @@ pub async fn upload(
         mime_type: result.mime_type,
         id,
         parent_id,
+        etag: result.etag,
         message: "File uploaded successfully.".into(),
     }))
 }
@@ -464,27 +479,28 @@ pub async fn delete(
     pool: &State<DbPool>,
     config: &State<AppConfig>,
     user: SetupComplete,
+    cond: WriteConditions,
     path: String,
     permanent: Option<bool>,
 ) -> Result<Json<DeleteResponse>, AppError> {
     let lib = require_library(pool.inner(), &user.0.id).await?;
+    let (pool, config) = (pool.inner(), config.inner());
+    let kind = TargetKind::Library;
 
     if permanent.unwrap_or(false) {
-        fs_service::delete_entry(pool.inner(), config.inner(), &lib.id, &path).await?;
+        conditions::guarded(pool, config, kind, &lib.id, &path, &cond.0, async {
+            fs_service::delete_entry(pool, config, &lib.id, &path).await
+        })
+        .await?;
         return Ok(Json(DeleteResponse {
             message: "Entry deleted permanently.".into(),
             trash_id: None,
         }));
     }
 
-    let item = trash_service::move_to_trash(
-        pool.inner(),
-        config.inner(),
-        TargetKind::Library,
-        &lib.id,
-        &path,
-        Some(&user.0.id),
-    )
+    let item = conditions::guarded(pool, config, kind, &lib.id, &path, &cond.0, async {
+        trash_service::move_to_trash(pool, config, kind, &lib.id, &path, Some(&user.0.id)).await
+    })
     .await?;
     Ok(Json(DeleteResponse {
         message: "Moved to trash.".into(),
@@ -500,26 +516,36 @@ pub async fn rename(
     pool: &State<DbPool>,
     config: &State<AppConfig>,
     user: SetupComplete,
+    cond: WriteConditions,
     body: Json<RenameRequest>,
 ) -> Result<Json<RenameResponse>, AppError> {
     let lib = require_library(pool.inner(), &user.0.id).await?;
+    let (pool, config) = (pool.inner(), config.inner());
+    let kind = TargetKind::Library;
 
-    let result = fs_service::rename_entry(
-        pool.inner(),
-        config.inner(),
+    let result = conditions::guarded(
+        pool,
+        config,
+        kind,
         &lib.id,
         &body.old_path,
-        &body.new_path,
+        &cond.0,
+        fs_service::rename_entry(pool, config, &lib.id, &body.old_path, &body.new_path),
     )
     .await?;
 
-    let id =
-        entry_ids::recorded(pool.inner(), TargetKind::Library, &lib.id, &result.new_path).await;
+    let id = entry_ids::recorded(pool, kind, &lib.id, &result.new_path).await;
+    let etag = fingerprints::current(pool, config, kind, &lib.id, &result.new_path)
+        .await
+        .ok()
+        .flatten()
+        .map(|(_, etag)| etag);
 
     Ok(Json(RenameResponse {
         old_path: result.old_path,
         new_path: result.new_path,
         id,
+        etag,
         message: "Entry renamed successfully.".into(),
     }))
 }
@@ -685,6 +711,7 @@ pub async fn chunked_complete_upload(
     config: &State<AppConfig>,
     unlock_state: &State<UnlockState>,
     user: SetupComplete,
+    cond: WriteConditions,
     body: Json<CompleteChunkUploadRequest>,
 ) -> Result<Json<UploadResponse>, AppError> {
     let lib = require_library(pool.inner(), &user.0.id).await?;
@@ -699,6 +726,7 @@ pub async fn chunked_complete_upload(
         "library",
         &body.upload_id,
         write_verify,
+        &cond.0,
     )
     .await?;
 
@@ -719,6 +747,7 @@ pub async fn chunked_complete_upload(
         mime_type: result.mime_type,
         id,
         parent_id,
+        etag: result.etag,
         message: "Chunked upload completed successfully.".into(),
     }))
 }

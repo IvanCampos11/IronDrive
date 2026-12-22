@@ -18,14 +18,15 @@ use serde::Deserialize;
 use crate::config::AppConfig;
 use crate::db::DbPool;
 use crate::errors::AppError;
+use crate::guards::conditions_guard::WriteConditions;
 use crate::guards::space_guard::SpaceNeed;
 use crate::guards::SetupComplete;
 use crate::routes::download::{stream_file, RangeHeader, StreamedDownload};
 use crate::routes::library::{DeleteResponse, InfoResponse, ListResponse, RenameResponse};
 use crate::services::entry_ids;
 use crate::services::fingerprints;
-use crate::services::trash_service;
 use crate::services::unlock_state::UnlockState;
+use crate::services::{conditions, trash_service};
 
 use access::{locate, locate_folder, valid_name};
 
@@ -148,6 +149,7 @@ pub async fn delete(
     config: &State<AppConfig>,
     unlock_state: &State<UnlockState>,
     user: SetupComplete,
+    cond: WriteConditions,
     id: &str,
     permanent: Option<bool>,
 ) -> Result<Json<DeleteResponse>, AppError> {
@@ -161,19 +163,38 @@ pub async fn delete(
         if !at.may_delete_permanently() {
             return Err(AppError::Forbidden);
         }
-        ops::delete(pool, config, at.kind, &at.target_id, &at.path).await?;
+        let delete = ops::delete(pool, config, at.kind, &at.target_id, &at.path);
+        conditions::guarded(
+            pool,
+            config,
+            at.kind,
+            &at.target_id,
+            &at.path,
+            &cond.0,
+            delete,
+        )
+        .await?;
         return Ok(Json(DeleteResponse {
             message: "Entry deleted permanently.".into(),
             trash_id: None,
         }));
     }
-    let item = trash_service::move_to_trash(
+    let trash = trash_service::move_to_trash(
         pool.inner(),
         config.inner(),
         at.kind,
         &at.target_id,
         &at.path,
         Some(&user.0.id),
+    );
+    let item = conditions::guarded(
+        pool,
+        config,
+        at.kind,
+        &at.target_id,
+        &at.path,
+        &cond.0,
+        trash,
     )
     .await?;
     Ok(Json(DeleteResponse {
@@ -186,11 +207,13 @@ pub async fn delete(
 ///
 /// Rename and/or move an entry. The ID stays the same.
 #[post("/api/v1/files/<id>/rename", format = "json", data = "<body>")]
+#[allow(clippy::too_many_arguments)]
 pub async fn rename(
     pool: &State<DbPool>,
     config: &State<AppConfig>,
     unlock_state: &State<UnlockState>,
     user: SetupComplete,
+    cond: WriteConditions,
     id: &str,
     body: Json<MoveRequest>,
 ) -> Result<Json<RenameResponse>, AppError> {
@@ -227,11 +250,27 @@ pub async fn rename(
         }
     };
 
-    let result = ops::rename(pool, config, at.kind, &at.target_id, &at.path, &new_path).await?;
+    let rename = ops::rename(pool, config, at.kind, &at.target_id, &at.path, &new_path);
+    let result = conditions::guarded(
+        pool,
+        config,
+        at.kind,
+        &at.target_id,
+        &at.path,
+        &cond.0,
+        rename,
+    )
+    .await?;
+    let etag = fingerprints::current(pool, config, at.kind, &at.target_id, &result.new_path)
+        .await
+        .ok()
+        .flatten()
+        .map(|(_, etag)| etag);
     Ok(Json(RenameResponse {
         old_path: result.old_path,
         new_path: result.new_path,
         id: Some(id.to_string()),
+        etag,
         message: "Entry renamed successfully.".into(),
     }))
 }
