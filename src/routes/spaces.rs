@@ -125,6 +125,8 @@ pub struct MkdirRequest {
 #[derive(Serialize)]
 pub struct MkdirResponse {
     pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub message: String,
 }
 
@@ -138,6 +140,8 @@ pub struct RenameRequest {
 pub struct RenameResponse {
     pub old_path: String,
     pub new_path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub message: String,
 }
 
@@ -163,6 +167,10 @@ pub struct UploadResponse {
     pub disk_size: u64,
     pub checksum_sha256: String,
     pub mime_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
     pub message: String,
 }
 
@@ -481,17 +489,20 @@ pub async fn list_files(
 /// POST /api/v1/spaces/<_id>/files/mkdir
 #[post("/api/v1/spaces/<_id>/files/mkdir", format = "json", data = "<body>")]
 pub async fn mkdir(
+    pool: &State<DbPool>,
     config: &State<AppConfig>,
     _id: &str,
     writer: SpaceWriter,
     body: Json<MkdirRequest>,
 ) -> Result<Json<MkdirResponse>, AppError> {
-    let path =
-        fs_service::create_space_directory(config.inner(), &writer.space.space.id, &body.path)
-            .await?;
+    let space_id = &writer.space.space.id;
+    let path = fs_service::create_space_directory(config.inner(), space_id, &body.path).await?;
+    let (id, _) =
+        entry_ids::after_write(pool.inner(), TargetKind::Space, space_id, &path, true).await;
 
     Ok(Json(MkdirResponse {
         path,
+        id,
         message: "Directory created successfully.".into(),
     }))
 }
@@ -556,6 +567,14 @@ pub async fn upload(
         ),
     )
     .await?;
+    let (id, parent_id) = entry_ids::after_write(
+        pool.inner(),
+        TargetKind::Space,
+        space_id,
+        &result.path,
+        false,
+    )
+    .await;
 
     Ok(Json(UploadResponse {
         path: result.path,
@@ -563,6 +582,8 @@ pub async fn upload(
         disk_size: result.disk_size,
         checksum_sha256: result.checksum_sha256,
         mime_type: result.mime_type,
+        id,
+        parent_id,
         message: "File uploaded successfully.".into(),
     }))
 }
@@ -647,10 +668,18 @@ pub async fn rename_file(
         &body.new_path,
     )
     .await?;
+    let id = entry_ids::recorded(
+        pool.inner(),
+        TargetKind::Space,
+        &writer.space.space.id,
+        &result.new_path,
+    )
+    .await;
 
     Ok(Json(RenameResponse {
         old_path: result.old_path,
         new_path: result.new_path,
+        id,
         message: "Entry renamed successfully.".into(),
     }))
 }
@@ -728,6 +757,9 @@ pub async fn chunked_init_upload(
     writer: SpaceWriter,
     body: Json<InitChunkUploadRequest>,
 ) -> Result<Json<InitChunkUploadResponse>, AppError> {
+    let target_path = body
+        .target_path(pool.inner(), TargetKind::Space, &writer.space.space.id)
+        .await?;
     let result = chunk_service::init_upload(
         pool.inner(),
         config.inner(),
@@ -735,7 +767,7 @@ pub async fn chunked_init_upload(
             user_id: writer.user.id.clone(),
             target_id: writer.space.space.id.clone(),
             target_type: "space".to_string(),
-            target_path: body.path.clone(),
+            target_path,
             total_chunks: body.total_chunks,
             total_bytes: body.total_bytes,
             checksum_sha256: body.checksum_sha256.clone(),
@@ -825,6 +857,14 @@ pub async fn chunked_complete_upload(
         body.verify.unwrap_or(false),
     )
     .await?;
+    let (id, parent_id) = entry_ids::after_write(
+        pool.inner(),
+        TargetKind::Space,
+        &writer.space.space.id,
+        &result.path,
+        false,
+    )
+    .await;
 
     Ok(Json(UploadResponse {
         path: result.path,
@@ -832,6 +872,8 @@ pub async fn chunked_complete_upload(
         disk_size: result.disk_size,
         checksum_sha256: result.checksum_sha256,
         mime_type: result.mime_type,
+        id,
+        parent_id,
         message: "Chunked upload completed successfully.".into(),
     }))
 }

@@ -29,6 +29,9 @@ pub struct MkdirRequest {
 #[derive(Serialize)]
 pub struct MkdirResponse {
     pub path: String,
+    /// ID of the folder (see `entry_ids`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub message: String,
 }
 
@@ -42,6 +45,9 @@ pub struct RenameRequest {
 pub struct RenameResponse {
     pub old_path: String,
     pub new_path: String,
+    /// ID of the entry, unchanged by the rename.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub message: String,
 }
 
@@ -69,6 +75,11 @@ pub struct UploadResponse {
     /// empty for chunked uploads.
     pub checksum_sha256: String,
     pub mime_type: Option<String>,
+    /// ID of the file and of its folder (see `entry_ids`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
     pub message: String,
 }
 
@@ -87,11 +98,59 @@ pub struct UsageResponse {
 
 #[derive(Deserialize)]
 pub struct InitChunkUploadRequest {
+    /// Where to write the file. Instead of a path, send `id` to replace an
+    /// existing file, or `parent_id` and `name` for a file in that folder.
+    #[serde(default)]
     pub path: String,
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
     pub total_chunks: u32,
     pub total_bytes: u64,
     /// Advisory only — format-validated but not enforced server-side.
     pub checksum_sha256: Option<String>,
+}
+
+impl InitChunkUploadRequest {
+    /// Path of the file this upload writes, from `path`, `id`, or `parent_id`
+    /// and `name`. IDs are looked up in this library or space only.
+    pub async fn target_path(
+        &self,
+        pool: &DbPool,
+        kind: TargetKind,
+        target_id: &str,
+    ) -> Result<String, AppError> {
+        match (self.id.as_deref(), self.parent_id.as_deref()) {
+            (Some(_), Some(_)) => Err(AppError::Validation(
+                "Send either id or parent_id, not both.".into(),
+            )),
+            (Some(id), None) => {
+                let (path, is_dir) = entry_ids::resolve(pool, kind, target_id, id).await?;
+                if is_dir {
+                    return Err(AppError::BadRequest("Not a file.".into()));
+                }
+                Ok(path)
+            }
+            (None, Some(parent_id)) => {
+                let (dir, is_dir) = entry_ids::resolve(pool, kind, target_id, parent_id).await?;
+                if !is_dir {
+                    return Err(AppError::Validation("Destination is not a folder.".into()));
+                }
+                let name = crate::routes::files::access::valid_name(
+                    self.name.as_deref().unwrap_or_default(),
+                )?;
+                Ok(if dir.is_empty() {
+                    name
+                } else {
+                    format!("{dir}/{name}")
+                })
+            }
+            (None, None) => Ok(self.path.clone()),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -266,9 +325,12 @@ pub async fn mkdir(
     let lib = require_library(pool.inner(), &user.0.id).await?;
 
     let path = fs_service::create_directory(config.inner(), &lib.id, &body.path).await?;
+    let (id, _) =
+        entry_ids::after_write(pool.inner(), TargetKind::Library, &lib.id, &path, true).await;
 
     Ok(Json(MkdirResponse {
         path,
+        id,
         message: "Directory created successfully.".into(),
     }))
 }
@@ -338,12 +400,23 @@ pub async fn upload(
     )
     .await?;
 
+    let (id, parent_id) = entry_ids::after_write(
+        pool.inner(),
+        TargetKind::Library,
+        &lib.id,
+        &result.path,
+        false,
+    )
+    .await;
+
     Ok(Json(UploadResponse {
         path: result.path,
         size: result.size,
         disk_size: result.disk_size,
         checksum_sha256: result.checksum_sha256,
         mime_type: result.mime_type,
+        id,
+        parent_id,
         message: "File uploaded successfully.".into(),
     }))
 }
@@ -431,9 +504,13 @@ pub async fn rename(
     )
     .await?;
 
+    let id =
+        entry_ids::recorded(pool.inner(), TargetKind::Library, &lib.id, &result.new_path).await;
+
     Ok(Json(RenameResponse {
         old_path: result.old_path,
         new_path: result.new_path,
+        id,
         message: "Entry renamed successfully.".into(),
     }))
 }
@@ -508,6 +585,9 @@ pub async fn chunked_init_upload(
     body: Json<InitChunkUploadRequest>,
 ) -> Result<Json<InitChunkUploadResponse>, AppError> {
     let lib = require_library(pool.inner(), &user.0.id).await?;
+    let target_path = body
+        .target_path(pool.inner(), TargetKind::Library, &lib.id)
+        .await?;
 
     let result = chunk_service::init_upload(
         pool.inner(),
@@ -516,7 +596,7 @@ pub async fn chunked_init_upload(
             user_id: user.0.id.clone(),
             target_id: lib.id,
             target_type: "library".to_string(),
-            target_path: body.path.clone(),
+            target_path,
             total_chunks: body.total_chunks,
             total_bytes: body.total_bytes,
             checksum_sha256: body.checksum_sha256.clone(),
@@ -612,12 +692,23 @@ pub async fn chunked_complete_upload(
     )
     .await?;
 
+    let (id, parent_id) = entry_ids::after_write(
+        pool.inner(),
+        TargetKind::Library,
+        &lib.id,
+        &result.path,
+        false,
+    )
+    .await;
+
     Ok(Json(UploadResponse {
         path: result.path,
         size: result.size,
         disk_size: result.disk_size,
         checksum_sha256: result.checksum_sha256,
         mime_type: result.mime_type,
+        id,
+        parent_id,
         message: "Chunked upload completed successfully.".into(),
     }))
 }
