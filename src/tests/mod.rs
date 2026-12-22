@@ -9,5 +9,6 @@ mod integrity;
 mod library_fs;
 mod page_routes;
 mod setup_flow;
+mod space_keys;
 mod spaces;
 mod storage;

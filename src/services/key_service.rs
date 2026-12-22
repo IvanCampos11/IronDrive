@@ -444,6 +444,11 @@ pub async fn users_with_access(pool: &DbPool, space_id: &str) -> Result<Vec<Stri
 /// Bring a space's envelopes in line with who can access it: new members get
 /// one (sealed now if the key is loaded, otherwise pending) and people who
 /// lost access lose theirs. Non-`members` spaces have none.
+///
+/// The envelopes are the only stored copy of a `members` space key, so the
+/// last sealed ones are never dropped: if nobody who still has access holds
+/// a sealed envelope, former members keep theirs (they had the key already)
+/// and the space can be opened again once someone with access is sealed in.
 pub async fn sync_space_envelopes(
     pool: &DbPool,
     unlock: &UnlockState,
@@ -465,20 +470,8 @@ pub async fn sync_space_envelopes(
     }
 
     let members = users_with_access(pool, space_id).await?;
-    let existing: Vec<(String,)> =
-        sqlx::query_as("SELECT user_id FROM space_key_envelopes WHERE space_id = ?")
-            .bind(space_id)
-            .fetch_all(pool)
-            .await?;
-    for (user_id,) in &existing {
-        if !members.contains(user_id) {
-            sqlx::query("DELETE FROM space_key_envelopes WHERE space_id = ? AND user_id = ?")
-                .bind(space_id)
-                .bind(user_id)
-                .execute(pool)
-                .await?;
-        }
-    }
+    // Add and seal first, so a new member can take over the key before anyone
+    // else's envelope is removed.
     for user_id in &members {
         sqlx::query(
             "INSERT OR IGNORE INTO space_key_envelopes (space_id, user_id, sealed_key)
@@ -490,6 +483,31 @@ pub async fn sync_space_envelopes(
         .await?;
     }
     fulfil_pending(pool, unlock, space_id).await?;
+
+    let existing: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT user_id, sealed_key IS NOT NULL FROM space_key_envelopes WHERE space_id = ?",
+    )
+    .bind(space_id)
+    .fetch_all(pool)
+    .await?;
+    let a_member_holds_key = existing
+        .iter()
+        .any(|(user_id, sealed)| *sealed != 0 && members.contains(user_id));
+    for (user_id, sealed) in &existing {
+        if members.contains(user_id) {
+            continue;
+        }
+        if *sealed != 0 && !a_member_holds_key {
+            tracing::warn!(space_id = %space_id, user_id = %user_id,
+                "Keeping a former member's key envelope: no current member holds this space's key");
+            continue;
+        }
+        sqlx::query("DELETE FROM space_key_envelopes WHERE space_id = ? AND user_id = ?")
+            .bind(space_id)
+            .bind(user_id)
+            .execute(pool)
+            .await?;
+    }
     Ok(())
 }
 
@@ -687,7 +705,15 @@ pub async fn set_space_protection(
     }
     let key = unlock.get_space_key(space_id).ok_or(AppError::Locked)?;
     let (blob, salt) = space_key_material(master, new_mode, password, &key).await?;
+    // `members` keeps no key in the spaces row, so the envelopes are written in
+    // the same transaction: the key is never stored only in memory.
+    let sealed = if new_mode == SPACE_MEMBERS {
+        seal_for_members(pool, space_id, &key).await?
+    } else {
+        Vec::new()
+    };
 
+    let mut tx = pool.begin().await?;
     sqlx::query(
         "UPDATE spaces SET encryption_mode = ?, encrypted_data_key = ?, salt = ?,
                 verify_blob = NULL, recovery_blob = NULL
@@ -697,8 +723,20 @@ pub async fn set_space_protection(
     .bind(&blob)
     .bind(&salt)
     .bind(space_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    for (user_id, sealed_key) in &sealed {
+        sqlx::query(
+            "INSERT INTO space_key_envelopes (space_id, user_id, sealed_key) VALUES (?, ?, ?)
+             ON CONFLICT (space_id, user_id) DO UPDATE SET sealed_key = excluded.sealed_key",
+        )
+        .bind(space_id)
+        .bind(user_id)
+        .bind(sealed_key)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
 
     unlock.clear_space_unlocks(space_id);
     if new_mode == SPACE_PASSWORD {
@@ -708,6 +746,27 @@ pub async fn set_space_protection(
     tracing::info!(space_id = %space_id, from = %space.encryption_mode, to = %new_mode,
         "Space protection changed");
     Ok(())
+}
+
+/// The space key sealed to everyone with access who has a key pair. Refuses
+/// if that's nobody: the key would have nowhere to live.
+async fn seal_for_members(
+    pool: &DbPool,
+    space_id: &str,
+    key: &DataKey,
+) -> Result<Vec<(String, Vec<u8>)>, AppError> {
+    let mut sealed = Vec::new();
+    for user_id in users_with_access(pool, space_id).await? {
+        if let Some(keys) = find_user_keys(pool, &user_id).await? {
+            sealed.push((user_id, key_crypto::seal(&keys.public_key, key.as_bytes())?));
+        }
+    }
+    if sealed.is_empty() {
+        return Err(AppError::Conflict(
+            "Nobody with access to this space has encryption keys yet.".into(),
+        ));
+    }
+    Ok(sealed)
 }
 
 // ---------------------------------------------------------------------------

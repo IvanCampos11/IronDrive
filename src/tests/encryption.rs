@@ -7,11 +7,11 @@ use rocket::serde::json::serde_json::{self, json, Value};
 
 use super::page_routes::page_test_client;
 
-fn pw(name: &str) -> String {
+pub(super) fn pw(name: &str) -> String {
     format!("{name}-login-password-123")
 }
 
-async fn call(
+pub(super) async fn call(
     client: &Client,
     method: &str,
     url: &str,
@@ -37,7 +37,7 @@ async fn call(
     (status, serde_json::from_str(&text).unwrap_or(Value::Null))
 }
 
-async fn login(client: &Client, name: &str, password: &str) -> String {
+pub(super) async fn login(client: &Client, name: &str, password: &str) -> String {
     let (s, v) = call(
         client,
         "POST",
@@ -51,7 +51,7 @@ async fn login(client: &Client, name: &str, password: &str) -> String {
 }
 
 /// Register, sign in and set up with the given setup body. Returns a token.
-async fn user(client: &Client, name: &str, setup: Value) -> String {
+pub(super) async fn user(client: &Client, name: &str, setup: Value) -> String {
     let (s, v) = call(
         client,
         "POST",
@@ -74,11 +74,17 @@ async fn user(client: &Client, name: &str, setup: Value) -> String {
     token
 }
 
-fn pure(name: &str) -> Value {
+pub(super) fn pure(name: &str) -> Value {
     json!({ "tier": "pure_user", "password_mode": "single", "password": pw(name) })
 }
 
-async fn upload(client: &Client, token: &str, base: &str, path: &str, body: &str) -> Status {
+pub(super) async fn upload(
+    client: &Client,
+    token: &str,
+    base: &str,
+    path: &str,
+    body: &str,
+) -> Status {
     client
         .post(format!("{base}/upload?path={path}"))
         .header(Header::new("Authorization", format!("Bearer {token}")))
@@ -88,7 +94,12 @@ async fn upload(client: &Client, token: &str, base: &str, path: &str, body: &str
         .status()
 }
 
-async fn download(client: &Client, token: &str, base: &str, path: &str) -> (Status, String) {
+pub(super) async fn download(
+    client: &Client,
+    token: &str,
+    base: &str,
+    path: &str,
+) -> (Status, String) {
     let r = client
         .get(format!("{base}/download?path={path}"))
         .header(Header::new("Authorization", format!("Bearer {token}")))
@@ -98,13 +109,13 @@ async fn download(client: &Client, token: &str, base: &str, path: &str) -> (Stat
     (s, r.into_string().await.unwrap_or_default())
 }
 
-async fn create_space(client: &Client, token: &str, body: Value) -> String {
+pub(super) async fn create_space(client: &Client, token: &str, body: Value) -> String {
     let (s, v) = call(client, "POST", "/api/v1/spaces", Some(token), Some(body)).await;
     assert_eq!(s, Status::Ok, "create space: {v}");
     v["id"].as_str().unwrap().to_string()
 }
 
-async fn grant(client: &Client, token: &str, space: &str, username: &str) {
+pub(super) async fn grant(client: &Client, token: &str, space: &str, username: &str) {
     let (s, v) = call(
         client,
         "POST",
@@ -116,12 +127,12 @@ async fn grant(client: &Client, token: &str, space: &str, username: &str) {
     assert_eq!(s, Status::Ok, "grant {username}: {v}");
 }
 
-async fn lock(client: &Client, token: &str) {
+pub(super) async fn lock(client: &Client, token: &str) {
     let (s, _) = call(client, "POST", "/api/v1/auth/lock", Some(token), None).await;
     assert_eq!(s, Status::Ok);
 }
 
-async fn unlock(client: &Client, token: &str, password: &str) -> Status {
+pub(super) async fn unlock(client: &Client, token: &str, password: &str) -> Status {
     call(
         client,
         "POST",
@@ -141,7 +152,7 @@ async fn encryption(client: &Client, token: &str) -> Value {
 
 const LIB: &str = "/api/v1/library";
 
-fn space_base(id: &str) -> String {
+pub(super) fn space_base(id: &str) -> String {
     format!("/api/v1/spaces/{id}/files")
 }
 
