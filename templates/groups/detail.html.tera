@@ -10,7 +10,7 @@
   <button type="button" class="icon-btn sm:hidden" data-dialog-open="edit-group-dialog" aria-label="Edit group"><span class="ms">edit</span></button>
   {% endif %}
   {% if is_owner %}
-  <form method="post" action="/groups/{{ group.id }}/delete" data-confirm="“{{ group.name }}” and all of its memberships will be deleted. Spaces shared with it lose that access." data-confirm-title="Delete group?" data-confirm-label="Delete" data-confirm-danger>
+  <form method="post" action="/groups/{{ group.id }}/delete" data-confirm="“{{ group.name }}” and all of its memberships will be deleted. Spaces shared with it lose that access; spaces it owns become yours." data-confirm-title="Delete group?" data-confirm-label="Delete" data-confirm-danger>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <button type="submit" class="icon-btn" aria-label="Delete group" title="Delete group"><span class="ms">delete</span></button>
   </form>

@@ -190,12 +190,15 @@ pub async fn delete_group(
     id: &str,
 ) -> Result<Json<MessageResponse>, AppError> {
     let spaces = key_service::spaces_of_group(pool.inner(), id).await?;
-    group_service::delete_group(pool.inner(), &user.0.id, id).await?;
+    let moved = group_service::delete_group(pool.inner(), &user.0.id, id).await?;
     key_service::resync_spaces(pool.inner(), unlock_state.inner(), &spaces).await;
 
-    Ok(Json(MessageResponse {
-        message: "Group deleted successfully.".into(),
-    }))
+    let message = match moved {
+        0 => "Group deleted successfully.".to_string(),
+        1 => "Group deleted. The space it owned is now yours.".to_string(),
+        n => format!("Group deleted. The {n} spaces it owned are now yours."),
+    };
+    Ok(Json(MessageResponse { message }))
 }
 
 /// GET /api/v1/groups/<id>/members — List group members.

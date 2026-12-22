@@ -1662,9 +1662,13 @@ pub async fn group_delete_submit(
         key_service::resync_spaces(pool.inner(), unlock_state.inner(), &spaces).await;
     }
     match result {
-        Ok(_) => Ok(Flash::success(
+        Ok(0) => Ok(Flash::success(
             Redirect::to(uri!(groups_page)),
             "Group deleted.",
+        )),
+        Ok(_) => Ok(Flash::success(
+            Redirect::to(uri!(groups_page)),
+            "Group deleted. The spaces it owned are now yours.",
         )),
         Err(AppError::Forbidden) => Err(Flash::error(
             Redirect::to(uri!(groups_page)),
