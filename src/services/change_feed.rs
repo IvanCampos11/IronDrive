@@ -52,7 +52,7 @@ pub enum FeedItem {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         locked: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
-        entry: Option<FsEntry>,
+        entry: Option<Box<FsEntry>>,
     },
     SpaceAdded {
         space_id: String,
@@ -297,7 +297,7 @@ async fn entry_items(
         id,
         deleted: false,
         locked: false,
-        entry: Some(entry),
+        entry: Some(Box::new(entry)),
     });
     Ok(())
 }
