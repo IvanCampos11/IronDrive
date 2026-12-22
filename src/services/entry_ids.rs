@@ -15,8 +15,8 @@ use uuid::Uuid;
 
 use crate::db::DbPool;
 use crate::errors::AppError;
-use crate::services::fingerprints;
 use crate::services::fs_service::{FsEntry, TargetKind};
+use crate::services::{changes, fingerprints};
 
 /// Normalize a user path the way listings report it: `/`-separated, with no
 /// leading or trailing slash.
@@ -115,46 +115,57 @@ pub async fn ensure_many(
     }
     let mut tx = pool.begin().await?;
     for (path, is_dir) in entries {
-        let existing: Option<(String, bool)> = sqlx::query_as(
-            "SELECT id, is_dir FROM entry_ids WHERE target_type = ? AND target_id = ? AND path = ?",
-        )
-        .bind(kind.as_str())
-        .bind(target_id)
-        .bind(path)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let id = match existing {
-            Some((id, was_dir)) if was_dir == *is_dir => id,
-            other => {
-                if other.is_some() {
-                    sqlx::query(
-                        "DELETE FROM entry_ids WHERE target_type = ? AND target_id = ? AND path = ?",
-                    )
-                    .bind(kind.as_str())
-                    .bind(target_id)
-                    .bind(path)
-                    .execute(&mut *tx)
-                    .await?;
-                }
-                let id = Uuid::new_v4().to_string();
-                sqlx::query(
-                    "INSERT INTO entry_ids (id, target_type, target_id, path, is_dir)
-                     VALUES (?, ?, ?, ?, ?)",
-                )
-                .bind(&id)
-                .bind(kind.as_str())
-                .bind(target_id)
-                .bind(path)
-                .bind(*is_dir)
-                .execute(&mut *tx)
-                .await?;
-                id
-            }
-        };
+        let (id, _) = ensure_in(&mut tx, kind, target_id, path, *is_dir).await?;
         out.insert(path.clone(), id);
     }
     tx.commit().await?;
     Ok(out)
+}
+
+/// ID of the entry at the normalized, non-empty `path` on an open
+/// connection, and whether it was just created.
+pub(crate) async fn ensure_in(
+    conn: &mut sqlx::SqliteConnection,
+    kind: TargetKind,
+    target_id: &str,
+    path: &str,
+    is_dir: bool,
+) -> Result<(String, bool), AppError> {
+    let existing: Option<(String, bool)> = sqlx::query_as(
+        "SELECT id, is_dir FROM entry_ids WHERE target_type = ? AND target_id = ? AND path = ?",
+    )
+    .bind(kind.as_str())
+    .bind(target_id)
+    .bind(path)
+    .fetch_optional(&mut *conn)
+    .await?;
+    match existing {
+        Some((id, was_dir)) if was_dir == is_dir => return Ok((id, false)),
+        Some(_) => {
+            sqlx::query(
+                "DELETE FROM entry_ids WHERE target_type = ? AND target_id = ? AND path = ?",
+            )
+            .bind(kind.as_str())
+            .bind(target_id)
+            .bind(path)
+            .execute(&mut *conn)
+            .await?;
+        }
+        None => {}
+    }
+    let id = Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO entry_ids (id, target_type, target_id, path, is_dir)
+         VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(kind.as_str())
+    .bind(target_id)
+    .bind(path)
+    .bind(is_dir)
+    .execute(&mut *conn)
+    .await?;
+    Ok((id, true))
 }
 
 /// Fill in `id` and `parent_id` on API entries. `dir` is the folder the
@@ -200,12 +211,14 @@ fn below(dir: &str) -> (String, String) {
 }
 
 /// An entry (and everything below it) was renamed or moved: keep its IDs.
+/// `is_dir` is what is at `new_path` now.
 pub async fn moved(
     pool: &DbPool,
     kind: TargetKind,
     target_id: &str,
     old_path: &str,
     new_path: &str,
+    is_dir: bool,
 ) -> Result<(), AppError> {
     let old = normalize(old_path);
     let new = normalize(new_path);
@@ -242,7 +255,9 @@ pub async fn moved(
     // Both the old and the new folder changed.
     fingerprints::bump_ancestors(&mut tx, kind, target_id, &old).await?;
     fingerprints::bump_ancestors(&mut tx, kind, target_id, &new).await?;
+    changes::touched(&mut tx, kind, target_id, &new, is_dir).await?;
     tx.commit().await?;
+    changes::wake();
     Ok(())
 }
 
@@ -281,9 +296,23 @@ pub async fn forget(
         return Ok(());
     }
     let mut tx = pool.begin().await?;
+    let id: Option<String> = sqlx::query_scalar(
+        "SELECT id FROM entry_ids WHERE target_type = ? AND target_id = ? AND path = ?",
+    )
+    .bind(kind.as_str())
+    .bind(target_id)
+    .bind(&path)
+    .fetch_optional(&mut *tx)
+    .await?;
     forget_in(&mut tx, kind, target_id, &path).await?;
     fingerprints::bump_ancestors(&mut tx, kind, target_id, &path).await?;
+    // An entry without an ID was never seen through the API, so no client
+    // needs to hear about it. Entries below a folder go with it.
+    if let Some(id) = id {
+        changes::record(&mut tx, kind, target_id, &id, changes::DELETED).await?;
+    }
     tx.commit().await?;
+    changes::wake();
     Ok(())
 }
 

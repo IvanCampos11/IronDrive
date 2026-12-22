@@ -1,5 +1,7 @@
 pub mod auth_service;
 pub mod background;
+pub mod change_feed;
+pub mod changes;
 pub mod chunk_service;
 pub mod conditions;
 pub mod crypto_service;

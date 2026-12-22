@@ -340,7 +340,7 @@ pub async fn mkdir(
     let lib = require_library(pool.inner(), &user.0.id).await?;
 
     let path = fs_service::create_directory(config.inner(), &lib.id, &body.path).await?;
-    fingerprints::changed(pool.inner(), TargetKind::Library, &lib.id, &path).await;
+    fingerprints::changed(pool.inner(), TargetKind::Library, &lib.id, &path, true).await;
     let (id, _) =
         entry_ids::after_write(pool.inner(), TargetKind::Library, &lib.id, &path, true).await;
 

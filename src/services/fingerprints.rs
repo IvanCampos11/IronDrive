@@ -28,10 +28,10 @@ use sha2::{Digest, Sha256};
 use crate::config::AppConfig;
 use crate::db::DbPool;
 use crate::errors::AppError;
-use crate::services::crypto_service;
 use crate::services::entry_ids::{self, normalize, parent_of};
 use crate::services::fs_service::{self, FsEntry, TargetKind};
 use crate::services::unlock_state::UnlockState;
+use crate::services::{changes, crypto_service};
 
 /// `size:mtime_ns:inode` of a file or folder on disk.
 pub fn stamp_of(meta: &std::fs::Metadata) -> String {
@@ -239,17 +239,24 @@ pub(crate) async fn bump_ancestors(
     Ok(())
 }
 
-/// [`bump_ancestors`] on its own connection, for writes that don't go
-/// through `entry_ids` (creating a folder, restoring from the trash). The
-/// change has already happened, so a failure is logged, not returned.
-pub async fn changed(pool: &DbPool, kind: TargetKind, target_id: &str, path: &str) {
+/// [`bump_ancestors`] and a change-feed row for writes that don't go
+/// through `entry_ids` (writing a file, creating a folder, restoring from
+/// the trash). `is_dir` is what is at `path` now. The change has already
+/// happened, so a failure is logged, not returned.
+pub async fn changed(pool: &DbPool, kind: TargetKind, target_id: &str, path: &str, is_dir: bool) {
     let result = async {
-        let mut conn = pool.acquire().await?;
-        bump_ancestors(&mut conn, kind, target_id, path).await
+        let mut tx = pool.begin().await?;
+        bump_ancestors(&mut tx, kind, target_id, path).await?;
+        changes::touched(&mut tx, kind, target_id, path, is_dir).await?;
+        tx.commit().await?;
+        Ok::<_, AppError>(())
     }
     .await;
-    if let Err(e) = result {
-        tracing::warn!(target_id, path, error = %e, "Could not update folder revisions");
+    match result {
+        Ok(()) => changes::wake(),
+        Err(e) => {
+            tracing::warn!(target_id, path, error = %e, "Could not record a change to an entry")
+        }
     }
 }
 
@@ -282,7 +289,7 @@ pub async fn written(
     if let Err(e) = result {
         tracing::warn!(target_id, path = %path, error = %e, "Could not record the file's fingerprint");
     }
-    changed(pool, kind, target_id, &path).await;
+    changed(pool, kind, target_id, &path, false).await;
 }
 
 /// Compute the plaintext SHA-256 of the file `entry` (decrypting it once),

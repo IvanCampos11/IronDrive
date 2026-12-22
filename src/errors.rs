@@ -53,6 +53,11 @@ pub enum AppError {
     #[error("precondition failed")]
     PreconditionFailed(Box<PreconditionDetails>),
 
+    /// A change-feed cursor that can't be continued (too old, or from before
+    /// a restore): list everything again and take a new cursor (410).
+    #[error("cursor expired")]
+    CursorExpired,
+
     /// Request body larger than the endpoint accepts.
     #[error("payload too large: {0}")]
     PayloadTooLarge(String),
@@ -213,6 +218,7 @@ impl AppError {
             AppError::BadRequest(_) => Status::BadRequest,
             AppError::BadPassphrase => Status::Forbidden,
             AppError::PreconditionFailed(_) => Status::PreconditionFailed,
+            AppError::CursorExpired => Status::Gone,
             AppError::PayloadTooLarge(_) => Status::PayloadTooLarge,
             AppError::Internal(_) => Status::InternalServerError,
             AppError::Sqlx(_) => Status::InternalServerError,
@@ -237,6 +243,7 @@ impl AppError {
             AppError::BadRequest(_) => "invalid_request",
             AppError::BadPassphrase => "bad_passphrase",
             AppError::PreconditionFailed(_) => "precondition_failed",
+            AppError::CursorExpired => "cursor_expired",
             AppError::PayloadTooLarge(_) => "payload_too_large",
             AppError::Internal(_) | AppError::Sqlx(_) | AppError::Io(_) => "internal",
         }
@@ -288,6 +295,10 @@ impl AppError {
                 ),
                 None => "This changed since you last saw it. Reload and try again.".into(),
             },
+            AppError::CursorExpired => {
+                "This cursor can't be continued. List everything again and start from a new cursor."
+                    .into()
+            }
             AppError::PayloadTooLarge(msg) => msg.clone(),
 
             AppError::Internal(_) | AppError::Sqlx(_) | AppError::Io(_) => {

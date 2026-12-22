@@ -84,6 +84,7 @@ Status codes follow these rules:
 | `registration_closed` | 403 | Registration is disabled on this server. | |
 | `not_found` | 404 | The resource doesn't exist or isn't visible to you. | |
 | `conflict` | 409 | The request conflicts with existing data (name taken, already a member...). | |
+| `cursor_expired` | 410 | A change-feed cursor can't be continued (too old, or from before a server restore). List everything again and take a new cursor. See [Change feed](#change-feed). | |
 | `payload_too_large` | 413 | The body is larger than the route accepts. Use chunked upload for large files. | |
 | `validation` | 422 | The request was understood but a value is not acceptable (bad name, password too short, unknown tier...). | |
 | `recovery_not_available` | 422 | Recovery isn't possible for this account's encryption tier. | |
@@ -493,6 +494,77 @@ Admin only. Events for any library or space. `200`: `{"events": [...]}`.
 
 Admin only. Verifies every file of a library or space now.
 `200`: `{"files_scanned", "failures_found", ..., "message"}`.
+
+## Change feed
+
+For sync clients: what changed in your library and in every space you can
+see, by entry ID, since a cursor. It covers every change made through
+IronDrive (API and web UI): uploads, new folders, renames, moves, deletes,
+moves to and restores from the trash. Changes made directly on the server's
+disk aren't seen.
+
+1. Call `GET /api/v1/changes` without a cursor and keep the `cursor`.
+2. Then list what you want to sync (`GET /api/v1/files/<id>/list`, starting
+   from the library ID and each space ID).
+3. From then on call `GET /api/v1/changes?cursor=<cursor>` and apply the
+   items, then keep the new `cursor`. While `has_more` is `true`, ask again
+   right away.
+
+Taking the cursor before listing means nothing that changes during the
+listing is missed; it shows up in the feed (possibly as something you
+already have, which is harmless).
+
+Each changed entry appears **once per page, as it is now**, not once per
+change. Items are oldest change first; within a page an item can name a
+`parent_id` that only appears later in the same page, so apply a whole page
+before giving up on an unknown parent. Item types:
+
+- `entry`: `target_type` (`library` or `space`), `target_id`, `id`, and
+  - `deleted: false` with `entry`: the same object as in a listing (`id`,
+    `parent_id`, `name`, `path`, `is_dir`, `size`, `modified`, `etag`,
+    `content_sha256`...). New, changed, renamed and moved entries all look
+    like this; compare `parent_id` and `name` with what you have.
+  - `deleted: true`: gone (deleted or moved to the trash). A deleted folder
+    takes everything below it; the entries inside aren't listed. Restoring
+    from the trash gives entries new IDs.
+  - `locked: true` (no `entry`): changed in a space whose key you haven't
+    opened. Unlock the space and fetch it (`GET /api/v1/files/<id>`).
+- `space_added` (`space_id`, `name`): you can now see this space. List it.
+- `space_removed` (`space_id`): you can no longer see it (access removed,
+  space deleted). Its changes stop appearing.
+
+Folder etags change when anything inside them changes, but the feed only
+reports the entries that changed themselves, not every folder above them.
+Paths of entries inside a moved folder change too; follow `parent_id`
+rather than storing paths. A client that relies on a folder's etag (for
+`If-Match` on a folder) can refresh it with `GET /api/v1/files/<id>`.
+
+Changes are kept for 30 days. An older cursor, or one from before the server
+was restored from a backup, gets `410 cursor_expired`: list everything again
+and start from a new cursor.
+
+### `GET /api/v1/changes?<cursor>&<limit>&<wait>`
+
+`limit`: entries per page (default 500, at most 1000). `wait`: seconds (at
+most 30) to hold the request when nothing has changed yet; it returns as
+soon as something does. Without a cursor `limit` and `wait` are ignored.
+
+```json
+{
+  "cursor": "c1.1234.9f2c0a7d41be03e6",
+  "has_more": false,
+  "items": [
+    {"type": "entry", "target_type": "library", "target_id": "…", "id": "…",
+     "deleted": false, "entry": {"id": "…", "parent_id": "…", "name": "notes.txt",
+     "path": "docs/notes.txt", "is_dir": false, "size": 120, "etag": "…", "…": "…"}},
+    {"type": "entry", "target_type": "space", "target_id": "…", "id": "…", "deleted": true},
+    {"type": "space_added", "space_id": "…", "name": "Team files"}
+  ]
+}
+```
+
+Cursors are opaque; don't parse them. A malformed one is `400
+invalid_request`.
 
 ## Groups
 

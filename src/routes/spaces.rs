@@ -504,7 +504,7 @@ pub async fn mkdir(
 ) -> Result<Json<MkdirResponse>, AppError> {
     let space_id = &writer.space.space.id;
     let path = fs_service::create_space_directory(config.inner(), space_id, &body.path).await?;
-    fingerprints::changed(pool.inner(), TargetKind::Space, space_id, &path).await;
+    fingerprints::changed(pool.inner(), TargetKind::Space, space_id, &path, true).await;
     let (id, _) =
         entry_ids::after_write(pool.inner(), TargetKind::Space, space_id, &path, true).await;
 
