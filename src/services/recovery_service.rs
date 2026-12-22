@@ -246,6 +246,7 @@ pub async fn redeem_reset_code(
         .bind(&user.id)
         .execute(&mut *tx)
         .await?;
+    crate::services::devices::revoke_all_in(&mut tx, &user.id).await?;
     tx.commit().await?;
 
     key_service::lock_user(pool, unlock, &user.id).await?;

@@ -337,7 +337,8 @@ pub async fn lock_user(pool: &DbPool, unlock: &UnlockState, user_id: &str) -> Re
 }
 
 /// Lock the account if it has no live sessions left (after a logout, or when
-/// sessions expire).
+/// sessions expire). A device token used recently counts as a live session
+/// (see `devices::recently_used`).
 pub async fn lock_if_no_sessions(
     pool: &DbPool,
     unlock: &UnlockState,
@@ -349,7 +350,7 @@ pub async fn lock_if_no_sessions(
     .bind(user_id)
     .fetch_one(pool)
     .await?;
-    if live == 0 {
+    if live == 0 && !crate::services::devices::recently_used(pool, user_id).await? {
         lock_user(pool, unlock, user_id).await?;
     }
     Ok(())

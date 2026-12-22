@@ -27,6 +27,16 @@ missing. Route headings use the same path syntax as the code, e.g.
 2. Send it on every other request as `Authorization: Bearer <token>`.
 3. `POST /api/v1/auth/logout` ends the session.
 
+Sessions expire (7 days by default). Apps that stay signed in, such as a
+desktop or phone client, should sign in as a **device** instead: add
+`"device_name"` to the login body (e.g. `"IronDrive Desktop on work-pc"`).
+The token is then a device token (it starts with `idv1_`) that doesn't
+expire. The user sees each device with its last-used time and can revoke it
+(see [Devices](#devices)). A revoked device token gets `401 token_revoked`;
+show "this device was signed out" and ask the user to sign in again.
+Resetting the password (admin reset code or recovery key) revokes every
+device.
+
 Bearer requests don't need a CSRF token. (The web UI authenticates with a
 session cookie and sends `X-CSRF-Token` on XHR requests; those routes are not
 part of this API.)
@@ -78,6 +88,7 @@ Status codes follow these rules:
 |---|---|---|---|
 | `invalid_request` | 400 | The request couldn't be parsed: malformed JSON, missing or mistyped fields, bad query string. | |
 | `unauthorized` | 401 | No session, or the session expired; or wrong username/password at login. | |
+| `token_revoked` | 401 | The device token was revoked (from another device, or by a password reset). Sign in again. | |
 | `bad_passphrase` | 403 | A password or passphrase in the request body is wrong (unlock, password change, reset code). | |
 | `precondition_failed` | 412 | `If-Match` / `If-None-Match` didn't hold: the entry changed since you saw it. See [Conditional writes](#conditional-writes). | `current_etag`, `current_id`?, `conflict_copy`? |
 | `forbidden` | 403 | Signed in, but not allowed to do this. | |
@@ -143,14 +154,18 @@ becomes `admin`. Errors: `registration_closed`, `validation`, `conflict`,
 
 ### `POST /api/v1/auth/login`
 
-Body: `{"username", "password"}`. No authentication.
+Body: `{"username", "password", "device_name"?}`. No authentication.
 
 `200`: `{"token", "setup_complete", "user": {"id", "username", "email", "role"}}`.
-Errors: `unauthorized` (wrong username or password), `rate_limited`.
+With `device_name`, `token` is a device token and the response also has
+`device` (as in [Devices](#devices)).
+Errors: `unauthorized` (wrong username or password), `rate_limited`,
+`validation` (bad device name).
 
 ### `POST /api/v1/auth/logout`
 
-Ends the session of the bearer token. `200`: `{"message"}`.
+Ends the session of the bearer token, or revokes the device when called with
+a device token. `200`: `{"message"}`.
 
 ### `POST /api/v1/auth/setup-library`
 
@@ -262,6 +277,39 @@ Notices about password resets on your account. `200`: an array of notices.
 ### `POST /api/v1/users/me/security-notices/<id>/ack`
 
 Marks a notice as read. `200`: `{"message"}`.
+
+## Devices
+
+Per-device tokens. A device is `{"id", "name", "state", "created_via"
+("login" or "settings"), "created_at", "last_used_at", "current"}`;
+`current` is `true` for the device whose token made the request. `state` is
+`"active"` (`"pending"` is reserved for approving new devices of end-to-end
+encrypted accounts). `last_used_at` is updated at most every few minutes.
+
+A device used in the last 7 days keeps a password-protected account
+unlocked, like a session that hasn't expired.
+
+### `GET /api/v1/devices`
+
+`200`: `{"devices": [...]}`, most recently used first.
+
+### `POST /api/v1/devices`
+
+Body: `{"name", "password"}`: a name of 1 to 100 characters and your login
+password (`403 bad_passphrase` if wrong; rate limited). Makes a device token,
+e.g. to paste into an app. Only with a session token: a device token can't
+create other devices (`403 forbidden`). `200`: `{"device", "token"}`. The
+token is shown only in this response.
+
+### `PUT /api/v1/devices/<id>`
+
+Body: `{"name"}`. Renames the device. `200`: the device. `404` if it isn't
+yours.
+
+### `DELETE /api/v1/devices/<id>`
+
+Revokes the device: its token stops working at once (`401 token_revoked`).
+`200`: `{"message"}`. `404` if it isn't yours.
 
 ## Personal library
 

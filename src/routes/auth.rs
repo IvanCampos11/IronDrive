@@ -6,8 +6,11 @@ use serde::{Deserialize, Serialize};
 use crate::config::AppConfig;
 use crate::db::DbPool;
 use crate::errors::AppError;
-use crate::guards::auth_guard::{extract_bearer_token, hash_token, AuthenticatedUser};
+use crate::guards::auth_guard::{
+    extract_bearer_token, hash_token, AuthenticatedUser, CurrentDevice,
+};
 use crate::services::crypto_service::MasterKey;
+use crate::services::devices::{self, DeviceView};
 use crate::services::library_service;
 use crate::services::rate_limit::{ClientIp, RateLimiter};
 use crate::services::unlock_state::UnlockState;
@@ -32,6 +35,10 @@ pub struct RegisterResponse {
 pub struct LoginRequest {
     pub username: String,
     pub password: String,
+    /// Sign in as a device (#100): the token is a long-lived device token
+    /// with this name instead of a session.
+    #[serde(default)]
+    pub device_name: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -39,6 +46,9 @@ pub struct LoginResponse {
     pub token: String,
     pub setup_complete: bool,
     pub user: LoginUserInfo,
+    /// The device the token belongs to, when signing in with `device_name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<DeviceView>,
 }
 
 #[derive(Serialize)]
@@ -127,8 +137,30 @@ pub async fn login(
         return Err(AppError::RateLimited);
     }
 
-    let result =
-        auth_service::login(pool.inner(), config.inner(), &body.username, &body.password).await?;
+    let (result, device) = match body.device_name.as_deref() {
+        None => (
+            auth_service::login(pool.inner(), config.inner(), &body.username, &body.password)
+                .await?,
+            None,
+        ),
+        Some(name) => {
+            // Check the name before the password, so a bad name costs nothing.
+            devices::valid_name(name)?;
+            let user =
+                auth_service::check_credentials(pool.inner(), &body.username, &body.password)
+                    .await?;
+            let (device, token) =
+                devices::create(pool.inner(), &user.id, name, devices::VIA_LOGIN).await?;
+            let id = device.id.clone();
+            let view = device.view(Some(&id));
+            let result = auth_service::LoginResult {
+                token,
+                setup_complete: user.setup_complete,
+                user,
+            };
+            (result, Some(view))
+        }
+    };
     key_service::unlock_after_login(
         pool.inner(),
         master_key.inner(),
@@ -147,20 +179,26 @@ pub async fn login(
             email: result.user.email,
             role: result.user.role,
         },
+        device,
     }))
 }
 
-/// POST /api/v1/auth/logout
+/// POST /api/v1/auth/logout — ends the session, or revokes the device when
+/// called with a device token.
 #[post("/api/v1/auth/logout")]
 pub async fn logout(
     pool: &State<DbPool>,
     unlock_state: &State<UnlockState>,
     user: AuthenticatedUser,
+    device: CurrentDevice,
     raw_token: RawBearerToken,
 ) -> Result<Json<LogoutResponse>, AppError> {
     let token_hash = hash_token(&raw_token.0);
 
-    auth_service::logout(pool.inner(), &user.0.id, &token_hash).await?;
+    match device.0 {
+        Some(device_id) => devices::revoke(pool.inner(), &user.0.id, &device_id).await?,
+        None => auth_service::logout(pool.inner(), &user.0.id, &token_hash).await?,
+    }
     key_service::lock_if_no_sessions(pool.inner(), unlock_state.inner(), &user.0.id).await?;
 
     Ok(Json(LogoutResponse {

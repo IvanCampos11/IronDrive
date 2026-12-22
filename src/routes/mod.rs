@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod changes;
 pub mod deleted_spaces;
+pub mod devices;
 pub mod download;
 pub mod encryption;
 pub mod files;
@@ -23,6 +24,7 @@ pub fn all_routes() -> Vec<Route> {
     let mut routes = Vec::new();
     routes.extend(health::routes());
     routes.extend(auth::routes());
+    routes.extend(devices::routes());
     routes.extend(library::routes());
     routes.extend(files::routes());
     routes.extend(changes::routes());
