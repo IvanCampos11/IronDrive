@@ -27,9 +27,17 @@ async fn put(client: &Client, token: &str, path: &str, body: &[u8]) {
     assert_eq!(r.status(), Status::Ok);
 }
 
+/// Query-string encoding for the characters these tests use.
+fn enc(path: &str) -> String {
+    path.replace('%', "%25")
+        .replace(' ', "%20")
+        .replace('(', "%28")
+        .replace(')', "%29")
+}
+
 async fn get(client: &Client, token: &str, path: &str) -> (Status, Vec<u8>) {
     let r = client
-        .get(format!("/api/v1/library/download?path={path}"))
+        .get(format!("/api/v1/library/download?path={}", enc(path)))
         .header(auth(token))
         .dispatch()
         .await;
