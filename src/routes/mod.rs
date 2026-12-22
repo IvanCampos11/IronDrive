@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod changes;
 pub mod deleted_spaces;
+pub mod device_pages;
 pub mod devices;
 pub mod download;
 pub mod encryption;
@@ -40,6 +41,7 @@ pub fn all_routes() -> Vec<Route> {
     routes.extend(security_pages::routes());
     routes.extend(recovery_keys::routes());
     routes.extend(recovery_pages::routes());
+    routes.extend(device_pages::routes());
     routes
 }
 

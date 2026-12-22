@@ -1452,6 +1452,9 @@ pub async fn settings_page(
     let recovery = crate::routes::recovery_keys::account_status(pool.inner(), &user.0.id)
         .await
         .ok();
+    let devices = crate::services::devices::list(pool.inner(), &user.0.id)
+        .await
+        .unwrap_or_default();
 
     Ok(Template::render(
         "settings/index",
@@ -1471,6 +1474,7 @@ pub async fn settings_page(
             encryption: encryption,
             recovery: recovery,
             notices: notices,
+            devices: devices,
             flash_kind: flash.as_ref().map(|f| f.kind().to_string()),
             flash_msg: flash.as_ref().map(|f| f.message().to_string()),
         },
