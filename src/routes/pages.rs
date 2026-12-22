@@ -27,7 +27,7 @@ use crate::services::rate_limit::{ClientIp, RateLimiter};
 use crate::services::unlock_state::UnlockState;
 use crate::services::{
     auth_service, chunk_service, fs_service, group_service, key_service, library_service,
-    quota_service, space_service, trash_service,
+    quota_service, replaced_files, space_service, trash_service,
 };
 
 // ---------------------------------------------------------------------------
@@ -1077,13 +1077,21 @@ pub async fn upload_file(
     )
     .await?;
 
-    let result = fs_service::upload_file_owned(
+    let result = replaced_files::replacing(
+        pool.inner(),
         config.inner(),
-        unlock_state.inner(),
+        TargetKind::Library,
         &lib.id,
         &path,
-        bytes,
-        false,
+        Some(&user.0.id),
+        fs_service::upload_file_owned(
+            config.inner(),
+            unlock_state.inner(),
+            &lib.id,
+            &path,
+            bytes,
+            false,
+        ),
     )
     .await?;
     Ok(rocket::serde::json::Json(serde_json::json!({
@@ -2989,7 +2997,7 @@ pub async fn space_upload_file(
     config: &State<AppConfig>,
     unlock_state: &State<UnlockState>,
     _csrf: CsrfXhr,
-    _writer: SessionSpaceWriter,
+    writer: SessionSpaceWriter,
     space_id: &str,
     path: String,
     data: rocket::data::Data<'_>,
@@ -3019,13 +3027,21 @@ pub async fn space_upload_file(
     )
     .await?;
 
-    let result = fs_service::upload_space_file_owned(
+    let result = replaced_files::replacing(
+        pool.inner(),
         config.inner(),
-        unlock_state.inner(),
+        TargetKind::Space,
         space_id,
         &path,
-        bytes,
-        true,
+        Some(&writer.user.id),
+        fs_service::upload_space_file_owned(
+            config.inner(),
+            unlock_state.inner(),
+            space_id,
+            &path,
+            bytes,
+            true,
+        ),
     )
     .await?;
 
