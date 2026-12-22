@@ -8,13 +8,22 @@ use serde::{Deserialize, Serialize};
 use crate::db::DbPool;
 use crate::errors::AppError;
 use crate::guards::auth_guard::{AuthenticatedUser, CurrentDevice};
+use crate::routes::encryption::{UNLOCK_ATTEMPTS, UNLOCK_WINDOW_SECS};
 use crate::services::devices::{self, DeviceView};
-use crate::services::key_service;
+use crate::services::rate_limit::RateLimiter;
 use crate::services::unlock_state::UnlockState;
+use crate::services::{auth_service, key_service};
 
 #[derive(Deserialize)]
 pub struct DeviceNameRequest {
     pub name: String,
+}
+
+#[derive(Deserialize)]
+pub struct CreateDeviceRequest {
+    pub name: String,
+    /// The login password, so a stolen session can't make a lasting token.
+    pub password: String,
 }
 
 #[derive(Serialize)]
@@ -50,17 +59,27 @@ pub async fn list_devices(
 }
 
 /// POST /api/v1/devices — make a device token. Only from a signed-in
-/// session, not from another device's token.
+/// session, not from another device's token, and with the login password.
 #[post("/api/v1/devices", format = "json", data = "<body>")]
 pub async fn create_device(
     pool: &State<DbPool>,
+    rate_limiter: &State<RateLimiter>,
     user: AuthenticatedUser,
     current: CurrentDevice,
-    body: Json<DeviceNameRequest>,
+    body: Json<CreateDeviceRequest>,
 ) -> Result<Json<CreatedDeviceResponse>, AppError> {
     if current.0.is_some() {
         return Err(AppError::Forbidden);
     }
+    devices::valid_name(&body.name)?;
+    if !rate_limiter.check(
+        &format!("unlock:{}", user.0.id),
+        UNLOCK_ATTEMPTS,
+        UNLOCK_WINDOW_SECS,
+    ) {
+        return Err(AppError::RateLimited);
+    }
+    auth_service::verify_user_password(pool.inner(), &user.0.id, &body.password).await?;
     let (device, token) =
         devices::create(pool.inner(), &user.0.id, &body.name, devices::VIA_SETTINGS).await?;
     Ok(Json(CreatedDeviceResponse {

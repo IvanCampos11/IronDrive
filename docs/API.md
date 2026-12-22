@@ -295,10 +295,11 @@ unlocked, like a session that hasn't expired.
 
 ### `POST /api/v1/devices`
 
-Body: `{"name"}` (1 to 100 characters). Makes a device token, e.g. to paste
-into an app. Only with a session token: a device token can't create other
-devices (`403 forbidden`). `200`: `{"device", "token"}`. The token is shown
-only in this response.
+Body: `{"name", "password"}`: a name of 1 to 100 characters and your login
+password (`403 bad_passphrase` if wrong; rate limited). Makes a device token,
+e.g. to paste into an app. Only with a session token: a device token can't
+create other devices (`403 forbidden`). `200`: `{"device", "token"}`. The
+token is shown only in this response.
 
 ### `PUT /api/v1/devices/<id>`
 

@@ -97,7 +97,17 @@ async fn devices_are_made_renamed_and_revoked_by_their_owner() {
         &alice,
         "POST",
         "/api/v1/devices",
-        Some(json!({ "name": "Phone" })),
+        Some(json!({ "name": "Phone", "password": "not it" })),
+    )
+    .await;
+    assert_eq!(s, Status::Forbidden, "{v}");
+    assert_eq!(v["error"]["code"], "bad_passphrase");
+    let (s, v) = call(
+        &client,
+        &alice,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({ "name": "Phone", "password": PASSWORD })),
     )
     .await;
     assert_eq!(s, Status::Ok, "{v}");
@@ -112,7 +122,7 @@ async fn devices_are_made_renamed_and_revoked_by_their_owner() {
         &phone,
         "POST",
         "/api/v1/devices",
-        Some(json!({ "name": "Another" })),
+        Some(json!({ "name": "Another", "password": PASSWORD })),
     )
     .await;
     assert_eq!(s, Status::Forbidden);
