@@ -174,7 +174,18 @@ pub async fn create_space_with(
     if mode == key_service::SPACE_PASSWORD {
         unlock_state.mark_space_unlocked_by(&space.id, creator_id);
     }
-    key_service::sync_space_envelopes(pool, unlock_state, &space.id).await?;
+    if let Err(e) = key_service::sync_space_envelopes(pool, unlock_state, &space.id).await {
+        if mode == key_service::SPACE_MEMBERS {
+            // Without envelopes this key exists only in memory and the space
+            // would be unreadable after a restart. It's still empty: undo it.
+            tracing::error!(space_id = %space.id, error = %e,
+                "Could not store the new space's key — removing the space");
+            unlock_state.remove_space_key(&space.id);
+            let _ = Space::delete_by_id(pool, &space.id).await;
+            let _ = fs::remove_dir_all(&dir).await;
+        }
+        return Err(e);
+    }
 
     tracing::info!(
         space_id = %space.id,
