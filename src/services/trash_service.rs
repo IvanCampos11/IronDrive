@@ -18,6 +18,7 @@ use crate::db::DbPool;
 use crate::errors::AppError;
 use crate::services::entry_ids;
 use crate::services::fs_service::{self, TargetKind};
+use crate::utils::no_replace;
 
 /// Hidden directory at the root of each library/space holding trashed items.
 pub const TRASH_DIR: &str = ".trash";
@@ -106,17 +107,12 @@ pub async fn move_to_trash(
         .file_name()
         .ok_or_else(|| AppError::Internal("Entry has no name".into()))?
         .to_owned();
-    let dir = item_dir(&canonical_root, &id);
-    fs::create_dir_all(&dir)
-        .await
-        .map_err(|e| AppError::Internal(format!("Failed to create trash directory: {e}")))?;
-    fs::rename(&canonical_source, dir.join(&name))
-        .await
-        .map_err(|e| AppError::Internal(format!("Failed to move entry to trash: {e}")))?;
 
-    // Store the path as the user sees it (normalized separators).
+    // Record first, then move. If the move never happens (crash, error), the
+    // record points at nothing and restoring it just drops it; the other way
+    // round, a crash left files in the trash that nothing pointed to.
     let original_path = user_path.replace('\\', "/");
-    let inserted = sqlx::query_as::<_, TrashItem>(
+    let item = sqlx::query_as::<_, TrashItem>(
         "INSERT INTO trash_items (id, target_type, target_id, original_path, is_dir, size_bytes, file_count, deleted_by)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          RETURNING id, target_type, target_id, original_path, is_dir, size_bytes, file_count, deleted_by, deleted_at",
@@ -130,22 +126,25 @@ pub async fn move_to_trash(
     .bind(usage.file_count as i64)
     .bind(deleted_by)
     .fetch_one(pool)
-    .await;
+    .await?;
 
-    match inserted {
-        Ok(item) => {
-            // A restored entry is a new one as far as IDs go.
-            entry_ids::forget(pool, kind, target_id, user_path).await?;
-            tracing::info!(target_id, path = user_path, trash_id = %id, "Moved to trash");
-            Ok(item)
-        }
-        Err(e) => {
-            // Put it back so nothing goes missing without a record.
-            let _ = fs::rename(dir.join(&name), &canonical_source).await;
-            let _ = fs::remove_dir(&dir).await;
-            Err(e.into())
-        }
+    let dir = item_dir(&canonical_root, &id);
+    let moved = match fs::create_dir_all(&dir).await {
+        Ok(()) => fs::rename(&canonical_source, dir.join(&name)).await,
+        Err(e) => Err(e),
+    };
+    if let Err(e) = moved {
+        let _ = fs::remove_dir(&dir).await;
+        let _ = forget(pool, &id).await;
+        return Err(AppError::Internal(format!(
+            "Failed to move entry to trash: {e}"
+        )));
     }
+
+    // A restored entry is a new one as far as IDs go.
+    entry_ids::forget(pool, kind, target_id, user_path).await?;
+    tracing::info!(target_id, path = user_path, trash_id = %id, "Moved to trash");
+    Ok(item)
 }
 
 /// Items in the trash of one library or space, newest first.
@@ -242,10 +241,22 @@ pub async fn restore(
         }
     };
 
-    let name = free_name(&parent_dir, item.name(), item.is_dir).await;
-    fs::rename(&source, parent_dir.join(&name))
-        .await
-        .map_err(|e| AppError::Internal(format!("Failed to restore from trash: {e}")))?;
+    // Never over an entry created meanwhile: pick another free name instead.
+    let mut attempts = 0;
+    let name = loop {
+        let name = free_name(&parent_dir, item.name(), item.is_dir).await;
+        match no_replace::rename(source.clone(), parent_dir.join(&name)).await {
+            Ok(()) => break name,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempts < 5 => {
+                attempts += 1;
+            }
+            Err(e) => {
+                return Err(AppError::Internal(format!(
+                    "Failed to restore from trash: {e}"
+                )))
+            }
+        }
+    };
     let _ = fs::remove_dir_all(item_dir(&root, id)).await;
     forget(pool, id).await?;
 
