@@ -352,9 +352,9 @@ impl Space {
         Self::find_by_id(pool, id).await?.ok_or(AppError::NotFound)
     }
 
-    /// Delete a space row. Access rows are cascade-deleted by the DB.
-    /// Deleting through the app goes via `deleted_spaces` instead.
-    #[cfg(test)]
+    /// Delete a space row. Access rows are cascade-deleted by the DB. Only
+    /// used to roll back a failed create; deleting a space goes through
+    /// `deleted_spaces`.
     pub async fn delete_by_id(pool: &DbPool, id: &str) -> Result<(), AppError> {
         let result = sqlx::query("DELETE FROM spaces WHERE id = ?")
             .bind(id)
