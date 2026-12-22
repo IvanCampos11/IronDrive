@@ -366,7 +366,7 @@ async fn two_password_accounts_choose_a_new_encryption_password() {
     .await;
     assert_eq!(s, Status::Ok, "{v}");
     put(&client, &dana, "notes.txt", "dana's notes").await;
-    let key = create_key(&client, &dana, pw).await;
+    let key = create_key(&client, &dana, &pw).await;
     let before = key_row(&client, "dana").await;
 
     // A new encryption password is required, and must differ.
