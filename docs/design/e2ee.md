@@ -11,7 +11,8 @@ entries/versions/blobs model used here. The recovery key is the one added in
 ## 0. Decisions in short
 
 - **Clients.** E2EE works in the browser (the crypto crate compiled to WASM)
-  and in a new desktop app (Tauri and Rust, with the crate built natively).
+  and in a new desktop app that shows the account as a drive (Tauri and
+  Rust, with the crate built natively).
   Both read and write the same formats. We recommend the desktop app for the
   strongest protection, because its code doesn't come from the server (§12).
 - **Scope.** While E2EE is in beta, it's opt-in per space and per personal
@@ -1294,13 +1295,15 @@ explanation. Server-encrypted spaces work as before.
 #### 12.3.1 Stack and repository
 
 A new cross-platform app: Tauri 2 with a Rust backend and a Svelte 5 +
-TypeScript UI, the same stack we use for another desktop client. It runs on
-Windows, macOS and Linux (`.msi`, `.dmg`, AppImage, `.deb`, `.rpm`). It lives
-in its own repository, with the same `dev`/`main` and semver-label release
-flow as this one, and it depends on `irondrive-crypto` as a git dependency
-pinned to an IronDrive release tag. It also syncs server-encrypted spaces,
-because #97–#100 apply to every space. In those spaces, nothing is decrypted
-locally.
+TypeScript UI, the same stack we use for another desktop client. It shows the
+account as a drive (§12.3.4) on Windows, macOS and Linux (NSIS and `.msi`,
+`.dmg`, AppImage, `.deb`, `.rpm`). It lives in its own repository,
+[irondrive-desktop](https://github.com/IvanCampos11/irondrive-desktop), whose
+`docs/design.md` is the detailed design. That repository has the same
+`dev`/`main` and semver-label release flow as this one, and it depends on
+`irondrive-crypto` as a git dependency pinned to an IronDrive release tag.
+The drive also shows server-encrypted spaces, because #97–#100 apply to every
+space. In those spaces, nothing is decrypted locally.
 
 #### 12.3.2 Crypto and the webview
 
@@ -1323,79 +1326,113 @@ locally.
 - The Secure Enclave and TPMs can't hold X-Wing keys. Wrapping the seeds under
   a hardware-bound key is a later option.
 - The local database (SQLite, WAL, `synchronous=FULL`) holds the change-feed
-  cursor, the entry tree and the offline queue. Node keys in it are wrapped
-  under a device-local key that lives in the key store. Names in it are
-  plaintext, like the sync folder itself. The app checks for disk encryption
-  (FileVault, BitLocker, LUKS where it can tell) and recommends turning it on.
+  cursor, the entry tree, the cache state and the journal of pending
+  operations. Node keys in it are wrapped under a device-local key that lives
+  in the key store.
+- **Plaintext on disk.** On Windows and macOS the OS keeps the drive's files
+  on the normal disk, so cached or pinned files of E2EE spaces, and their
+  names, are plaintext there like any other file. On Linux the drive's cache
+  holds the server's `IDE1` ciphertext and decrypts on read, and names can
+  stay in memory ("Encrypt the cache"). The app checks for disk encryption
+  (FileVault, BitLocker, LUKS where it can tell) and recommends turning it
+  on. It can also free up cached E2EE files whenever it locks, and removes
+  everything on sign-out.
 
-#### 12.3.4 Sync folder
+#### 12.3.4 Drive
 
-The user picks which spaces and libraries to sync, and a local folder for
-each.
+The app shows the account as a drive, the model of on-demand cloud drives
+such as Seafile's SeaDrive: the whole tree appears at once, files download
+when something opens them, saves upload in the background, a size-limited
+cache keeps recently used files, and files or folders can be pinned to stay
+available offline. Each OS uses its own on-demand file API: Cloud Files on
+Windows, File Provider on macOS, FUSE on Linux. One Rust core makes every
+decision about downloads, uploads and the cache. The desktop repository's
+`docs/design.md` has the details. What matters for E2EE and for the server:
 
-- **First sync:** read the change feed from the start (#98) and build the local
-  tree keyed by entry ID (#97).
-- **Remote to local:** follow the change feed. A new version downloads to a
-  temp file in the same folder (`.irondrive-tmp/`), every chunk is verified,
-  then fsync and an atomic rename. Renames and moves apply by entry ID. A
-  remote delete moves the local file to the OS trash, not to oblivion.
-- **Local to remote:** a file watcher (`notify`) plus a periodic full scan to
-  catch missed events, debounced. Size and modification time flag candidates.
-  The plaintext SHA-256 compared with the metadata `sha256` (§6.3) skips files
-  that haven't really changed. Each upload carries `If-Match` with the last
-  version this device saw (#99).
+- **Tree:** read the change feed from the start (#98) and build the local
+  tree keyed by entry ID (#97). The drive lists from that tree, so nothing
+  has to download first, whatever the size of the library.
+- **Remote to local:** follow the change feed, and apply renames, moves and
+  deletes by entry ID. A new version marks the cached copy stale. Pinned
+  files fetch it right away, others when they're next opened. A remote
+  delete removes the placeholder (the server's trash keeps the file), unless
+  there's an unuploaded local edit, which is kept (§12.3.5).
+- **Downloads on demand:** an E2EE file's header is fetched and checked once
+  per version, and then only the crypto chunks that cover the requested range
+  (§5.3), so large files and video seeking don't wait for the whole file.
+  Only authenticated chunks ever reach an app. Complete cached copies are
+  written to a temp file and renamed into place after verification.
+- **Local to remote:** the OS layer reports saves (a close after a write on
+  Windows, `modifyItem` on macOS, the last writer closing on Linux). After a
+  short quiet period the upload starts from a stable copy of the file, with
+  `If-Match` set to the last version this device saw (#99). The plaintext
+  SHA-256 compared with the metadata `sha256` (§6.3) skips files that haven't
+  really changed.
 - **Conflicts, never overwrites.** On `412`, the server has already kept the
-  upload as a conflict version (§7.2). The app writes the server's current
-  version under the original name, saves the local edit as
+  upload as a conflict version (§7.2). The app keeps the server's current
+  version under the original name, shows the local edit as
   `name (conflict, <device>, <YYYY-MM-DD HH.MM>).ext` next to it, and commits
   that as a new entry from the conflict blob (§7.3), so other devices see it
-  too. Before applying any remote change to a path, the app checks that the
-  local file hasn't changed since the last sync. If it has, that's a conflict
-  copy too. Unsynced local changes are never overwritten or deleted.
-- **Mass deletions pause.** Deleting more than 500 files, or more than 20% of
-  a space, in one go pauses sync and asks first, in either direction. A missing
-  or unmounted sync folder pauses sync. It's never read as "everything was
-  deleted" (storage-safety §3.8).
+  too. A remote change never replaces a local edit that isn't uploaded yet.
+  Unsynced local changes are never overwritten or deleted.
+- **Cache:** a size limit with least-recently-used eviction. It never evicts
+  pinned files, files with changes that aren't uploaded yet, or open files.
+  Evicting only frees the local copy, and never touches the server.
+- **Mass deletions pause.** Deleting more than 500 items, or more than 20% of
+  a space when that's at least 50 items, in one go pauses and asks first, in
+  either direction. A missing drive folder, mount point, cache or local
+  database pauses the drive. It's never read as "everything was deleted"
+  (storage-safety rule 4).
 - **Local file systems.** Names that can't exist locally (case-only
   differences on case-insensitive volumes, characters or reserved names
   Windows refuses, over-long paths) get a visible suffix locally and a notice.
   The server name doesn't change. Symlinks aren't followed. They're skipped
   with a notice.
 - **Device tokens (#100).** The app is a device with its own token. If the
-  device is removed elsewhere, sync stops and the app says so. Local files
-  stay, and "Remove local copies" is a separate choice on that computer.
+  device is removed elsewhere, the drive stops and the app says so. Edits
+  that weren't uploaded are kept and can be saved to a folder, and "Remove the
+  drive from this computer" is a separate choice.
 
 #### 12.3.5 Offline queue
 
-Changes made while offline go into a durable queue in the local database.
-Each item has its entry ID, its base version (for `If-Match`), its local path,
-the file's identity (size, modification time, file ID) and its plaintext
-hash. On reconnect, items replay in order. Uploads resume at transport-chunk
-level with the §7.1 check, and conflicts become conflict copies as above.
-Renames and moves queue the same way and are applied by entry ID. A queued
-change whose entry was deleted on the server is uploaded as a new entry in
-the same folder, so nothing is lost.
+Every local change goes into a durable journal in the local database before
+the OS is told it's done. Offline, that journal is the queue. Each item has
+its entry ID, its base version (for `If-Match`), the file's identity (size,
+modification time, file ID) and its plaintext hash. Cached and pinned files
+keep opening while offline. On reconnect, items replay in order. Uploads
+resume at transport-chunk level with the §7.1 check, and conflicts become
+conflict copies as above. Renames and moves queue the same way and are
+applied by entry ID. A queued change whose entry was deleted on the server
+is uploaded as a new entry in the same folder, so nothing is lost.
 
 #### 12.3.6 Large files
 
-Everything streams with constant memory, in both directions. Transport chunks
-upload in parallel (4 by default). Downloads resume from the last verified
-crypto chunk in the temp file. No size limit beyond the server's.
+Everything streams with constant memory, in both directions. Opening a large
+file fetches the ranges an app reads plus read-ahead, not the whole file.
+Transport chunks upload in parallel (4 by default). Uploads resume at
+transport-chunk level (§7.1), and partial downloads keep the chunks they
+already verified. No size limit beyond the server's.
 
-#### 12.3.7 Selective sync
+#### 12.3.7 Pinning and the fallback folder
 
-Folders can be left out per space. Left-out folders aren't downloaded, and
-the app still tracks them in the change feed. Leaving out a folder that is
-already synced removes its local copies only when they're fully synced.
-Otherwise the app asks first. Placeholder files (Windows Cloud Files, macOS
-File Provider, FUSE) are a later option.
+Any file or folder can be pinned to stay available offline (the app's
+"Always available offline", Explorer's "Always keep on this device", Finder's
+"Keep Downloaded" where macOS has it). Pinned items download in the
+background, stay current, and are never evicted. Pinning a folder covers
+files added to it later.
+
+Where an OS drive API can't be used (a folder that isn't on NTFS, no signed
+extension on macOS, no FUSE on Linux), the app can fall back to a plain local
+folder in which everything chosen is pinned. That's the sync-folder model,
+with selective sync, built on the same core.
 
 #### 12.3.8 Signed auto-update
 
 - `tauri-plugin-updater` with minisign-signed update bundles. The signing key
   lives only in CI secrets. On top of that comes OS code signing: Authenticode
-  on Windows, and a Developer ID with notarisation on macOS. Linux packages
-  ship with signed checksums.
+  on Windows, and a Developer ID with notarisation on macOS, which the File
+  Provider extension needs before macOS will load it. Linux packages ship
+  with signed checksums.
 - The update manifest comes from the project's releases, never from the
   IronDrive server, so a malicious server can't push desktop code. The updater
   only accepts newer versions. There's a stable channel and a pre-release
@@ -1410,8 +1447,9 @@ File Provider, FUSE) are a later option.
    device and unlocked browser session shows "New sign-in: Desktop on Windows.
    Approve?" with the same digits, and a phone can scan the QR code instead.
 4. "Use recovery key instead", or "Recover with a trusted contact", are below.
-5. Then: pick what to sync and where. If the account has no recovery path yet,
-   the app asks for one first.
+5. Then: where the drive appears (a folder in Explorer's sidebar on Windows,
+   under Locations in Finder on macOS, a mount point on Linux) and the cache
+   size. If the account has no recovery path yet, the app asks for one first.
 
 #### 12.3.10 Also in the app
 
@@ -1425,9 +1463,9 @@ background, which suits large spaces better than a browser tab.
 
 | Feature | Browser | Desktop app |
 |---|---|---|
-| Browse, upload, download E2EE files | Yes | Yes (sync folder) |
-| Sync folder, offline queue, selective sync | No | Yes |
-| Large files | Streamed through the Service Worker | Streamed, resumable both ways |
+| Browse, upload, download E2EE files | Yes | Yes (in the drive) |
+| Drive with on-demand files, pinning for offline use, offline queue | No | Yes |
+| Large files | Streamed through the Service Worker | Ranges fetched on demand, resumable both ways |
 | Resumable uploads | Yes. After a reload, re-pick the file unless a saved handle exists | Yes |
 | Key storage | Memory (session) or IndexedDB under a non-extractable key | OS key store |
 | Where the code comes from | The server (§12.2.8) | Signed installer and updates |
@@ -1837,7 +1875,7 @@ Words used in the UI: *end-to-end encrypted*, *recovery key*, *devices*,
      they accept, a banner says "Waiting for Bob to accept". After 7 days
      without an answer, the app asks for another path.
   5. Browser: "Remember this browser?" (off by default, and not offered on a
-     computer marked as shared). Desktop: what to sync and where.
+     computer marked as shared). Desktop: where the drive appears.
 - **New device:** sign in → "Approve this device from another device", with 6
   digits and a QR code → on the other device, a banner "New sign-in: Desktop
   on Linux. Approve?" with the same digits, or scan the code → done. Below
@@ -1886,7 +1924,7 @@ default.
 | 5 | Spaces and sharing | (a) E2EE spaces, signed envelopes and grants, pending grants, safety codes and pins. (b) Groups and group keys. (c) Rotation: epochs, the freshness rule, removal, rotation sessions, "Re-encrypt everything" | semver-minor |
 | 6 | Share links | #46 for E2EE spaces: link keys and seals, live and snapshot links, password, expiry, downloads on/off, revoke, the link page, #87 limits. Needs #46's server side first | semver-minor |
 | 7 | Trusted contacts | Contact slots and records, the request state machine, notifications (#80 email where it exists), both sides of the UI | semver-minor |
-| 8 | Desktop app | New repository. (a) Tauri 2 skeleton, sign-in, pairing, key store, signed updates. (b) Sync engine: change feed, verified downloads, uploads with `If-Match`, conflict copies, mass-delete pause. (c) Offline queue, selective sync, resuming large files. (d) The cross-client end-to-end job (§12.4) | Desktop repository: its own 0.x releases. Here: no release, or semver-minor for a "Get the desktop app" link |
+| 8 | Desktop app | In [irondrive-desktop](https://github.com/IvanCampos11/irondrive-desktop), following its `docs/design.md` §12. (a) Tauri 2 skeleton and signed updates. (b) Drive core, headless: change feed, on-demand verified downloads, uploads with `If-Match`, conflict copies, offline queue, mass-delete pause, tested against a real server. (c) The drive on Linux (FUSE), Windows (Cloud Files) and macOS (File Provider), with cache, pinning and status icons. (d) E2EE in the drive: key store, pairing, E2EE spaces. (e) The cross-client end-to-end job (§12.4) | Desktop repository: its own 0.x releases. Here: no release, or semver-minor for a "Get the desktop app" link |
 | 9 | Thumbnails and previews | Renditions in commits and server checks, generation in both clients, display, previews for view-only links | semver-minor |
 | 10 | Conversion | To and from E2EE, staged sessions, confirm and abandon, moving that space to the blob layout first if #45 hasn't | semver-minor |
 | 11 | Organisation escrow | Settings, `irondrive escrow keygen`/`recover`, consent prompts, audit entries | semver-minor |
@@ -1900,8 +1938,7 @@ until its findings are fixed. The budget is settled when the review is booked.
 
 Later, without a slice yet: client-side search (§16.2), size padding (§5.6),
 ML-DSA signatures (§3.3), requiring several contacts to agree (§11.4),
-the verifier extension (§12.2.8), PDF pages and video posters (§16.1), and
-placeholder files on the desktop (§12.3.7).
+the verifier extension (§12.2.8), and PDF pages and video posters (§16.1).
 
 ### 19.2 Tests
 
@@ -1949,11 +1986,14 @@ placeholder files on the desktop (§12.3.7).
   complete file; an upload resumes after a reload; a changed file restarts with
   a new version key; session mode forgets keys on reload; the remembered
   browser survives a reload.
-- **Desktop sync:** concurrent edits give a conflict copy and never an
-  overwrite; offline edits replay in order; mass deletes pause; an unmounted
-  sync folder pauses; a remote delete goes to the OS trash; selective sync
-  never removes unsynced files; the updater refuses an unsigned or older
-  bundle.
+- **Desktop drive:** concurrent edits give a conflict copy and never an
+  overwrite; offline edits replay in order; mass deletes pause in both
+  directions; a missing drive folder, mount, cache or database pauses the
+  drive; eviction never removes pinned files or unuploaded changes; a remote
+  delete of a locally edited file keeps the edit as a new entry; range reads
+  of E2EE files return only authenticated chunks; the updater refuses an
+  unsigned or older bundle. The desktop repository's design lists its fault
+  injection runs.
 - **Fault injection:** crash between blob write and commit, mid-rotation,
   mid-conversion and mid-contact-recovery. In every case, every file still
   opens afterwards.
