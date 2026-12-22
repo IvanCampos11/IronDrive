@@ -4,8 +4,8 @@ use rocket::http::Status;
 use rocket::local::asynchronous::Client;
 use rocket::serde::json::serde_json::{json, Value};
 
-use super::id_routes::call;
-use super::library_fs::{create_ready_user, test_client};
+use super::id_routes::{call, raw};
+use super::library_fs::{auth_header, create_ready_user, test_client};
 use crate::db::DbPool;
 use crate::services::key_service;
 use crate::services::unlock_state::UnlockState;
@@ -259,6 +259,27 @@ async fn a_device_in_use_keeps_a_password_account_unlocked() {
     .await;
     assert_eq!(s, Status::Ok, "{v}");
     let desktop = device_token(&client, "alice", "Desktop").await;
+    let (s, v) = raw(
+        &client,
+        &desktop,
+        "POST",
+        "/api/v1/library/upload?path=a.txt",
+        "secret",
+    )
+    .await;
+    assert_eq!(s, Status::Ok, "{v}");
+    // Reading a file needs the key (a listing doesn't).
+    let read = |token: String| {
+        let client = &client;
+        async move {
+            client
+                .get("/api/v1/library/download?path=a.txt")
+                .header(auth_header(&token))
+                .dispatch()
+                .await
+                .status()
+        }
+    };
 
     // All sessions gone: the device still counts, so the keys stay.
     let pool = client.rocket().state::<DbPool>().unwrap();
@@ -270,8 +291,7 @@ async fn a_device_in_use_keeps_a_password_account_unlocked() {
     key_service::lock_users_without_sessions(pool, unlock)
         .await
         .unwrap();
-    let (s, v) = list_files(&client, &desktop).await;
-    assert_eq!(s, Status::Ok, "{v}");
+    assert_eq!(read(desktop.clone()).await, Status::Ok);
 
     // Not used for longer than the window: locked like an expired session.
     sqlx::query("UPDATE devices SET last_used_at = '2000-01-01T00:00:00Z'")
@@ -281,6 +301,5 @@ async fn a_device_in_use_keeps_a_password_account_unlocked() {
     key_service::lock_users_without_sessions(pool, unlock)
         .await
         .unwrap();
-    let (s, v) = list_files(&client, &desktop).await;
-    assert_eq!(s, Status::Locked, "{v}");
+    assert_eq!(read(desktop.clone()).await, Status::Locked);
 }
