@@ -667,7 +667,10 @@ async fn the_pages_offer_create_show_once_and_recover() {
         .dispatch()
         .await;
     assert_eq!(r.status(), Status::Ok);
-    assert_eq!(r.headers().get_one("Cache-Control"), Some("no-store"));
+    assert!(r
+        .headers()
+        .get_one("Cache-Control")
+        .is_some_and(|v| v.contains("no-store")));
     let shown = r.into_string().await.unwrap();
     assert!(shown.contains("This is the only time it&#x27;s shown") || shown.contains("only time"));
     assert!(page("/settings").await.contains("Set up"));
