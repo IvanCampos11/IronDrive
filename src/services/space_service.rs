@@ -22,7 +22,7 @@ use tokio::fs;
 use crate::config::AppConfig;
 use crate::db::DbPool;
 use crate::errors::AppError;
-use crate::models::group::Group;
+use crate::models::group::{Group, GroupMember};
 use crate::models::space::{
     CreateSpaceParams, Space, SpaceAccess, SpaceAccessDetail, SpaceWithMeta, UpdateSpaceParams,
 };
@@ -125,6 +125,11 @@ pub async fn create_space_with(
         Group::find_by_id(pool, owner_id)
             .await?
             .ok_or(AppError::NotFound)?;
+        // Only members can add a space to a group (a stranger's group looks
+        // like a missing one).
+        if !GroupMember::is_member(pool, owner_id, creator_id).await? {
+            return Err(AppError::NotFound);
+        }
     }
 
     let mode = match password {
@@ -1225,6 +1230,49 @@ mod tests {
         // Verify no space was created.
         let all = Space::find_all_server_mode(&pool).await.unwrap();
         assert!(all.is_empty());
+    }
+
+    #[tokio::test]
+    async fn create_group_space_by_non_member_returns_not_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data_dir = tmp.path().to_str().unwrap();
+        let pool = test_pool().await;
+        let config = test_config(data_dir);
+        let master_key = bootstrap_master_key(&pool, &config.secret_key)
+            .await
+            .unwrap();
+        let unlock_state = UnlockState::new();
+        let alice_id = seed_user(&pool, "alice").await;
+        let mallory_id = seed_user(&pool, "mallory").await;
+        let group = Group::create(
+            &pool,
+            CreateGroupParams {
+                name: "Team".into(),
+                description: None,
+                created_by: alice_id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+        GroupMember::add(&pool, &group.id, &alice_id, "owner")
+            .await
+            .unwrap();
+
+        let err = create_space_with(
+            &pool,
+            &config,
+            &master_key,
+            &unlock_state,
+            "group",
+            &group.id,
+            &mallory_id,
+            "Planted",
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, AppError::NotFound));
+        assert!(Space::find_all_server_mode(&pool).await.unwrap().is_empty());
     }
 
     #[tokio::test]
