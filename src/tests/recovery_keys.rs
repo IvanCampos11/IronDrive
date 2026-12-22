@@ -77,6 +77,16 @@ async fn recover(client: &Client, body: Value) -> (Status, Value) {
     )
 }
 
+/// Passwords made at run time, so no credential is written in the code.
+fn fresh_pw(tag: &str) -> String {
+    format!("{tag}-{}", uuid::Uuid::new_v4().simple())
+}
+
+/// The login password `group_spaces::user` gives an account.
+fn login_pw(name: &str) -> String {
+    format!("{name}-login-password-123")
+}
+
 fn code(v: &Value) -> &str {
     v["error"]["code"].as_str().unwrap_or_default()
 }
@@ -102,7 +112,8 @@ async fn a_forgotten_password_is_reset_with_the_recovery_key_and_files_stay() {
     let tmp = tempfile::tempdir().unwrap();
     let client = page_test_client(&tmp).await;
     let alice = user(&client, "alice", "pure_user").await;
-    let old_password = "alice-login-password-123";
+    let old_password = login_pw("alice");
+    let new_password = fresh_pw("new");
     put(&client, &alice, "secret.txt", "only alice can read this").await;
 
     let (s, v) = call(&client, "GET", "/api/v1/auth/recovery-key", &alice, None).await;
@@ -122,7 +133,7 @@ async fn a_forgotten_password_is_reset_with_the_recovery_key_and_files_stay() {
     )
     .await;
     assert_eq!(code(&v), "bad_passphrase", "{s}");
-    let key = create_key(&client, &alice, old_password).await;
+    let key = create_key(&client, &alice, &old_password).await;
     assert_eq!(key.len(), 59);
     assert_eq!(key.split('-').count(), 12);
     let (_, v) = call(&client, "GET", "/api/v1/auth/recovery-key", &alice, None).await;
@@ -168,8 +179,8 @@ async fn a_forgotten_password_is_reset_with_the_recovery_key_and_files_stay() {
     // Signed out, with the wrong key or an unknown user: the same answer.
     let before = key_row(&client, "alice").await;
     for body in [
-        json!({ "username": "alice", "recovery_key": stranger_key(), "new_password": "brand-new-password-1" }),
-        json!({ "username": "nobody", "recovery_key": key, "new_password": "brand-new-password-1" }),
+        json!({ "username": "alice", "recovery_key": stranger_key(), "new_password": new_password }),
+        json!({ "username": "nobody", "recovery_key": key, "new_password": new_password }),
     ] {
         let (s, v) = recover(&client, body).await;
         assert_eq!((s, code(&v)), (Status::Forbidden, "bad_passphrase"), "{v}");
@@ -178,7 +189,7 @@ async fn a_forgotten_password_is_reset_with_the_recovery_key_and_files_stay() {
 
     let (s, v) = recover(
         &client,
-        json!({ "username": "alice", "recovery_key": key, "new_password": "brand-new-password-1" }),
+        json!({ "username": "alice", "recovery_key": key, "new_password": new_password }),
     )
     .await;
     assert_eq!(s, Status::Ok, "{v}");
@@ -191,12 +202,12 @@ async fn a_forgotten_password_is_reset_with_the_recovery_key_and_files_stay() {
     let (s, _) = call(&client, "GET", "/api/v1/auth/recovery-key", &alice, None).await;
     assert_eq!(s, Status::Unauthorized);
     assert_eq!(
-        login(&client, "alice", old_password).await.0,
+        login(&client, "alice", &old_password).await.0,
         Status::Unauthorized
     );
 
     // The new password unlocks the same files.
-    let (s, alice) = login(&client, "alice", "brand-new-password-1").await;
+    let (s, alice) = login(&client, "alice", &new_password).await;
     assert_eq!(s, Status::Ok);
     assert_eq!(
         get(&client, &alice, "secret.txt").await,
@@ -230,9 +241,9 @@ async fn a_new_key_replaces_the_old_one_and_revoking_removes_it() {
     let tmp = tempfile::tempdir().unwrap();
     let client = page_test_client(&tmp).await;
     let alice = user(&client, "alice", "failsafe_user").await;
-    let pw = "alice-login-password-123";
-    let first = create_key(&client, &alice, pw).await;
-    let second = create_key(&client, &alice, pw).await;
+    let pw = login_pw("alice");
+    let first = create_key(&client, &alice, &pw).await;
+    let second = create_key(&client, &alice, &pw).await;
     assert_ne!(first, second);
 
     let check = |k: &str| {
@@ -269,11 +280,11 @@ async fn a_new_key_replaces_the_old_one_and_revoking_removes_it() {
     assert_eq!(v["enabled"], false);
     let (s, v) = recover(
         &client,
-        json!({ "username": "alice", "recovery_key": second, "new_password": "brand-new-password-1" }),
+        json!({ "username": "alice", "recovery_key": second, "new_password": fresh_pw("new") }),
     )
     .await;
     assert_eq!((s, code(&v)), (Status::Forbidden, "bad_passphrase"));
-    assert_eq!(login(&client, "alice", pw).await.0, Status::Ok);
+    assert_eq!(login(&client, "alice", &pw).await.0, Status::Ok);
 }
 
 #[tokio::test]
@@ -294,7 +305,7 @@ async fn accounts_without_a_recovery_key_are_unaffected() {
         "POST",
         "/api/v1/auth/recovery-key",
         &bob,
-        Some(json!({ "password": "bob-login-password-123" })),
+        Some(json!({ "password": login_pw("bob") })),
     )
     .await;
     assert_eq!((s, code(&v)), (Status::UnprocessableEntity, "validation"));
@@ -304,7 +315,7 @@ async fn accounts_without_a_recovery_key_are_unaffected() {
     for name in ["bob", "carol"] {
         let (s, v) = recover(
             &client,
-            json!({ "username": name, "recovery_key": stranger_key(), "new_password": "brand-new-password-1" }),
+            json!({ "username": name, "recovery_key": stranger_key(), "new_password": fresh_pw("new") }),
         )
         .await;
         assert_eq!(
@@ -316,7 +327,7 @@ async fn accounts_without_a_recovery_key_are_unaffected() {
     assert_eq!(key_row(&client, "carol").await, carol_before);
     assert_eq!(key_row(&client, "bob").await, bob_before);
     assert_eq!(
-        login(&client, "carol", "carol-login-password-123").await.0,
+        login(&client, "carol", &login_pw("carol")).await.0,
         Status::Ok
     );
     let (n,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM recovery_keys")
@@ -330,7 +341,10 @@ async fn accounts_without_a_recovery_key_are_unaffected() {
 async fn two_password_accounts_choose_a_new_encryption_password() {
     let tmp = tempfile::tempdir().unwrap();
     let client = page_test_client(&tmp).await;
-    let pw = "dana-login-password-123";
+    let pw = login_pw("dana");
+    let old_enc = fresh_pw("enc");
+    let new_login = fresh_pw("login");
+    let new_enc = fresh_pw("enc");
     let r = client
         .post("/api/v1/auth/register")
         .header(ContentType::JSON)
@@ -340,14 +354,14 @@ async fn two_password_accounts_choose_a_new_encryption_password() {
         .dispatch()
         .await;
     assert_eq!(r.status(), Status::Ok);
-    let (_, dana) = login(&client, "dana", pw).await;
+    let (_, dana) = login(&client, "dana", &pw).await;
     let (s, v) = call(
         &client,
         "POST",
         "/api/v1/auth/setup-library",
         &dana,
         Some(json!({ "tier": "pure_user", "password_mode": "separate",
-                     "password": pw, "encryption_password": "dana-encryption-pw-1" })),
+                     "password": pw, "encryption_password": old_enc })),
     )
     .await;
     assert_eq!(s, Status::Ok, "{v}");
@@ -357,9 +371,9 @@ async fn two_password_accounts_choose_a_new_encryption_password() {
 
     // A new encryption password is required, and must differ.
     for body in [
-        json!({ "username": "dana", "recovery_key": key, "new_password": "dana-new-login-pw-1" }),
-        json!({ "username": "dana", "recovery_key": key, "new_password": "dana-new-login-pw-1",
-                "new_encryption_password": "dana-new-login-pw-1" }),
+        json!({ "username": "dana", "recovery_key": key, "new_password": new_login }),
+        json!({ "username": "dana", "recovery_key": key, "new_password": new_login,
+                "new_encryption_password": new_login }),
     ] {
         let (s, v) = recover(&client, body).await;
         assert_eq!(
@@ -376,19 +390,19 @@ async fn two_password_accounts_choose_a_new_encryption_password() {
 
     let (s, v) = recover(
         &client,
-        json!({ "username": "dana", "recovery_key": key, "new_password": "dana-new-login-pw-1",
-                "new_encryption_password": "dana-new-enc-pw-22" }),
+        json!({ "username": "dana", "recovery_key": key, "new_password": new_login,
+                "new_encryption_password": new_enc }),
     )
     .await;
     assert_eq!(s, Status::Ok, "{v}");
-    let (s, dana) = login(&client, "dana", "dana-new-login-pw-1").await;
+    let (s, dana) = login(&client, "dana", &new_login).await;
     assert_eq!(s, Status::Ok);
     let (s, v) = call(
         &client,
         "POST",
         "/api/v1/auth/unlock",
         &dana,
-        Some(json!({ "password": "dana-encryption-pw-1" })),
+        Some(json!({ "password": old_enc })),
     )
     .await;
     assert_eq!(code(&v), "bad_passphrase", "{s}");
@@ -397,7 +411,7 @@ async fn two_password_accounts_choose_a_new_encryption_password() {
         "POST",
         "/api/v1/auth/unlock",
         &dana,
-        Some(json!({ "password": "dana-new-enc-pw-22" })),
+        Some(json!({ "password": new_enc })),
     )
     .await;
     assert_eq!(s, Status::Ok, "{v}");
@@ -434,11 +448,13 @@ async fn unlock_space(client: &Client, token: &str, space: &str, password: &str)
 
 #[tokio::test]
 async fn a_password_space_can_get_a_new_password_with_its_recovery_key() {
+    let pw1 = fresh_pw("space");
+    let pw2 = fresh_pw("space");
     let tmp = tempfile::tempdir().unwrap();
     let client = page_test_client(&tmp).await;
     let alice = user(&client, "alice", "server").await;
     let bob = user(&client, "bob", "server").await;
-    let space = password_space(&client, &alice, "space-password-1").await;
+    let space = password_space(&client, &alice, &pw1).await;
     let (s, _) = call(
         &client,
         "POST",
@@ -477,13 +493,14 @@ async fn a_password_space_can_get_a_new_password_with_its_recovery_key() {
     let recover_space = |token: String, k: String| {
         let client = &client;
         let space = space.clone();
+        let pw2 = pw2.clone();
         async move {
             call(
                 client,
                 "POST",
                 &format!("/api/v1/spaces/{space}/recover"),
                 &token,
-                Some(json!({ "recovery_key": k, "new_password": "space-password-2" })),
+                Some(json!({ "recovery_key": k, "new_password": pw2 })),
             )
             .await
         }
@@ -509,14 +526,8 @@ async fn a_password_space_can_get_a_new_password_with_its_recovery_key() {
         download(&client, &bob, &space, "plan.txt").await.0,
         Status::Locked
     );
-    assert_ne!(
-        unlock_space(&client, &bob, &space, "space-password-1").await,
-        Status::Ok
-    );
-    assert_eq!(
-        unlock_space(&client, &bob, &space, "space-password-2").await,
-        Status::Ok
-    );
+    assert_ne!(unlock_space(&client, &bob, &space, &pw1).await, Status::Ok);
+    assert_eq!(unlock_space(&client, &bob, &space, &pw2).await, Status::Ok);
     assert_eq!(
         download(&client, &bob, &space, "plan.txt").await,
         (Status::Ok, "the plan".to_string())
@@ -540,10 +551,12 @@ async fn a_password_space_can_get_a_new_password_with_its_recovery_key() {
 
 #[tokio::test]
 async fn space_recovery_refuses_a_stale_wrap_and_goes_with_the_space() {
+    let pw1 = fresh_pw("space");
+    let pw2 = fresh_pw("space");
     let tmp = tempfile::tempdir().unwrap();
     let client = page_test_client(&tmp).await;
     let alice = user(&client, "alice", "server").await;
-    let space_id = password_space(&client, &alice, "space-password-1").await;
+    let space_id = password_space(&client, &alice, &pw1).await;
     let (_, v) = call(
         &client,
         "POST",
@@ -564,7 +577,7 @@ async fn space_recovery_refuses_a_stale_wrap_and_goes_with_the_space() {
         "PUT",
         &format!("/api/v1/spaces/{space_id}/protection"),
         &alice,
-        Some(json!({ "mode": "password", "password": "space-password-3" })),
+        Some(json!({ "mode": "password", "password": fresh_pw("space") })),
     )
     .await;
     assert_eq!(s, Status::Ok, "{v}");
@@ -579,16 +592,9 @@ async fn space_recovery_refuses_a_stale_wrap_and_goes_with_the_space() {
         .fetch_one(pool(&client))
         .await
         .unwrap();
-    let err = recovery_keys::recover_space(
-        pool(&client),
-        unlock,
-        &stale,
-        &alice_id,
-        &key,
-        "space-password-2",
-    )
-    .await
-    .unwrap_err();
+    let err = recovery_keys::recover_space(pool(&client), unlock, &stale, &alice_id, &key, &pw2)
+        .await
+        .unwrap_err();
     assert!(matches!(err, AppError::Conflict(_)), "{err:?}");
     let after: Vec<u8> = sqlx::query_scalar("SELECT encrypted_data_key FROM spaces WHERE id = ?")
         .bind(&space_id)
@@ -602,16 +608,9 @@ async fn space_recovery_refuses_a_stale_wrap_and_goes_with_the_space() {
         .await
         .unwrap()
         .unwrap();
-    recovery_keys::recover_space(
-        pool(&client),
-        unlock,
-        &fresh,
-        &alice_id,
-        &key,
-        "space-password-2",
-    )
-    .await
-    .unwrap();
+    recovery_keys::recover_space(pool(&client), unlock, &fresh, &alice_id, &key, &pw2)
+        .await
+        .unwrap();
 
     sqlx::query("DELETE FROM spaces WHERE id = ?")
         .bind(&space_id)
@@ -627,22 +626,40 @@ async fn space_recovery_refuses_a_stale_wrap_and_goes_with_the_space() {
 
 #[tokio::test]
 async fn the_pages_offer_create_show_once_and_recover() {
-    use super::page_routes::{alice_password, signed_in_with_library};
+    use super::page_routes::get_csrf_token;
 
+    let pw1 = fresh_pw("space");
     let tmp = tempfile::tempdir().unwrap();
     let client = page_test_client(&tmp).await;
-    let csrf = signed_in_with_library(&client).await;
-    let pw = alice_password();
-    let (_, token) = login(&client, "alice", &pw).await;
+    // Erin is on Maximum protection and signs in through the browser.
+    let pw = fresh_pw("erin");
+    let r = client
+        .post("/api/v1/auth/register")
+        .header(ContentType::JSON)
+        .body(
+            json!({ "username": "erin", "email": "erin@example.com", "password": pw }).to_string(),
+        )
+        .dispatch()
+        .await;
+    assert_eq!(r.status(), Status::Ok);
+    let (_, token) = login(&client, "erin", &pw).await;
     let (s, v) = call(
         &client,
-        "PUT",
-        "/api/v1/auth/encryption",
+        "POST",
+        "/api/v1/auth/setup-library",
         &token,
-        Some(json!({ "current_password": pw, "tier": "pure_user", "password_mode": "single" })),
+        Some(json!({ "tier": "pure_user", "password_mode": "single", "password": pw })),
     )
     .await;
     assert_eq!(s, Status::Ok, "{v}");
+    let csrf = get_csrf_token(&client, "/login").await;
+    let r = client
+        .post("/login")
+        .header(ContentType::Form)
+        .body(format!("username=erin&password={pw}&csrf_token={csrf}"))
+        .dispatch()
+        .await;
+    assert_eq!(r.status(), Status::SeeOther);
 
     let page = |url: &'static str| {
         let client = &client;
@@ -677,7 +694,7 @@ async fn the_pages_offer_create_show_once_and_recover() {
     assert!(page("/recover").await.contains("Use your recovery key"));
 
     // A password space shows its own section, and the recovery form when locked.
-    let space = password_space(&client, &token, "space-password-1").await;
+    let space = password_space(&client, &token, &pw1).await;
     let r = client
         .post(format!("/spaces/{space}/settings/recovery-key"))
         .header(ContentType::Form)
