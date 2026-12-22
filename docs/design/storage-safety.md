@@ -166,7 +166,8 @@ Proposals that don't need #44:
 
 ## 5. Requirements for end-to-end encryption (#44)
 
-The #44 design is accepted only if it meets all of these.
+The #44 design is accepted only if it meets all of these. The design itself
+is `docs/design/e2ee.md`; its §20 maps each item to where it is met.
 
 1. **Recovery is a choice the user makes, once.** Every E2EE account has at
    least one recovery path the user picked: a recovery key (as in 4), a second
