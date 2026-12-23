@@ -17,6 +17,7 @@ mod id_routes;
 mod integrity;
 mod library_fs;
 mod page_routes;
+mod password_sign_out;
 mod recovery_keys;
 mod replace_keeps_old;
 mod setup_flow;

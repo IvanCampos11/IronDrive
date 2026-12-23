@@ -203,8 +203,13 @@ Forgets the account's unlocked key. `200`: the encryption status.
 
 ### `POST /api/v1/auth/password`
 
-Body: `{"current_password", "new_password"}`. Changes the login password.
-`200`: `{"message"}`. Errors: `bad_passphrase`, `validation`.
+Body: `{"current_password", "new_password", "sign_out_others"?}`. Changes
+the login password. Other sessions and device tokens stay signed in, unless
+`sign_out_others` is `true`: then every session and device token except the
+one making the request is signed out in the same step (revoked device tokens
+get `401 token_revoked`). `200`: `{"message", "signed_out": {"sessions",
+"devices"}}` with how many were signed out. Errors: `bad_passphrase`,
+`validation`.
 
 ### `POST /api/v1/auth/encryption-password`
 
@@ -310,6 +315,13 @@ yours.
 
 Revokes the device: its token stops working at once (`401 token_revoked`).
 `200`: `{"message"}`. `404` if it isn't yours.
+
+### `POST /api/v1/devices/sign-out-others`
+
+Signs out everywhere else: ends every other session and revokes every device
+token, keeping only the session token making the request. Only with a session
+token (`403 forbidden` with a device token). `200`: `{"sessions", "devices"}`
+with how many were signed out.
 
 ## Personal library
 

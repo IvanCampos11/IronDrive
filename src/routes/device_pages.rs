@@ -1,5 +1,5 @@
-//! Settings › Devices (#100): make a sign-in token for an app, or sign a
-//! device out. A new token is rendered straight into the response (never
+//! Settings › Devices (#100): make a sign-in token for an app, sign a
+//! device out, or sign out everywhere except this browser. A new token is rendered straight into the response (never
 //! through a flash cookie or a redirect) and marked `no-store`.
 
 // Flash<Redirect> on both sides, as in the other page handlers.
@@ -13,11 +13,12 @@ use rocket_dyn_templates::{context, Template};
 
 use crate::db::DbPool;
 use crate::errors::AppError;
+use crate::guards::caller_token::CallerToken;
 use crate::guards::csrf_guard::{ensure_csrf_token, validate_csrf};
 use crate::guards::SessionSetupComplete;
 use crate::routes::encryption::{UNLOCK_ATTEMPTS, UNLOCK_WINDOW_SECS};
 use crate::services::rate_limit::RateLimiter;
-use crate::services::{auth_service, devices};
+use crate::services::{auth_service, devices, sign_out};
 
 const DEVICES: &str = "/settings#devices";
 
@@ -113,6 +114,23 @@ pub async fn revoke_device(
     ))
 }
 
+/// POST /settings/devices/sign-out-others — end every other session and
+/// revoke every device token; this browser stays signed in.
+#[post("/settings/devices/sign-out-others", data = "<form>")]
+pub async fn sign_out_others(
+    pool: &State<DbPool>,
+    cookies: &CookieJar<'_>,
+    user: SessionSetupComplete,
+    caller: CallerToken,
+    form: Form<CsrfForm>,
+) -> Result<Flash<Redirect>, Flash<Redirect>> {
+    csrf(cookies, &form.csrf_token)?;
+    let done = sign_out::others(pool.inner(), &user.0.id, caller.0.as_deref())
+        .await
+        .map_err(back)?;
+    Ok(Flash::success(Redirect::to(DEVICES), done.summary()))
+}
+
 pub fn routes() -> Vec<Route> {
-    routes![create_device, revoke_device]
+    routes![create_device, revoke_device, sign_out_others]
 }

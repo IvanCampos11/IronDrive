@@ -16,6 +16,7 @@ use rocket_dyn_templates::{context, Template};
 
 use crate::db::DbPool;
 use crate::errors::AppError;
+use crate::guards::caller_token::CallerToken;
 use crate::guards::csrf_guard::{ensure_csrf_token, validate_csrf, CsrfXhr};
 use crate::guards::space_guard::{SessionSpaceAdmin, SessionSpaceReader};
 use crate::guards::SessionSetupComplete;
@@ -23,6 +24,7 @@ use crate::services::crypto_service::MasterKey;
 use crate::services::key_service;
 use crate::services::rate_limit::{ClientIp, RateLimiter};
 use crate::services::recovery_service;
+use crate::services::sign_out;
 use crate::services::unlock_state::UnlockState;
 
 use super::encryption::{UNLOCK_ATTEMPTS, UNLOCK_WINDOW_SECS};
@@ -233,6 +235,9 @@ pub struct PasswordForm {
     pub current_password: String,
     pub new_password: String,
     pub new_password_confirm: String,
+    /// "Also sign out all other devices" checkbox.
+    #[field(default = false)]
+    pub sign_out_others: bool,
 }
 
 /// POST /settings/password — change the login password.
@@ -245,6 +250,7 @@ pub async fn change_password_submit(
     rate_limiter: &State<RateLimiter>,
     cookies: &CookieJar<'_>,
     user: SessionSetupComplete,
+    caller: CallerToken,
     form: Form<PasswordForm>,
 ) -> Result<Flash<Redirect>, Flash<Redirect>> {
     const BACK: &str = "/settings#security";
@@ -263,17 +269,24 @@ pub async fn change_password_submit(
             AppError::Validation("The new passwords don't match.".into()),
         ));
     }
-    key_service::change_login_password(
+    let signed_out = key_service::change_login_password(
         pool.inner(),
         master_key.inner(),
         unlock_state.inner(),
         &user.0.id,
         &form.current_password,
         &form.new_password,
+        form.sign_out_others
+            .then_some(sign_out::Except(caller.0.as_deref())),
     )
     .await
     .map_err(|e| flash_err(BACK, e))?;
-    Ok(Flash::success(Redirect::to(BACK), "Password changed."))
+    let message = if form.sign_out_others {
+        format!("Password changed. {}", signed_out.summary())
+    } else {
+        "Password changed.".to_string()
+    };
+    Ok(Flash::success(Redirect::to(BACK), message))
 }
 
 /// POST /settings/encryption-password — change the separate encryption password.
@@ -284,6 +297,7 @@ pub async fn change_encryption_password_submit(
     rate_limiter: &State<RateLimiter>,
     cookies: &CookieJar<'_>,
     user: SessionSetupComplete,
+    caller: CallerToken,
     form: Form<PasswordForm>,
 ) -> Result<Flash<Redirect>, Flash<Redirect>> {
     const BACK: &str = "/settings#security";
