@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod capabilities;
 pub mod changes;
 pub mod deleted_spaces;
 pub mod device_pages;
@@ -24,6 +25,7 @@ use rocket::Route;
 pub fn all_routes() -> Vec<Route> {
     let mut routes = Vec::new();
     routes.extend(health::routes());
+    routes.extend(capabilities::routes());
     routes.extend(auth::routes());
     routes.extend(devices::routes());
     routes.extend(library::routes());

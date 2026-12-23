@@ -1795,8 +1795,8 @@ the Service Worker (§12.2.5), and copy reuses blobs (§7.3).
 
 **Endpoints** (a sketch, final names in each slice):
 
-- `GET /api/v1/capabilities` →
-  `e2ee: {version: 1, beta: true, formats: ["IDE1"], kems: [25722], sig_algs: [1]}`
+- `GET /api/v1/capabilities` (already there, see docs/API.md) gains
+  `features.e2ee: {version: 1, beta: true, formats: ["IDE1"], kems: [25722], sig_algs: [1]}`
   (25722 = `0x647a`).
 - Account: `POST /api/v1/auth/prelogin`, `GET/POST /api/v1/e2ee/account`,
   `POST/DELETE /api/v1/e2ee/slots[/<id>]`, `POST /api/v1/e2ee/account/rotate`,
