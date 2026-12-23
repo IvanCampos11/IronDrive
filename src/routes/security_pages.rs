@@ -235,7 +235,7 @@ pub struct PasswordForm {
     pub current_password: String,
     pub new_password: String,
     pub new_password_confirm: String,
-    /// "Also sign out all other devices" checkbox.
+    /// "Also sign out all other devices" checkbox (login password only).
     #[field(default = false)]
     pub sign_out_others: bool,
 }
@@ -297,7 +297,6 @@ pub async fn change_encryption_password_submit(
     rate_limiter: &State<RateLimiter>,
     cookies: &CookieJar<'_>,
     user: SessionSetupComplete,
-    caller: CallerToken,
     form: Form<PasswordForm>,
 ) -> Result<Flash<Redirect>, Flash<Redirect>> {
     const BACK: &str = "/settings#security";

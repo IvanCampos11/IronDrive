@@ -68,7 +68,8 @@ fn default_mode() -> String {
 pub struct ChangePasswordBody {
     pub current_password: String,
     pub new_password: String,
-    /// Also sign out every other session and device token.
+    /// Also sign out every other session and device token (login password
+    /// only; ignored for the encryption password).
     #[serde(default)]
     pub sign_out_others: bool,
 }
@@ -261,9 +262,8 @@ pub async fn change_encryption_password(
     master_key: &State<MasterKey>,
     rate_limiter: &State<RateLimiter>,
     user: SetupComplete,
-    caller: CallerToken,
     body: Json<ChangePasswordBody>,
-) -> Result<Json<PasswordChanged>, AppError> {
+) -> Result<Json<Message>, AppError> {
     if !rate_limiter.check(
         &format!("unlock:{}", user.0.id),
         UNLOCK_ATTEMPTS,
