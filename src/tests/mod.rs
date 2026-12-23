@@ -22,6 +22,7 @@ mod replace_keeps_old;
 mod setup_flow;
 mod space_keys;
 mod space_trash_permissions;
+mod trash_ids;
 mod spaces;
 mod storage;
 mod trash_safety;

@@ -320,8 +320,9 @@ All routes need a set-up, unlocked account.
 
 `id` is permanent: it stays the same when the entry is renamed, moved or
 overwritten, and a folder's contents keep their IDs when the folder moves. It
-is dropped when the entry is deleted or moved to the trash (a restored entry
-gets a new one). `parent_id` is the ID of the containing folder; for
+stops resolving while the entry is in the trash and comes back when the entry
+is restored, together with the IDs of everything inside it. Deleting for good
+drops it. `parent_id` is the ID of the containing folder; for
 top-level entries it is the ID of the library (or space) itself. IDs are
 assigned the first time an entry is listed or looked up.
 
@@ -506,7 +507,16 @@ expires; no bearer header is needed.
 
 ### `POST /api/v1/library/trash/<id>/restore`
 
-`200`: `{"id", "path"}`, where `path` is where the item was restored.
+`200`: `{"id", "path", "entry_id", "parent_id", "id_kept", "new_ids"}`.
+`id` is the trash item's ID and `path` is where it was restored (with
+" (restored)" added to the name if the old one is taken). `entry_id` is the
+restored entry's ID, normally the one it had before it was trashed, and so are
+the IDs inside a restored folder. `id_kept` is `false` when the entry got a
+new ID instead: its old one is in use again (only possible after a database
+restore or similar), or it was trashed by a version before IDs were kept.
+`new_ids` counts the entries, this one and those inside it, whose old ID was
+in use and that got a new one. The change feed reports the restored entry and
+everything inside it that had an ID.
 
 ### `DELETE /api/v1/library/trash/<id>`
 
@@ -574,7 +584,9 @@ before giving up on an unknown parent. Item types:
     like this; compare `parent_id` and `name` with what you have.
   - `deleted: true`: gone (deleted or moved to the trash). A deleted folder
     takes everything below it; the entries inside aren't listed. Restoring
-    from the trash gives entries new IDs.
+    from the trash brings the same IDs back: the entry and everything inside
+    it show up again as `deleted: false` (see the restore response's
+    `id_kept`).
   - `locked: true` (no `entry`): changed in a space whose key you haven't
     opened. Unlock the space and fetch it (`GET /api/v1/files/<id>`).
 - `space_added` (`space_id`, `name`): you can now see this space. List it.
@@ -788,6 +800,7 @@ emptying the trash needs `admin` (`403` otherwise).
 
 ### `GET /api/v1/spaces/<_id>/trash`
 ### `POST /api/v1/spaces/<_id>/trash/<id>/restore`
+
 ### `DELETE /api/v1/spaces/<_id>/trash/<id>`
 ### `DELETE /api/v1/spaces/<_id>/trash`
 

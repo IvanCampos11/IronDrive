@@ -225,7 +225,8 @@ async fn deletes_trash_and_restores() {
     let v = since(&client, &alice, &cursor).await;
     let back = one(&v, "d.txt");
     assert_eq!(back["deleted"], false);
-    assert_ne!(back["id"], d, "a restored entry has a new ID");
+    assert_eq!(back["id"], d, "a restored entry keeps its ID");
+    assert_eq!(r["entry_id"], d);
 }
 
 #[tokio::test]

@@ -4,7 +4,8 @@
 //! path → ID table (`entry_ids`) so the API can return an ID that stays the
 //! same when an entry is renamed or moved. IDs are handed out lazily the
 //! first time an entry is listed or looked up, and follow the entry through
-//! `moved`. A deleted entry's ID is dropped with `forget`.
+//! `moved`. A deleted entry's ID is dropped with `forget`; an entry moved to
+//! the trash keeps its IDs with the trash item (`trashed`, `trash_ids`).
 //!
 //! The root of a library or space has no row: its ID is the library or
 //! space ID itself, and it is the `parent_id` of every top-level entry.
@@ -16,7 +17,7 @@ use uuid::Uuid;
 use crate::db::DbPool;
 use crate::errors::AppError;
 use crate::services::fs_service::{FsEntry, TargetKind};
-use crate::services::{changes, fingerprints};
+use crate::services::{changes, fingerprints, trash_ids};
 
 /// Normalize a user path the way listings report it: `/`-separated, with no
 /// leading or trailing slash.
@@ -206,7 +207,7 @@ pub async fn attach(
 
 /// Range of paths below `dir`: `dir/…` sorts between `dir/` and `dir0`
 /// (`0` is the character after `/`), so no LIKE escaping is needed.
-fn below(dir: &str) -> (String, String) {
+pub(crate) fn below(dir: &str) -> (String, String) {
     (format!("{dir}/"), format!("{dir}0"))
 }
 
@@ -291,11 +292,37 @@ pub async fn forget(
     target_id: &str,
     path: &str,
 ) -> Result<(), AppError> {
+    forget_with(pool, kind, target_id, path, None).await
+}
+
+/// An entry (and everything below it) was moved to the trash as
+/// `trash_id`. Same as [`forget`] for the live table and the feed, but the
+/// IDs are kept with the trash item so a restore brings them back.
+pub async fn trashed(
+    pool: &DbPool,
+    kind: TargetKind,
+    target_id: &str,
+    path: &str,
+    trash_id: &str,
+) -> Result<(), AppError> {
+    forget_with(pool, kind, target_id, path, Some(trash_id)).await
+}
+
+async fn forget_with(
+    pool: &DbPool,
+    kind: TargetKind,
+    target_id: &str,
+    path: &str,
+    trash_id: Option<&str>,
+) -> Result<(), AppError> {
     let path = normalize(path);
     if path.is_empty() {
         return Ok(());
     }
     let mut tx = pool.begin().await?;
+    if let Some(trash_id) = trash_id {
+        trash_ids::park(&mut tx, kind, target_id, &path, trash_id).await?;
+    }
     let id: Option<String> = sqlx::query_scalar(
         "SELECT id FROM entry_ids WHERE target_type = ? AND target_id = ? AND path = ?",
     )
@@ -316,8 +343,8 @@ pub async fn forget(
     Ok(())
 }
 
-async fn forget_in(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+pub(crate) async fn forget_in(
+    conn: &mut sqlx::SqliteConnection,
     kind: TargetKind,
     target_id: &str,
     path: &str,
@@ -332,7 +359,7 @@ async fn forget_in(
     .bind(path)
     .bind(&lo)
     .bind(&hi)
-    .execute(&mut **tx)
+    .execute(&mut *conn)
     .await?;
     Ok(())
 }
