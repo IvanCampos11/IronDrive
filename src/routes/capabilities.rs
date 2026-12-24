@@ -1,0 +1,126 @@
+//! `GET /api/v1/capabilities`: what this server supports, so clients check
+//! for a feature instead of comparing version numbers (e2ee.md §17).
+//!
+//! Needs no sign-in: apps call it when the user types a server address.
+//! A feature is listed only when the server has it; clients must ignore
+//! features they don't know. Each feature is an object with a `version`
+//! (bumped when its behaviour grows in a way clients may want to check) and
+//! any limits a client needs. End-to-end encryption will be announced as
+//! `features.e2ee` (e2ee.md §17).
+
+use rocket::serde::json::Json;
+use rocket::{Route, State};
+use serde::Serialize;
+
+use crate::config::AppConfig;
+use crate::services::{change_feed, changes};
+
+/// The `/api/v1` in every route. Goes up only with a breaking API change.
+pub const API_VERSION: u32 = 1;
+
+#[derive(Debug, Serialize)]
+pub struct Capabilities {
+    pub server: &'static str,
+    pub version: &'static str,
+    pub api_version: u32,
+    pub features: Features,
+    pub limits: Limits,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Features {
+    /// Permanent entry IDs and the `/api/v1/files/<id>` routes.
+    pub stable_ids: Feature,
+    /// Etags, `If-Match` / `If-None-Match`, conflict copies.
+    pub conditional_writes: Feature,
+    pub change_feed: ChangeFeed,
+    /// Per-device tokens, `401 token_revoked`.
+    pub device_tokens: Feature,
+    /// Recovery keys for password-protected accounts and spaces.
+    pub recovery_keys: Feature,
+    pub chunked_uploads: ChunkedUploads,
+    /// Deleted spaces stay restorable from the trash for a while.
+    pub deleted_spaces: Retention,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Feature {
+    pub version: u32,
+}
+
+const V1: Feature = Feature { version: 1 };
+
+#[derive(Debug, Serialize)]
+pub struct ChangeFeed {
+    pub version: u32,
+    pub max_limit: i64,
+    pub max_wait_secs: u64,
+    pub retention_days: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ChunkedUploads {
+    pub version: u32,
+    pub chunk_size_bytes: u64,
+    pub max_parallel_chunks: u32,
+    pub expiry_hours: u64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Retention {
+    pub version: u32,
+    /// Days before a deleted item is removed for good; 0 means never.
+    pub retention_days: u64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Limits {
+    /// Largest file, through chunked upload.
+    pub max_upload_bytes: u64,
+    /// Largest body for the single-request upload routes.
+    pub max_direct_upload_bytes: u64,
+}
+
+pub fn capabilities(config: &AppConfig) -> Capabilities {
+    Capabilities {
+        server: "IronDrive",
+        version: env!("CARGO_PKG_VERSION"),
+        api_version: API_VERSION,
+        features: Features {
+            stable_ids: V1,
+            conditional_writes: V1,
+            change_feed: ChangeFeed {
+                version: 1,
+                max_limit: change_feed::MAX_LIMIT,
+                max_wait_secs: change_feed::MAX_WAIT_SECS,
+                retention_days: changes::RETENTION_DAYS,
+            },
+            device_tokens: V1,
+            recovery_keys: V1,
+            chunked_uploads: ChunkedUploads {
+                version: 1,
+                chunk_size_bytes: config.chunk_size_bytes,
+                max_parallel_chunks: config.max_parallel_chunks,
+                expiry_hours: config.chunk_upload_expiry_hours,
+            },
+            deleted_spaces: Retention {
+                version: 1,
+                retention_days: config.trash_retention_days,
+            },
+        },
+        limits: Limits {
+            max_upload_bytes: config.max_upload_bytes,
+            max_direct_upload_bytes: config.direct_upload_limit(),
+        },
+    }
+}
+
+/// GET /api/v1/capabilities — server version, API version and features.
+#[get("/api/v1/capabilities")]
+pub fn get_capabilities(config: &State<AppConfig>) -> Json<Capabilities> {
+    Json(capabilities(config.inner()))
+}
+
+pub fn routes() -> Vec<Route> {
+    routes![get_capabilities]
+}

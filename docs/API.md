@@ -142,6 +142,56 @@ write. Folder etags change when anything inside them changes, so
 No authentication. `200` with `{"status": "ok", "version"}` while the server is up.
 Not under `/api/v1`, so not checked by the route test.
 
+## Capabilities
+
+Clients should check here for a feature instead of comparing version
+numbers. A feature is listed only when the server has it; ignore features
+you don't know. Each one has a `version`, raised when it gains behaviour a
+client may want to check for.
+
+### `GET /api/v1/capabilities`
+
+No authentication, so apps can check a server address before signing in.
+`200`:
+
+```json
+{
+  "server": "IronDrive",
+  "version": "1.0.0",
+  "api_version": 1,
+  "features": {
+    "stable_ids": {"version": 1},
+    "conditional_writes": {"version": 1},
+    "change_feed": {"version": 1, "max_limit": 1000, "max_wait_secs": 30, "retention_days": 30},
+    "device_tokens": {"version": 1},
+    "recovery_keys": {"version": 1},
+    "chunked_uploads": {"version": 1, "chunk_size_bytes": 8388608, "max_parallel_chunks": 4, "expiry_hours": 24},
+    "deleted_spaces": {"version": 1, "retention_days": 30}
+  },
+  "limits": {"max_upload_bytes": 5368709120, "max_direct_upload_bytes": 52428800}
+}
+```
+
+- `version` is the server release (the same as `/health`). `api_version` is
+  the `/api/v1` in the paths, which only changes with a breaking API change.
+- `stable_ids`: permanent entry IDs and the [ID-based file routes](#id-based-file-routes).
+- `conditional_writes`: `etag`, `If-Match` / `If-None-Match` and conflict
+  copies ([Conditional writes](#conditional-writes)).
+- `change_feed`: [`GET /api/v1/changes`](#change-feed), with its page and
+  wait limits and how long changes are kept.
+- `device_tokens`: [per-device tokens](#devices) and `401 token_revoked`.
+- `recovery_keys`: [recovery keys](#recovery-keys) for password-protected
+  accounts and spaces.
+- `chunked_uploads`: [chunked upload](#chunked-upload) with this server's
+  chunk size, parallel chunks and how long an unfinished upload is kept.
+- `deleted_spaces`: deleted spaces can be restored from the trash for
+  `retention_days` (`0`: until someone deletes them for good).
+- `limits`: `max_upload_bytes` is the largest file (through chunked upload),
+  `max_direct_upload_bytes` the largest single-request upload.
+
+End-to-end encryption will appear as `features.e2ee` (see
+`docs/design/e2ee.md` §17); until then it is absent.
+
 ## Auth
 
 ### `POST /api/v1/auth/register`
