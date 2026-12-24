@@ -35,6 +35,7 @@ use crate::services::crypto_service::{
     aes_gcm_unwrap, aes_gcm_wrap, wrap_data_key, DataKey, MasterKey,
 };
 use crate::services::key_crypto::{self, UserSecret};
+use crate::services::sign_out::{self, SignedOut};
 use crate::services::unlock_state::UnlockState;
 
 pub const TIER_SERVER: &str = "server";
@@ -952,7 +953,9 @@ pub async fn resync_spaces(pool: &DbPool, unlock: &UnlockState, space_ids: &[Str
 
 /// Change the login password. In `single` mode on a password tier, the keys
 /// are re-wrapped under the new password in the same transaction, so the two
-/// can't drift apart.
+/// can't drift apart. Sessions and device tokens stay signed in unless
+/// `sign_out_others` is given, which signs out all but that one in the same
+/// transaction.
 pub async fn change_login_password(
     pool: &DbPool,
     master: &MasterKey,
@@ -960,7 +963,8 @@ pub async fn change_login_password(
     user_id: &str,
     current: &str,
     new_password: &str,
-) -> Result<(), AppError> {
+    sign_out_others: Option<sign_out::Except<'_>>,
+) -> Result<SignedOut, AppError> {
     crate::services::auth_service::verify_user_password(pool, user_id, current).await?;
     let new_hash = crate::services::auth_service::hash_new_password(new_password).await?;
 
@@ -995,9 +999,24 @@ pub async fn change_login_password(
         .execute(&mut *tx)
         .await?;
     }
+    let signed_out = match sign_out_others {
+        Some(sign_out::Except(keep)) => sign_out::others_in(&mut tx, user_id, keep).await?,
+        None => SignedOut::default(),
+    };
     tx.commit().await?;
-    tracing::info!(user_id = %user_id, keys_rewrapped = rewrap.is_some(), "Login password changed");
-    Ok(())
+    tracing::info!(
+        user_id = %user_id,
+        keys_rewrapped = rewrap.is_some(),
+        sessions_signed_out = signed_out.sessions,
+        devices_signed_out = signed_out.devices,
+        "Login password changed"
+    );
+    if sign_out_others.is_some() {
+        if let Err(e) = lock_if_no_sessions(pool, unlock, user_id).await {
+            tracing::warn!(user_id = %user_id, error = %e, "Could not check for live sessions");
+        }
+    }
+    Ok(signed_out)
 }
 
 /// Change the separate encryption password (`separate` mode only).

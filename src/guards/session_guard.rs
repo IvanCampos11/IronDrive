@@ -17,7 +17,7 @@ pub struct SessionUser(pub User);
 pub struct SessionSetupComplete(pub User);
 
 /// Extracts the raw session token from cookie, if present and valid format.
-fn extract_cookie_token(request: &Request<'_>) -> Option<String> {
+pub(crate) fn extract_cookie_token(request: &Request<'_>) -> Option<String> {
     let cookie = request.cookies().get(COOKIE_NAME)?;
     let token = cookie.value().trim().to_string();
     if token.is_empty() {

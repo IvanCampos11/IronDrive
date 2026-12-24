@@ -20,6 +20,7 @@ pub mod rate_limit;
 pub mod recovery_keys;
 pub mod recovery_service;
 pub mod replaced_files;
+pub mod sign_out;
 pub mod space_service;
 pub mod trash_ids;
 pub mod trash_service;

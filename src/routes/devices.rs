@@ -8,9 +8,11 @@ use serde::{Deserialize, Serialize};
 use crate::db::DbPool;
 use crate::errors::AppError;
 use crate::guards::auth_guard::{AuthenticatedUser, CurrentDevice};
+use crate::guards::caller_token::CallerToken;
 use crate::routes::encryption::{UNLOCK_ATTEMPTS, UNLOCK_WINDOW_SECS};
 use crate::services::devices::{self, DeviceView};
 use crate::services::rate_limit::RateLimiter;
+use crate::services::sign_out::{self, SignedOut};
 use crate::services::unlock_state::UnlockState;
 use crate::services::{auth_service, key_service};
 
@@ -117,6 +119,30 @@ pub async fn revoke_device(
     }))
 }
 
+/// POST /api/v1/devices/sign-out-others — end every other session and
+/// revoke every device token except the one making the request. Needs a
+/// session: a device token can't sign out everything else.
+#[post("/api/v1/devices/sign-out-others")]
+pub async fn sign_out_others(
+    pool: &State<DbPool>,
+    user: AuthenticatedUser,
+    current: CurrentDevice,
+    caller: CallerToken,
+) -> Result<Json<SignedOut>, AppError> {
+    if current.0.is_some() {
+        return Err(AppError::Forbidden);
+    }
+    Ok(Json(
+        sign_out::others(pool.inner(), &user.0.id, caller.0.as_deref()).await?,
+    ))
+}
+
 pub fn routes() -> Vec<Route> {
-    routes![list_devices, create_device, rename_device, revoke_device]
+    routes![
+        list_devices,
+        create_device,
+        rename_device,
+        revoke_device,
+        sign_out_others
+    ]
 }

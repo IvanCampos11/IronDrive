@@ -19,12 +19,14 @@ use serde::{Deserialize, Serialize};
 use crate::db::DbPool;
 use crate::errors::AppError;
 use crate::guards::admin_guard::AdminUser;
+use crate::guards::caller_token::CallerToken;
 use crate::guards::setup_guard::SetupComplete;
 use crate::guards::space_guard::{SpaceAdmin, SpaceReader};
 use crate::services::crypto_service::MasterKey;
 use crate::services::key_service::{self, SpaceLockState};
 use crate::services::rate_limit::{ClientIp, RateLimiter};
 use crate::services::recovery_service::{self, IssuedCode, SecurityNotice};
+use crate::services::sign_out::{self, SignedOut};
 use crate::services::unlock_state::UnlockState;
 
 /// Password guesses allowed per account (or per space and member) per window.
@@ -66,6 +68,16 @@ fn default_mode() -> String {
 pub struct ChangePasswordBody {
     pub current_password: String,
     pub new_password: String,
+    /// Also sign out every other session and device token (login password
+    /// only; ignored for the encryption password).
+    #[serde(default)]
+    pub sign_out_others: bool,
+}
+
+#[derive(Serialize)]
+pub struct PasswordChanged {
+    pub message: String,
+    pub signed_out: SignedOut,
 }
 
 #[derive(Deserialize)]
@@ -217,8 +229,9 @@ pub async fn change_password(
     unlock_state: &State<UnlockState>,
     rate_limiter: &State<RateLimiter>,
     user: SetupComplete,
+    caller: CallerToken,
     body: Json<ChangePasswordBody>,
-) -> Result<Json<Message>, AppError> {
+) -> Result<Json<PasswordChanged>, AppError> {
     if !rate_limiter.check(
         &format!("unlock:{}", user.0.id),
         UNLOCK_ATTEMPTS,
@@ -226,16 +239,21 @@ pub async fn change_password(
     ) {
         return Err(AppError::RateLimited);
     }
-    key_service::change_login_password(
+    let signed_out = key_service::change_login_password(
         pool.inner(),
         master_key.inner(),
         unlock_state.inner(),
         &user.0.id,
         &body.current_password,
         &body.new_password,
+        body.sign_out_others
+            .then_some(sign_out::Except(caller.0.as_deref())),
     )
     .await?;
-    Ok(msg("Password changed."))
+    Ok(Json(PasswordChanged {
+        message: "Password changed.".into(),
+        signed_out,
+    }))
 }
 
 #[post("/api/v1/auth/encryption-password", format = "json", data = "<body>")]
