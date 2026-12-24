@@ -62,7 +62,7 @@ async fn download(client: &Client, token: &str, id: &str) -> String {
     r.into_string().await.unwrap()
 }
 
-async fn space(client: &Client, token: &str, name: &str) -> String {
+pub(super) async fn space(client: &Client, token: &str, name: &str) -> String {
     let (status, v) = call(
         client,
         token,
@@ -87,7 +87,7 @@ async fn grant(client: &Client, token: &str, space_id: &str, user: &str, permiss
     assert_eq!(status, Status::Ok, "{v}");
 }
 
-async fn new_folder(client: &Client, token: &str, parent: &str, name: &str) -> String {
+pub(super) async fn new_folder(client: &Client, token: &str, parent: &str, name: &str) -> String {
     let (status, v) = call(
         client,
         token,
@@ -103,7 +103,13 @@ async fn new_folder(client: &Client, token: &str, parent: &str, name: &str) -> S
     v["id"].as_str().unwrap().to_string()
 }
 
-async fn new_file(client: &Client, token: &str, parent: &str, name: &str, body: &str) -> String {
+pub(super) async fn new_file(
+    client: &Client,
+    token: &str,
+    parent: &str,
+    name: &str,
+    body: &str,
+) -> String {
     let (status, v) = raw(
         client,
         token,

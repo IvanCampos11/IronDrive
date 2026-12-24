@@ -33,10 +33,30 @@ pub struct IdsRequest {
     pub ids: Vec<String>,
 }
 
+/// A restored trash item. `id` is the trash item's ID; `entry_id` is the
+/// restored entry's, which is the one it had before (`id_kept`) unless that
+/// ID was taken meanwhile.
 #[derive(Serialize)]
 pub struct RestoredItem {
     pub id: String,
     pub path: String,
+    pub entry_id: Option<String>,
+    pub parent_id: Option<String>,
+    pub id_kept: bool,
+    pub new_ids: u64,
+}
+
+impl RestoredItem {
+    fn new(trash_id: &str, r: trash_service::Restored) -> Self {
+        Self {
+            id: trash_id.to_string(),
+            path: r.path,
+            entry_id: r.entry_id,
+            parent_id: r.parent_id,
+            id_kept: r.id_kept,
+            new_ids: r.new_ids,
+        }
+    }
 }
 
 /// Days until an item deleted at `deleted_at` is purged (None if never).
@@ -155,10 +175,7 @@ async fn restore_many(
     let mut errors = Vec::new();
     for id in ids.iter().take(500) {
         match trash_service::restore(pool, config, kind, target_id, id).await {
-            Ok(path) => restored.push(RestoredItem {
-                id: id.clone(),
-                path,
-            }),
+            Ok(r) => restored.push(RestoredItem::new(id, r)),
             Err(AppError::NotFound) => errors.push(BulkError {
                 message: "An item is no longer in the trash.".into(),
                 ..BulkError::for_id(id, &AppError::NotFound)
@@ -402,7 +419,7 @@ pub async fn api_library_restore(
     id: &str,
 ) -> Result<Json<RestoredItem>, AppError> {
     let lib = require_library(pool.inner(), &user.0.id).await?;
-    let path = trash_service::restore(
+    let restored = trash_service::restore(
         pool.inner(),
         config.inner(),
         TargetKind::Library,
@@ -410,10 +427,7 @@ pub async fn api_library_restore(
         id,
     )
     .await?;
-    Ok(Json(RestoredItem {
-        id: id.to_string(),
-        path,
-    }))
+    Ok(Json(RestoredItem::new(id, restored)))
 }
 
 #[delete("/api/v1/library/trash/<id>")]
@@ -467,7 +481,7 @@ pub async fn api_space_restore(
     writer: SpaceWriter,
     id: &str,
 ) -> Result<Json<RestoredItem>, AppError> {
-    let path = trash_service::restore(
+    let restored = trash_service::restore(
         pool.inner(),
         config.inner(),
         TargetKind::Space,
@@ -475,10 +489,7 @@ pub async fn api_space_restore(
         id,
     )
     .await?;
-    Ok(Json(RestoredItem {
-        id: id.to_string(),
-        path,
-    }))
+    Ok(Json(RestoredItem::new(id, restored)))
 }
 
 #[delete("/api/v1/spaces/<_id>/trash/<id>")]

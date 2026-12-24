@@ -19,6 +19,7 @@ use crate::errors::AppError;
 use crate::services::entry_ids;
 use crate::services::fingerprints;
 use crate::services::fs_service::{self, TargetKind};
+use crate::services::trash_ids;
 use crate::utils::no_replace;
 
 /// Hidden directory at the root of each library/space holding trashed items.
@@ -142,8 +143,8 @@ pub async fn move_to_trash(
         )));
     }
 
-    // A restored entry is a new one as far as IDs go.
-    entry_ids::forget(pool, kind, target_id, user_path).await?;
+    // Gone for clients until it's restored, which brings its IDs back.
+    entry_ids::trashed(pool, kind, target_id, user_path, &id).await?;
     tracing::info!(target_id, path = user_path, trash_id = %id, "Moved to trash");
     Ok(item)
 }
@@ -234,16 +235,29 @@ async fn free_name(dir: &Path, name: &str, is_dir: bool) -> String {
     format!("{stem} ({}){ext}", Uuid::new_v4())
 }
 
+/// Where a trash item was restored to, and under which entry ID.
+#[derive(Debug, Clone)]
+pub struct Restored {
+    pub path: String,
+    pub entry_id: Option<String>,
+    pub parent_id: Option<String>,
+    /// `entry_id` is the ID the entry had before it was trashed.
+    pub id_kept: bool,
+    /// Entries (this one and those inside) whose old ID was taken.
+    pub new_ids: u64,
+}
+
 /// Put an item back where it was deleted from. Missing parent folders are
 /// recreated; if the name is taken, the item is restored as "name (restored)".
-/// Returns the path it was restored to.
+/// The entry and everything inside get their old IDs back where they're
+/// still free (`trash_ids`).
 pub async fn restore(
     pool: &DbPool,
     config: &AppConfig,
     kind: TargetKind,
     target_id: &str,
     id: &str,
-) -> Result<String, AppError> {
+) -> Result<Restored, AppError> {
     let item = get(pool, kind, target_id, id).await?;
     let root = fs_service::canonicalize_async(fs_service::root_of(config, kind, target_id)).await?;
     let source = item_dir(&root, id).join(item.name());
@@ -284,17 +298,33 @@ pub async fn restore(
             }
         }
     };
-    let _ = fs::remove_dir_all(item_dir(&root, id)).await;
-    forget(pool, id).await?;
-
     let restored = if parent.is_empty() {
         name
     } else {
         format!("{parent}/{name}")
     };
-    tracing::info!(target_id, path = %restored, trash_id = id, "Restored from trash");
-    fingerprints::changed(pool, kind, target_id, &restored, item.is_dir).await;
-    Ok(restored)
+    // Before the trash record goes: its saved IDs go with it.
+    let ids = match trash_ids::unpark(pool, kind, target_id, id, &restored, item.is_dir).await {
+        Ok(ids) => ids,
+        Err(e) => {
+            tracing::warn!(target_id, trash_id = id, error = %e, "Could not bring back entry IDs");
+            fingerprints::changed(pool, kind, target_id, &restored, item.is_dir).await;
+            trash_ids::Unparked::default()
+        }
+    };
+    let _ = fs::remove_dir_all(item_dir(&root, id)).await;
+    forget(pool, id).await?;
+
+    tracing::info!(target_id, path = %restored, trash_id = id, id_kept = ids.id_kept, "Restored from trash");
+    let (entry_id, parent_id) =
+        entry_ids::after_write(pool, kind, target_id, &restored, item.is_dir).await;
+    Ok(Restored {
+        path: restored,
+        entry_id,
+        parent_id,
+        id_kept: ids.id_kept,
+        new_ids: ids.new_ids,
+    })
 }
 
 pub(crate) async fn forget(pool: &DbPool, id: &str) -> Result<(), AppError> {
@@ -621,7 +651,8 @@ mod tests {
                     let (id, original, files, dirs) = model.trash.remove(k);
                     let restored = restore(&env.pool, &env.config, kind, LIB, &id)
                         .await
-                        .unwrap();
+                        .unwrap()
+                        .path;
 
                     // Same folder; same name unless that name was taken.
                     let parent = |p: &str| {

@@ -24,4 +24,5 @@ mod space_keys;
 mod space_trash_permissions;
 mod spaces;
 mod storage;
+mod trash_ids;
 mod trash_safety;

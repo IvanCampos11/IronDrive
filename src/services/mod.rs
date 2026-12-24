@@ -21,6 +21,7 @@ pub mod recovery_keys;
 pub mod recovery_service;
 pub mod replaced_files;
 pub mod space_service;
+pub mod trash_ids;
 pub mod trash_service;
 pub mod unlock_state;
 pub mod upload_progress;
