@@ -6,10 +6,12 @@
 //!
 //! Features:
 //!
-//! - `verify`: keyless parsing and checks. This is all the server uses.
+//! - `verify`: IDs, encoders, `IDE1` header and layout parsing (§5) and the
+//!   commit checks (§5.5). Needs no keys. This is all the server uses.
 //! - `client` (default): keys, wraps (§4.6), seals (§4.7), slots (§4.1),
 //!   recovery keys (§11.1), safety and pairing codes (§9, §11.2), names
-//!   (§6.1, §6.2), metadata (§6.3) and the record encoders (§4.9).
+//!   (§6.1, §6.2), metadata (§6.3), the record encoders (§4.9), and the
+//!   `IDE1` writer and reader.
 //! - `hazmat`: variants that take fixed salts, nonces, seeds and
 //!   encapsulation randomness. Test vectors need them. Never enable it in a
 //!   client build. A build without debug assertions (any release build)
@@ -37,8 +39,10 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
+pub mod check;
 pub mod encode;
 pub mod error;
+pub mod format;
 
 #[cfg(feature = "client")]
 pub mod codes;

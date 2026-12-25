@@ -517,6 +517,16 @@ pin all of them.
 - **Safety codes** (§9): the QR code holds `01 ‖ user_id ‖ h[0 .. 32]`. Escrow
   codes hash `"irondrive/v1/escrow-code" ‖ kem_id ‖ kem_pub`, and their QR
   code holds the escrow key ID instead of a user ID.
+- **`IDE1`** (§5): in format version 1 the header has no other fields, so
+  `H = 114 + K + M` exactly, and `M` is at least 32 (the metadata salt and
+  the tag). A content
+  chain has at least two records (the version key, and the file key under
+  something), a rendition chain at least three. For a rendition, the
+  header's version ID is the version it belongs to, and the rendition ID is
+  the child of its first chain record. Metadata associated data always uses
+  the header's two IDs. Writers use the shortest layout, `max(1, ⌈p / 2^s⌉)`
+  chunks, so a size that's a multiple of `2^s` ends with a full last chunk;
+  readers also accept an empty last chunk after full ones.
 - **Pairing** (§11.2): `keys = sig_alg ‖ sig_pub ‖ kem_id ‖ kem_pub` of the
   new device. `R` and `N` are 32 random bytes each. The digits hash is
   labelled `irondrive/v1/pairing-code`, so no pairing label is a prefix of
@@ -607,9 +617,13 @@ For a rendition, the rendition key takes the place of VK.
 ### 5.4 Reading
 
 Parse the header strictly: bounded lengths, and an unknown version, AEAD,
-flags or chunk shift → `unsupported_format`. Then unwrap the chain, derive the
-keys, check the commitment in constant time, decrypt the metadata, then the
-chunks. The output is exactly `size` bytes from the metadata (§6.3). Bytes
+flags or chunk shift → `unsupported_format`. Check that the header names the
+blob that was asked for: its entry ID, version ID, and for a rendition the
+rendition ID, or the source's IDs for a copy (§7.3). Otherwise a server could
+hand out another file's blob, an older version or a thumbnail in its place,
+and a key unwrapped from the blob's own chain would open it. Then unwrap the
+chain, derive the keys, check the commitment in constant time, decrypt the
+metadata, then the chunks. The output is exactly `size` bytes from the metadata (§6.3). Bytes
 after that must be zero and are dropped. Fewer bytes than `size` is an error.
 Clients write downloads to a temporary file and rename it only after the last
 chunk verifies (rule 1, on the client too), so a failed check never leaves a
@@ -626,10 +640,13 @@ On every commit:
   For content, the first record wraps this version under a fresh key version
   of this entry's file key (or one created in the same commit). For a
   rendition, the flag is set, the first record is kind 3 with this version as
-  its parent, and the second record equals the version's stored wrap.
+  its parent and the rendition ID from the request as its child, and the
+  second record equals the version's stored wrap.
 - The metadata bytes equal the `enc_meta` sent with the commit.
-- The length is a valid chunk layout: with `r = L − H`, `n = ⌈r / (2^s+16)⌉`
-  and the last chunk `r − (n−1)(2^s+16)` between 16 and 2^s+16.
+- The server counts the bytes itself. The length `L` equals the size declared
+  when the upload started (the upload is cut off once it's passed), and is a
+  valid chunk layout: with `r = L − H`, `n = ⌈r / (2^s+16)⌉` and the last
+  chunk `r − (n−1)(2^s+16)` between 16 and 2^s+16.
 - SHA-256 of the whole blob equals the `Content-Digest` the client sent with
   the commit.
 
