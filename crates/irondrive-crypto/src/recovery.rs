@@ -24,7 +24,6 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::encode::{labels, Id};
 use crate::kdf::hkdf;
-use crate::keys::Key;
 use crate::records::PublicKeys;
 use crate::seal::KemSecretKey;
 use crate::sign::SigningKey;
