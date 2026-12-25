@@ -209,7 +209,7 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p /tmp/opt
-          npx --yes binaryen@134.0.0 wasm-opt -O3 -all crates/irondrive-crypto-wasm/pkg/irondrive_crypto_wasm_bg.wasm -o /tmp/opt/irondrive_crypto_wasm_bg.wasm
+          npx --yes -p binaryen@134.0.0 wasm-opt -O3 -all crates/irondrive-crypto-wasm/pkg/irondrive_crypto_wasm_bg.wasm -o /tmp/opt/irondrive_crypto_wasm_bg.wasm
           node crates/irondrive-crypto-wasm/browser-test/size.mjs /tmp/opt | sed 's/WASM size/WASM size after wasm-opt -O3/' | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Vectors, WebCrypto and timings in Chromium, Firefox and WebKit
         working-directory: crates/irondrive-crypto-wasm/browser-test

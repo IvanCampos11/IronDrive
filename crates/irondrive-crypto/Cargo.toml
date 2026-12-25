@@ -83,6 +83,10 @@ required-features = ["hazmat"]
 name = "second_impl"
 required-features = ["client"]
 
+[[example]]
+name = "speed"
+required-features = ["client"]
+
 [lints.rust]
 # `fuzzing` is set by cargo-fuzz, `irondrive_hazmat` by the CI jobs that build
 # `hazmat` with optimisations.
