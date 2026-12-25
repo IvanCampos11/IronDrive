@@ -49,3 +49,9 @@ node runner.mjs
 
 CI (`Crypto WASM` in `.github/workflows/crypto.yml`) runs this and writes
 the size and timing tables to the job summary.
+
+## License
+
+Like `irondrive-crypto`, this crate is licensed under either of [Apache
+License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your
+option. The rest of IronDrive stays under the AGPL-3.0.

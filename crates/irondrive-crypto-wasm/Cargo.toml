@@ -3,7 +3,8 @@ name = "irondrive-crypto-wasm"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.89"
-license = "AGPL-3.0-only"
+# Same as irondrive-crypto. The rest of IronDrive stays AGPL-3.0.
+license = "MIT OR Apache-2.0"
 description = "WASM bindings of irondrive-crypto for the browser client"
 publish = false
 
