@@ -37,7 +37,7 @@ pub const META_SALT_LEN: usize = 16;
 /// Shortest encrypted metadata: the salt and the tag.
 pub const MIN_ENC_META_LEN: usize = META_SALT_LEN + TAG_LEN;
 /// Longest encrypted metadata (`M` in the header, §5.1).
-pub const MAX_ENC_META_LEN: usize = 16 * 1024;
+pub const MAX_ENC_META_LEN: usize = crate::format::MAX_ENC_META_LEN;
 /// Longest metadata JSON.
 pub const MAX_META_JSON_LEN: usize = MAX_ENC_META_LEN - MIN_ENC_META_LEN;
 /// Most ancestor names in `path`.

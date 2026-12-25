@@ -517,6 +517,15 @@ pin all of them.
 - **Safety codes** (§9): the QR code holds `01 ‖ user_id ‖ h[0 .. 32]`. Escrow
   codes hash `"irondrive/v1/escrow-code" ‖ kem_id ‖ kem_pub`, and their QR
   code holds the escrow key ID instead of a user ID.
+- **`IDE1`** (§5): in format version 1 the header has no other fields, so
+  `H = 114 + K + M` exactly, and `M` is at least 16 (the tag). A content
+  chain has at least two records (the version key, and the file key under
+  something), a rendition chain at least three. For a rendition, the
+  header's version ID is the version it belongs to, and the rendition ID is
+  the child of its first chain record. Metadata associated data always uses
+  the header's two IDs. Writers use the shortest layout, `max(1, ⌈p / 2^s⌉)`
+  chunks, so a size that's a multiple of `2^s` ends with a full last chunk;
+  readers also accept an empty last chunk after full ones.
 - **Pairing** (§11.2): `keys = sig_alg ‖ sig_pub ‖ kem_id ‖ kem_pub` of the
   new device. `R` and `N` are 32 random bytes each. The digits hash is
   labelled `irondrive/v1/pairing-code`, so no pairing label is a prefix of

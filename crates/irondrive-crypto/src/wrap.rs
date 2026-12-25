@@ -191,6 +191,7 @@ pub(crate) fn aes_gcm_decrypt(
 }
 
 const _: () = assert!(WRAP_LEN == WRAP_SALT_LEN + NONCE_LEN + KEY_LEN + TAG_LEN);
+const _: () = assert!(WRAP_LEN == crate::format::chain::CHAIN_WRAP_LEN);
 
 #[cfg(test)]
 mod tests {
