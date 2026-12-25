@@ -1,0 +1,67 @@
+[package]
+name = "irondrive-crypto"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+# Permissive, so other clients and tools can use the formats. The rest of
+# IronDrive stays AGPL-3.0.
+license = "MIT OR Apache-2.0"
+description = "Formats and cryptography for IronDrive end-to-end encryption"
+publish = false
+
+# Crypto dependencies are pinned to exact versions. An upgrade is its own PR
+# and has to pass every test vector (docs/design/e2ee.md §3.4).
+
+[features]
+default = ["client"]
+# Keyless parsing and checks. This is all the server needs.
+verify = ["dep:sha2"]
+# Everything a client needs: keys, wraps, seals, slots, names, metadata.
+client = [
+    "verify",
+    "dep:aes-gcm",
+    "dep:argon2",
+    "dep:ed25519-dalek",
+    "dep:getrandom",
+    "dep:hkdf",
+    "dep:hmac",
+    "dep:hpke",
+    "dep:ml-kem",
+    "dep:rand_core",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:subtle",
+    "dep:unicode-normalization",
+    "dep:x-wing",
+    "dep:zeroize",
+]
+# Functions that take fixed salts, nonces, seeds and encapsulation randomness.
+# Only for test vectors and tests. Never enable it in a client build: a build
+# without debug assertions refuses to compile with it unless RUSTFLAGS has
+# `--cfg irondrive_hazmat` (see src/lib.rs).
+hazmat = ["client"]
+
+[dependencies]
+aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"], optional = true }
+argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "zeroize"], optional = true }
+ed25519-dalek = { version = "=3.0.0", default-features = false, features = ["zeroize"], optional = true }
+getrandom = { version = "=0.4.2", default-features = false, optional = true }
+hkdf = { version = "=0.13.0", default-features = false, optional = true }
+hmac = { version = "=0.13.0", default-features = false, optional = true }
+# hpke brings X-Wing and ML-KEM. Both are pinned here too, so the post-quantum
+# code only changes in its own PR.
+ml-kem = { version = "=0.3.8", default-features = false, features = ["zeroize"], optional = true }
+x-wing = { version = "=0.1.1", default-features = false, features = ["zeroize"], optional = true }
+hpke = { version = "=0.15.3", default-features = false, features = ["alloc", "x25519", "mlkem", "aes", "hkdfsha2"], optional = true }
+rand_core = { version = "=0.10.1", default-features = false, optional = true }
+serde = { version = "=1.0.228", default-features = false, features = ["alloc", "derive"], optional = true }
+serde_json = { version = "=1.0.157", default-features = false, features = ["alloc"], optional = true }
+sha2 = { version = "=0.11.3", default-features = false, optional = true }
+subtle = { version = "=2.6.1", default-features = false, optional = true }
+unicode-normalization = { version = "=0.1.25", default-features = false, optional = true }
+zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"], optional = true }
+
+[lints.rust]
+# `fuzzing` is set by cargo-fuzz, `irondrive_hazmat` by the CI jobs that build
+# `hazmat` with optimisations.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)", "cfg(irondrive_hazmat)"] }

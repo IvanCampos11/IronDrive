@@ -1,0 +1,119 @@
+name: Crypto crate
+
+on:
+  push:
+    branches: [dev, main]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/crypto.yml"
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/crypto.yml"
+
+concurrency:
+  group: crypto-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  fmt:
+    name: Crypto format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt -p irondrive-crypto --check
+
+  clippy:
+    name: Crypto clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: crypto
+      - name: All features
+        run: cargo clippy -p irondrive-crypto --all-targets --all-features --locked -- -D warnings
+      - name: Client build (no hazmat)
+        run: cargo clippy -p irondrive-crypto --lib --locked -- -D warnings
+      - name: Server build (verify only)
+        run: cargo clippy -p irondrive-crypto --lib --no-default-features --features verify --locked -- -D warnings
+
+  test:
+    name: Crypto tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: crypto
+      - name: Debug (overflow checks)
+        run: cargo test -p irondrive-crypto --all-features --locked
+      - name: Release (includes the 64 MiB Argon2id tests)
+        env:
+          # Optimised builds refuse `hazmat` without this (src/lib.rs).
+          RUSTFLAGS: -D warnings --cfg irondrive_hazmat
+        run: cargo test -p irondrive-crypto --all-features --locked --release
+      - name: Release build with hazmat refuses to compile
+        run: |
+          if cargo check -p irondrive-crypto --features hazmat --release --locked > /tmp/hazmat.log 2>&1; then
+            echo "a release build with hazmat compiled" >&2
+            exit 1
+          fi
+          grep -q "for tests and vectors only" /tmp/hazmat.log || { cat /tmp/hazmat.log; exit 1; }
+      - name: Verify feature only
+        run: cargo test -p irondrive-crypto --no-default-features --features verify --locked
+
+  audit:
+    name: Crypto audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - name: RustSec advisories in the crypto crate's dependencies
+        # The whole lock file is audited, but only crates the crypto crates
+        # depend on fail this job; the server has its own checks.
+        run: |
+          cargo tree -p irondrive-crypto --all-features -e normal,build --prefix none --format '{p}' --locked \
+            | awk '{ sub(/^v/, "", $2); print $1, $2 }' | sort -u > /tmp/crypto-deps.txt
+          cargo audit --json > /tmp/audit.json || true
+          python3 - <<'PY'
+          import json
+          deps = {tuple(line.split()) for line in open("/tmp/crypto-deps.txt") if line.strip()}
+          report = json.load(open("/tmp/audit.json"))
+          found = []
+          for v in report["vulnerabilities"]["list"]:
+              p = v["package"]
+              if (p["name"], p["version"]) in deps:
+                  found.append(("vulnerability", v["advisory"]["id"], p["name"], p["version"]))
+          for kind, items in (report.get("warnings") or {}).items():
+              for w in items:
+                  p = w["package"]
+                  if (p["name"], p["version"]) in deps:
+                      found.append((kind, (w.get("advisory") or {}).get("id", "-"), p["name"], p["version"]))
+          print(len(deps), "crates checked")
+          for f in found:
+              print(*f)
+          raise SystemExit(1 if found else 0)
+          PY

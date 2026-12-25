@@ -48,3 +48,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 [dev-dependencies]
 tempfile = "3"
 proptest = { version = "1", default-features = false, features = ["std"] }
+
+[workspace]
+# The server is the root package. `cargo build`/`cargo test` here still only
+# build the server; the crypto crate has its own CI workflow.
+members = [".", "crates/irondrive-crypto"]
