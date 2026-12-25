@@ -1,0 +1,12 @@
+{
+  "name": "irondrive-crypto-browser-test",
+  "private": true,
+  "type": "module",
+  "description": "Runs the irondrive-crypto vectors and timings in headless browsers",
+  "scripts": {
+    "test": "node runner.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

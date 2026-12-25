@@ -108,6 +108,58 @@ python3 tools/fuzz_seeds.py fuzz/corpus
 cargo +nightly fuzz run header -- -max_total_time=60
 ```
 
+## Size and speed
+
+Measured in CI on 2026-12-25 (GitHub `ubuntu-latest` runner). The WASM
+numbers are for `--profile wasm-release` with `+simd128`, without the
+`selftest` feature. CI prints fresh tables in the job summaries of
+"Crypto tests" and "Crypto WASM".
+
+WASM size (§3.4 target: under 500 KB compressed, Argon2id and ML-KEM
+included):
+
+| File | Raw | gzip -9 | brotli 11 |
+|---|---|---|---|
+| `irondrive_crypto_wasm_bg.wasm` | 597.5 KiB | 227.2 KiB | 174.5 KiB |
+| same, after `wasm-opt -O3` | 534.4 KiB | 214.9 KiB | 166.3 KiB |
+| `irondrive_crypto_wasm.js` (glue) | 47.4 KiB | 6.6 KiB | 5.7 KiB |
+
+In headless browsers (Playwright 1.66.1):
+
+| | Chromium 161 | Firefox 162 | WebKit 27.2 |
+|---|---|---|---|
+| All vectors (678 checks) | 516 ms | 582 ms | 725 ms |
+| X-Wing key pair from seed | 0.13 ms | 0.20 ms | 0.30 ms |
+| Seal a 32-byte key | 0.28 ms | 0.25 ms | 0.45 ms |
+| Open a seal | 0.43 ms | 0.50 ms | 0.60 ms |
+| Ed25519 sign | 0.19 ms | 0.22 ms | 0.36 ms |
+| Ed25519 verify | 0.12 ms | 0.12 ms | 0.16 ms |
+| Argon2id, KDF v1 (64 MiB, t=3, p=1) | 183 ms | 191 ms | 266 ms |
+| `IDE1` chunks, WASM AES-GCM encrypt | 87 MiB/s | 84 MiB/s | 72 MiB/s |
+| `IDE1` chunks, WASM AES-GCM decrypt | 85 MiB/s | 81 MiB/s | 69 MiB/s |
+| `IDE1` chunks, WebCrypto AES-GCM encrypt | 696 MiB/s | 593 MiB/s | 1143 MiB/s |
+
+Natively (`cargo run -p irondrive-crypto --release --example speed`, x86_64):
+
+| Operation | Time |
+|---|---|
+| X-Wing key pair from seed | 0.052 ms |
+| Seal a 32-byte key | 0.092 ms |
+| Open a seal | 0.111 ms |
+| Ed25519 sign | 0.038 ms |
+| Ed25519 verify | 0.046 ms |
+| Argon2id, KDF v1 (64 MiB, t=3, p=1) | 121 ms |
+| `IDE1` encrypt (1 MiB chunks) | 1294 MiB/s |
+| `IDE1` decrypt (1 MiB chunks) | 1644 MiB/s |
+
+A seal or open stays well under a millisecond in every browser (§3.2
+expected that), so sealing a new epoch for 200 members takes about 0.1 s.
+Content chunks belong on WebCrypto (§12.2.2): it's 7 to 16 times faster
+than AES-GCM in WASM, which stays as the fallback. These are CI runner
+numbers. Phones aren't measured yet, because CI has no mobile browser; §12.2.10
+expects 1 to 3 seconds for Argon2id on a mid-range phone, and that needs a
+real device to confirm.
+
 ## Checks
 
 `.github/workflows/crypto.yml` runs rustfmt, clippy (all features, client

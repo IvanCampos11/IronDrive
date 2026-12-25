@@ -1,0 +1,27 @@
+[package]
+name = "irondrive-crypto-wasm"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+# Same as irondrive-crypto. The rest of IronDrive stays AGPL-3.0.
+license = "MIT OR Apache-2.0"
+description = "WASM bindings of irondrive-crypto for the browser client"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+# Compiles in the test vectors and `runVectors()`, for the browser tests.
+# Never in a build that's served to users: it enables irondrive-crypto's
+# `hazmat`, which an optimised build refuses unless RUSTFLAGS has
+# `--cfg irondrive_hazmat`.
+selftest = ["irondrive-crypto/hazmat"]
+
+[dependencies]
+irondrive-crypto = { path = "../irondrive-crypto" }
+# crypto.getRandomValues as the randomness source in browsers.
+getrandom = { version = "=0.4.2", default-features = false, features = ["wasm_js"] }
+serde_json = { version = "=1.0.157" }
+wasm-bindgen = { version = "=0.2.130" }

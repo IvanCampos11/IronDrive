@@ -84,6 +84,8 @@ jobs:
           grep -q "for tests and vectors only" /tmp/hazmat.log || { cat /tmp/hazmat.log; exit 1; }
       - name: Verify feature only
         run: cargo test -p irondrive-crypto --no-default-features --features verify --locked
+      - name: Native speed
+        run: cargo run -p irondrive-crypto --release --example speed --locked | tee -a "$GITHUB_STEP_SUMMARY"
 
   audit:
     name: Crypto audit
@@ -169,3 +171,57 @@ jobs:
         with:
           name: fuzz-artifacts
           path: crates/irondrive-crypto/fuzz/artifacts
+
+  wasm:
+    name: Crypto WASM (browsers, size)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install wasm-bindgen 0.2.130 (same version as the crate)
+        run: |
+          curl -sSfL https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz | tar xz -C /tmp
+          echo /tmp/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl >> "$GITHUB_PATH"
+      - name: Clippy (wasm32)
+        run: cargo clippy -p irondrive-crypto-wasm --target wasm32-unknown-unknown --all-features --locked -- -D warnings
+      - name: Build
+        env:
+          RUSTFLAGS: -D warnings -C target-feature=+simd128
+        run: |
+          out=target/wasm32-unknown-unknown/wasm-release/irondrive_crypto_wasm.wasm
+          cargo build -p irondrive-crypto-wasm --target wasm32-unknown-unknown --profile wasm-release --locked
+          wasm-bindgen --target web --out-dir crates/irondrive-crypto-wasm/pkg "$out"
+          # The build users would get has no test entry points.
+          if grep -q runVectors crates/irondrive-crypto-wasm/pkg/irondrive_crypto_wasm.js; then
+            echo "runVectors is in the build without selftest" >&2
+            exit 1
+          fi
+          # selftest turns on hazmat, which an optimised build refuses without
+          # this cfg (irondrive-crypto/src/lib.rs).
+          RUSTFLAGS="$RUSTFLAGS --cfg irondrive_hazmat" \
+            cargo build -p irondrive-crypto-wasm --target wasm32-unknown-unknown --profile wasm-release --features selftest --locked
+          wasm-bindgen --target web --out-dir crates/irondrive-crypto-wasm/pkg-selftest "$out"
+      - name: Size
+        run: |
+          node crates/irondrive-crypto-wasm/browser-test/size.mjs crates/irondrive-crypto-wasm/pkg | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Size after wasm-opt -O3
+        continue-on-error: true
+        run: |
+          mkdir -p /tmp/opt
+          npx --yes -p binaryen@134.0.0 wasm-opt -O3 -all crates/irondrive-crypto-wasm/pkg/irondrive_crypto_wasm_bg.wasm -o /tmp/opt/irondrive_crypto_wasm_bg.wasm
+          node crates/irondrive-crypto-wasm/browser-test/size.mjs /tmp/opt | sed 's/WASM size/WASM size after wasm-opt -O3/' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Vectors, WebCrypto and timings in Chromium, Firefox and WebKit
+        working-directory: crates/irondrive-crypto-wasm/browser-test
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium firefox webkit
+          node runner.mjs
