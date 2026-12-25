@@ -52,5 +52,13 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 [workspace]
 # The server is the root package. `cargo build`/`cargo test` here still only
 # build the server; the crypto crate has its own CI workflow.
-members = [".", "crates/irondrive-crypto"]
+members = [".", "crates/irondrive-crypto", "crates/irondrive-crypto-wasm"]
 exclude = ["crates/irondrive-crypto/fuzz"]
+
+# For the browser build of the crypto crate (`--profile wasm-release`). The
+# server's release profile is unchanged.
+[profile.wasm-release]
+inherits = "release"
+lto = true
+codegen-units = 1
+panic = "abort"
