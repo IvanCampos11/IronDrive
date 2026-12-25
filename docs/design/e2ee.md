@@ -2043,7 +2043,9 @@ the verifier extension (§12.2.8), and PDF pages and video posters (§16.1).
 
 ### 19.2 Tests
 
-- **Test vectors** (JSON in the crate) for every construction: header,
+- **Test vectors** (JSON in the crate, made by a separate Python
+  implementation of the formats that is itself checked against the upstream
+  vectors) for every construction: header,
   chunks, wraps, seals for every registry entry (§4.8), slots, recovery v2,
   safety codes, pairing codes (digits and QR), name MACs, metadata,
   renditions, link keys and access tokens, and the encoders of §4.9. The

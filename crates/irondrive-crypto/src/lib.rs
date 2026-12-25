@@ -46,6 +46,8 @@ pub mod format;
 
 #[cfg(feature = "client")]
 pub mod codes;
+#[cfg(feature = "hazmat")]
+pub mod conformance;
 #[cfg(feature = "client")]
 pub mod kdf;
 #[cfg(feature = "client")]

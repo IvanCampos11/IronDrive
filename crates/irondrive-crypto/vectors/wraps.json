@@ -1,0 +1,89 @@
+{
+ "description": "Symmetric wraps (§4.6): salt ‖ nonce ‖ AES-256-GCM(HKDF(parent, salt, \"irondrive/v1/wrap\"), child, ad).",
+ "wraps": [
+  {
+   "name": "version key under file key",
+   "parent_key": "bde6eaf846e20ae8d9b80e908f07c84769d1ff9b194b26d7c6c2436594746656",
+   "child_key": "2b743069911dcab626b46fa6026293d3cde0b1fc53f4d5b0b6ba3d2edef6261d",
+   "kind": 1,
+   "child_id": "4b272913e3babfe67963bc89b9934c50",
+   "child_key_version": 0,
+   "parent_id": "ac86569ad35e665e922eae8659be652e",
+   "parent_key_version": 2,
+   "salt": "72eff858acabcd74642fcbcdf3276492",
+   "nonce": "3fa87950edacb7b6a8266bd7",
+   "associated_data": "014b272913e3babfe67963bc89b9934c5000000000ac86569ad35e665e922eae8659be652e00000002",
+   "wrap": "72eff858acabcd74642fcbcdf32764923fa87950edacb7b6a8266bd7f6ccf5b44b03020d6c52eb6c8a984cedec409db31396587ab2b179665bc1ea7553440d4b71a0d192eab15bfc49e8fdbb"
+  },
+  {
+   "name": "node key under parent",
+   "parent_key": "9bec24bd6471909e55c63653e42a257994414910415e4236d8aa417c72273b03",
+   "child_key": "6bf9e16adfdaa048583227178d6e8f601f0af3d5bb7cbf0e37b40ed4b535121a",
+   "kind": 2,
+   "child_id": "ac86569ad35e665e922eae8659be652e",
+   "child_key_version": 2,
+   "parent_id": "bc6ff484b60ecdd6bd467811650bad70",
+   "parent_key_version": 1,
+   "salt": "050560d46a3a7900f4d0962412e2ab0f",
+   "nonce": "0d8ca7564a8b5870e91b4d0f",
+   "associated_data": "02ac86569ad35e665e922eae8659be652e00000002bc6ff484b60ecdd6bd467811650bad7000000001",
+   "wrap": "050560d46a3a7900f4d0962412e2ab0f0d8ca7564a8b5870e91b4d0f95fa0688db2f147e16bf5fa207a9f09764378f301f7c29855e5e3d4079819c4030363fcda701970c3eb89db9e865c331"
+  },
+  {
+   "name": "rendition key under version key",
+   "parent_key": "77a37578d3e9398475747adc88013fae6b089da9ee7358b7708c066f694766ea",
+   "child_key": "251ddc0ac602acfdf77c52ebf2b71f736efd649783338f536953815a1aeab2fe",
+   "kind": 3,
+   "child_id": "6ea9878af9ba120d91aef63d788e4783",
+   "child_key_version": 0,
+   "parent_id": "4b272913e3babfe67963bc89b9934c50",
+   "parent_key_version": 0,
+   "salt": "1745ce1342247d4934fc84a22ac7080a",
+   "nonce": "46e292046531d55c2f6bdbf8",
+   "associated_data": "036ea9878af9ba120d91aef63d788e4783000000004b272913e3babfe67963bc89b9934c5000000000",
+   "wrap": "1745ce1342247d4934fc84a22ac7080a46e292046531d55c2f6bdbf84d20c258b4db7cce0e846aee580d624a82a36e2af09e96dc07128cec51e3de20ccd3c35784fa72b7ff4b6f27389a32f3"
+  },
+  {
+   "name": "link key",
+   "parent_key": "1d58719b160fcf0386772af669dc187d9d2e259f20724d26508308c201d8945f",
+   "child_key": "622482d787ea91f243e46e5c8e249f2b89c7fef983f9c601fe4a5dd495e7d6f1",
+   "kind": 4,
+   "child_id": "582a01b305dceb237bf1b803e98878e2",
+   "child_key_version": 0,
+   "parent_id": "582a01b305dceb237bf1b803e98878e2",
+   "parent_key_version": 0,
+   "salt": "fc12a163eba31f5cc070d8eff1918294",
+   "nonce": "90edc1805f0f4a1a27e71d75",
+   "associated_data": "04582a01b305dceb237bf1b803e98878e200000000582a01b305dceb237bf1b803e98878e200000000",
+   "wrap": "fc12a163eba31f5cc070d8eff191829490edc1805f0f4a1a27e71d7551ff8cf3d6f962e0eb7ec779552b14508d394ff59709499e40c2864853ff40043d8897238e5f05c65569b25fb2332ab4"
+  },
+  {
+   "name": "snapshot item",
+   "parent_key": "7280ea921cf82e19aa9a8d205093b8b02cffb95d6a92a280e834d6bcee280879",
+   "child_key": "15b740d7b9d2625f825545b724c46f27f34df310b27ba7086ee0c33a46ddee89",
+   "kind": 5,
+   "child_id": "4b272913e3babfe67963bc89b9934c50",
+   "child_key_version": 0,
+   "parent_id": "582a01b305dceb237bf1b803e98878e2",
+   "parent_key_version": 1,
+   "salt": "25063d55aab2c206ac55fdc3eee4df1e",
+   "nonce": "1e1aee9294f6c1c049ecfef3",
+   "associated_data": "054b272913e3babfe67963bc89b9934c5000000000582a01b305dceb237bf1b803e98878e200000001",
+   "wrap": "25063d55aab2c206ac55fdc3eee4df1e1e1aee9294f6c1c049ecfef37166cd5fad5852b8cc7db9476bd709a6822a5513490360c097ff0efd2188cc99bc260f473f3d477884cf02407d8895ec"
+  },
+  {
+   "name": "password slot",
+   "parent_key": "2d23cbe6f45cdfc706f6030658fcfb53bb25fa4a0f08b62c92c499ec77444532",
+   "child_key": "8f437f71bab82598375fa2f6ca625d41b9fcba2d1bcc3f4e89fd352fe994cb53",
+   "kind": 6,
+   "child_id": "5bd548e8e1fac4a8fe6050d88c836263",
+   "child_key_version": 1,
+   "parent_id": "e91bf33d645b367d0b6926ac3f305096",
+   "parent_key_version": 1,
+   "salt": "1c20e6762bec9cb7284ea99fa96ee0e3",
+   "nonce": "b8c9471409a92711cba8be81",
+   "associated_data": "065bd548e8e1fac4a8fe6050d88c83626300000001e91bf33d645b367d0b6926ac3f30509600000001",
+   "wrap": "1c20e6762bec9cb7284ea99fa96ee0e3b8c9471409a92711cba8be81946a98eb9d25acaa82a02d54fe12b64edc1085fe1a8a0162849ee7a44b170f336a4a5288b5cd736d8828805599f272d4"
+  }
+ ]
+}

@@ -222,6 +222,32 @@ pub fn open(recipient: &KemSecretKey, info: &[u8], seal: &[u8]) -> Result<Zeroiz
     .map_err(|_| Error::Decrypt)
 }
 
+/// Plain X-Wing encapsulation with fixed randomness, for the upstream X-Wing
+/// vectors. Returns the shared secret and the 1120-byte encapsulation.
+#[cfg(any(test, feature = "hazmat"))]
+pub fn xwing_encapsulate_derand(
+    recipient: &KemPublicKey,
+    randomness: &[u8; ENCAP_RANDOMNESS_LEN],
+) -> Result<([u8; 32], Vec<u8>)> {
+    let mut rng = FixedRng::new(randomness);
+    let (ss, enc) =
+        XWing::encap_with_rng(&recipient.0, None, &mut rng).map_err(|_| Error::InvalidKey)?;
+    rng.finish()?;
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&ss.0);
+    Ok((out, enc.to_bytes().to_vec()))
+}
+
+/// Plain X-Wing decapsulation, for the upstream X-Wing vectors.
+#[cfg(any(test, feature = "hazmat"))]
+pub fn xwing_decapsulate(recipient: &KemSecretKey, enc: &[u8]) -> Result<[u8; 32]> {
+    let enc = XWingEncappedKey::from_bytes(enc).map_err(|_| Error::Malformed)?;
+    let ss = XWing::decap(&recipient.sk, None, &enc).map_err(|_| Error::Decrypt)?;
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&ss.0);
+    Ok(out)
+}
+
 /// Seal a 32-byte key. The result is [`KEY_SEAL_LEN`] (1175) bytes.
 pub fn seal_key(recipient: &KemPublicKey, info: &[u8], key: &Key) -> Result<Vec<u8>> {
     seal(recipient, info, key.as_bytes())

@@ -1,0 +1,51 @@
+{
+ "description": "Version metadata (§6.3, §4.10): canonical JSON, and its encryption with nonce 00…01.",
+ "encrypt": [
+  {
+   "kind": "file",
+   "fields": {
+    "mime": "text/plain; charset=utf-8",
+    "mtime": -1000,
+    "name": "Notes \"draft\".txt",
+    "path": [
+     "Work",
+     "2026"
+    ],
+    "sha256": "abababababababababababababababababababababababababababababababab",
+    "size": 1234
+   },
+   "json": "{\"mime\":\"text/plain; charset=utf-8\",\"mtime\":-1000,\"name\":\"Notes \\\"draft\\\".txt\",\"path\":[\"Work\",\"2026\"],\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":1234}",
+   "key": "cf7c8ed157b27ba253880c8b5c57bf6d879458a3c00caf2d007ab8fbeffd64d7",
+   "entry_id": "ac86569ad35e665e922eae8659be652e",
+   "version_id": "4b272913e3babfe67963bc89b9934c50",
+   "enc_meta": "a6c4002601c95b379a723414f2ffa67e3eacbb73e3d34cf63460436ec400e049fee9f779ae758997d89d344a0cd00b964a579be9df5f9fa303a77145c6d7dc6527afcb0a9f75f960ace9903c381a742eedfcde6614924a8f0cd3e8d0f2fd9ad7393a22b6eb9a00d40981c36e10f9165d634b9652907344ca1bdf671b30ac614352c2c3057f4d7206416a2e83871419fd11f167ee8dda40f3d8f99eab128db275c9ae00a7371dcef6300c87fb8ad163146820963e1b04f5fc66c29e282ebff94d70e44a96fc818ac951f084deebb6"
+  },
+  {
+   "kind": "rendition",
+   "fields": {
+    "height": 192,
+    "mime": "image/webp",
+    "rendition": "thumb",
+    "width": 256
+   },
+   "json": "{\"height\":192,\"mime\":\"image/webp\",\"rendition\":\"thumb\",\"width\":256}",
+   "key": "2eb4b2f45fa4c02f6091ae8bbd9524ffb9be243d81bba830dfce76c44c418b8e",
+   "entry_id": "ac86569ad35e665e922eae8659be652e",
+   "version_id": "4b272913e3babfe67963bc89b9934c50",
+   "enc_meta": "aa641c10e25d7a2609c1911773a1be60757149bf5b880336857e29f86cbb20d33bbdec65d6e7f0dcc0f211581a1c5daf0580cc633241af0487027f16194ac2e39409eaf7ce7b03f40c3f31334def41ec0b34"
+  }
+ ],
+ "non_canonical": [
+  "{ \"mime\":\"text/plain; charset=utf-8\",\"mtime\":-1000,\"name\":\"Notes \\\"draft\\\".txt\",\"path\":[\"Work\",\"2026\"],\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":1234}",
+  "{\"mime\":\"text/plain; charset=utf-8\",\"mtime\":-1000,\"name\":\"Notes \\\"draft\\\".txt\",\"path\":[\"Work\",\"2026\"],\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":1234.0}",
+  "{\"mime\":\"text/plain; charset=utf-8\",\"mtime\":-1000,\"name\":\"Notes \\\"draft\\\".txt\",\"path\":[\"Work\",\"2026\"],\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":1.234e3}",
+  "{\"mime\":\"text/plain; charset=utf-8\",\"mtime\":-1000,\"name\":\"Notes \\\"draft\\\".txt\",\"path\":[\"Work\",\"2026\"],\"sha256\":\"ABABabababababababababababababababababababababababababababababab\",\"size\":1234}",
+  "{\"mime\":\"text/plain; charset=utf-8\",\"mtime\":-1000,\"name\":\"Notes \\\"draft\\\".txt\",\"path\":[\"W\\u006frk\",\"2026\"],\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":1234}",
+  "{\"mime\":\"text/plain; charset=utf-8\",\"mtime\":-1000,\"name\":\"Notes \\\"draft\\\".txt\",\"path\":[\"Work\",\"2026\"],\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":1234,\"extra\":1}",
+  "{\"mime\":\"text/plain; charset=utf-8\",\"mtime\":-1000,\"name\":\"Notes \\\"draft\\\".txt\",\"path\":[\"Work\",\"2026\"],\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":1234,\"size\":1234}",
+  "{\"mime\":\"text/plain; charset=utf-8\",\"mtime\":-1000,\"name\":\"Notes \\\"draft\\\".txt\",\"path\":[\"Work\",\"2026\"],\"sha256\":\"abababababababababababababababababababababababababababababababab\"}",
+  "{\"mime\":\"text/plain; charset=utf-8\",\"mtime\":-1000,\"name\":\"Notes \\\"draft\\\".txt\",\"path\":[\"Work\",\"2026\"],\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":1234} ",
+  "{\"mime\":\"text/plain; charset=utf-8\",\"mtime\":-1000,\"name\":\"Notes \\\"draft\\\".txt\",\"path\":[\"..\",\"2026\"],\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"size\":1234}",
+  "{\"size\":1234,\"sha256\":\"abababababababababababababababababababababababababababababababab\",\"path\":[\"Work\",\"2026\"],\"name\":\"Notes \\\"draft\\\".txt\",\"mtime\":-1000,\"mime\":\"text/plain; charset=utf-8\"}"
+ ]
+}

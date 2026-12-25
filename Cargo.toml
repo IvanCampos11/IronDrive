@@ -53,3 +53,4 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 # The server is the root package. `cargo build`/`cargo test` here still only
 # build the server; the crypto crate has its own CI workflow.
 members = [".", "crates/irondrive-crypto"]
+exclude = ["crates/irondrive-crypto/fuzz"]

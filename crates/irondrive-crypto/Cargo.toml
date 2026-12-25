@@ -35,11 +35,13 @@ client = [
     "dep:x-wing",
     "dep:zeroize",
 ]
-# Functions that take fixed salts, nonces, seeds and encapsulation randomness.
-# Only for test vectors and tests. Never enable it in a client build: a build
-# without debug assertions refuses to compile with it unless RUSTFLAGS has
-# `--cfg irondrive_hazmat` (see src/lib.rs).
-hazmat = ["client"]
+# Functions that take fixed salts, nonces, seeds and encapsulation randomness,
+# and the `conformance` module that runs the test vectors (ChaCha20-Poly1305 is
+# only for the upstream HPKE-PQ vectors). Only for tests and vectors. Never
+# enable it in a client build: a build without debug assertions refuses to
+# compile with it unless RUSTFLAGS has `--cfg irondrive_hazmat` (see
+# src/lib.rs).
+hazmat = ["client", "hpke/chacha"]
 
 [dependencies]
 aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"], optional = true }
@@ -60,6 +62,26 @@ sha2 = { version = "=0.11.3", default-features = false, optional = true }
 subtle = { version = "=2.6.1", default-features = false, optional = true }
 unicode-normalization = { version = "=0.1.25", default-features = false, optional = true }
 zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"], optional = true }
+
+[dev-dependencies]
+# A second, independent HPKE and X-Wing implementation (libcrux) that has to
+# open our seals. Test-only; MPL-2.0.
+hpke-rs = { version = "=0.8.3", default-features = false, features = ["libcrux", "std"] }
+hpke-rs-libcrux = { version = "=0.8.3" }
+proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
+serde_json = { version = "=1.0.157" }
+
+[[test]]
+name = "vectors"
+required-features = ["hazmat"]
+
+[[test]]
+name = "properties"
+required-features = ["hazmat"]
+
+[[test]]
+name = "second_impl"
+required-features = ["client"]
 
 [lints.rust]
 # `fuzzing` is set by cargo-fuzz, `irondrive_hazmat` by the CI jobs that build
