@@ -102,7 +102,10 @@ pub(super) fn rfc9180(file: &Value) -> Check<usize> {
 fn hpke_case<A: Aead, K: Kdf, M: Kem>(v: &Value) -> Check<usize> {
     ensure!(num(v, "mode")? == 0, "not base mode");
     let (sk, pk) = M::derive_keypair(&hex(v, "ikmR")?);
-    same("skRm", &sk.to_bytes(), &hex(v, "skRm")?)?;
+    // Compare as keys: X25519 private keys serialise clamped, the RFC lists
+    // the bytes before clamping.
+    let given = M::PrivateKey::from_bytes(&hex(v, "skRm")?).map_err(|_| "skRm")?;
+    same("skRm", &sk.to_bytes(), &given.to_bytes())?;
     same("pkRm", &pk.to_bytes(), &hex(v, "pkRm")?)?;
     let info = hex(v, "info")?;
     let ikm_e = hex(v, "ikmE")?;
