@@ -35,11 +35,13 @@ use crate::{rng, Error, Result};
 /// Length of the salt at the start of `enc_meta`.
 pub const META_SALT_LEN: usize = 16;
 /// Shortest encrypted metadata: the salt and the tag.
-pub const MIN_ENC_META_LEN: usize = META_SALT_LEN + TAG_LEN;
+pub const MIN_ENC_META_LEN: usize = crate::format::MIN_ENC_META_LEN;
 /// Longest encrypted metadata (`M` in the header, §5.1).
 pub const MAX_ENC_META_LEN: usize = crate::format::MAX_ENC_META_LEN;
 /// Longest metadata JSON.
 pub const MAX_META_JSON_LEN: usize = MAX_ENC_META_LEN - MIN_ENC_META_LEN;
+
+const _: () = assert!(MIN_ENC_META_LEN == META_SALT_LEN + TAG_LEN);
 /// Most ancestor names in `path`.
 pub const MAX_PATH_DEPTH: usize = 64;
 /// The metadata nonce. Every salt gives a new key, used exactly once.
@@ -198,7 +200,7 @@ pub fn encrypt_metadata_derand(
     encrypt_metadata_with(vk, entry_id, version_id, meta, salt)
 }
 
-fn encrypt_metadata_with(
+pub(crate) fn encrypt_metadata_with(
     vk: &Key,
     entry_id: &Id,
     version_id: &Id,

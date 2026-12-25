@@ -4,11 +4,13 @@
 //!   and the key chain is well formed ([`Header::parse`]).
 //! - The entry and version IDs match the request.
 //! - Content: the first record wraps this version under this entry's file
-//!   key. Rendition: the flag is set, the first record wraps a rendition key
-//!   under this version, and the second record equals the version's stored
-//!   wrap.
+//!   key. Rendition: the flag is set, the first record wraps the rendition
+//!   named in the request under this version, and the second record equals
+//!   the version's stored wrap.
 //! - The metadata bytes equal the `enc_meta` sent with the commit.
-//! - The length is a valid chunk layout.
+//! - The length is exactly the size declared when the upload started, and a
+//!   valid chunk layout. The checker counts the bytes itself; nothing the
+//!   client says about sizes is taken on trust.
 //! - SHA-256 of the whole blob equals the `Content-Digest`.
 //!
 //! The server still has to compare the chain records with the wraps in the
@@ -36,6 +38,8 @@ pub enum BlobKind<'a> {
     Rendition {
         /// The version's stored kind 1 wrap, as a chain record.
         version_wrap: &'a ChainRecord,
+        /// The rendition ID in the request.
+        rendition_id: Id,
     },
 }
 
@@ -50,6 +54,9 @@ pub struct Expected<'a> {
     pub kind: BlobKind<'a>,
     /// The `enc_meta` sent with the commit.
     pub enc_meta: &'a [u8],
+    /// The ciphertext size the client declared when it started the upload
+    /// (quota was reserved for it, §7.1).
+    pub declared_len: u64,
     /// The SHA-256 from `Content-Digest`.
     pub content_digest: [u8; 32],
 }
@@ -77,7 +84,16 @@ pub fn check_header(header: &Header, expected: &Expected<'_>) -> Result<()> {
     }
     match (expected.kind, header.is_rendition()) {
         (BlobKind::Content, false) => {}
-        (BlobKind::Rendition { version_wrap }, true) => {
+        (
+            BlobKind::Rendition {
+                version_wrap,
+                rendition_id,
+            },
+            true,
+        ) => {
+            if header.rendition_id() != Some(&rendition_id) {
+                return Err(Error::Mismatch(Field::RenditionId));
+            }
             if header.chain().get(1) != Some(version_wrap) {
                 return Err(Error::Mismatch(Field::KeyChain));
             }
@@ -90,11 +106,13 @@ pub fn check_header(header: &Header, expected: &Expected<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Checks a blob as it streams in: hashes everything, keeps only the header.
+/// Checks a blob as it streams in: hashes everything, keeps only the header
+/// (at most 64 KiB), so memory stays bounded whatever the client sends.
 #[derive(Clone)]
 pub struct BlobChecker {
     hasher: Sha256,
     len: u64,
+    limit: Option<u64>,
     head: Vec<u8>,
     header: Option<Header>,
 }
@@ -104,6 +122,7 @@ impl Default for BlobChecker {
         BlobChecker {
             hasher: Sha256::new(),
             len: 0,
+            limit: None,
             head: Vec::new(),
             header: None,
         }
@@ -125,10 +144,27 @@ impl BlobChecker {
         Self::default()
     }
 
-    /// Feed the next bytes. Fails as soon as the header is known to be bad.
+    /// A checker that fails as soon as more than `max_len` bytes arrive, so
+    /// an upload can be cut off at its declared size.
+    pub fn with_limit(max_len: u64) -> Self {
+        BlobChecker {
+            limit: Some(max_len),
+            ..Self::default()
+        }
+    }
+
+    /// Feed the next bytes. Fails as soon as the header is known to be bad,
+    /// or the limit is passed.
     pub fn update(&mut self, data: &[u8]) -> Result<()> {
+        let len = self
+            .len
+            .checked_add(data.len() as u64)
+            .ok_or(Error::Mismatch(Field::Length))?;
+        if self.limit.is_some_and(|max| len > max) {
+            return Err(Error::Mismatch(Field::Length));
+        }
         self.hasher.update(data);
-        self.len += data.len() as u64;
+        self.len = len;
         let mut rest = data;
         while self.header.is_none() {
             let need = if self.head.len() < PREFIX_LEN {
@@ -153,6 +189,9 @@ impl BlobChecker {
 
     /// Finish with what the request says.
     pub fn finish(self, expected: &Expected<'_>) -> Result<CheckedBlob> {
+        if self.len != expected.declared_len {
+            return Err(Error::Mismatch(Field::Length));
+        }
         let sha256: [u8; 32] = self.hasher.finalize().into();
         if sha256 != expected.content_digest {
             return Err(Error::Mismatch(Field::Digest));
@@ -212,6 +251,7 @@ mod tests {
             version_id: VERSION,
             kind: BlobKind::Content,
             enc_meta: header.enc_meta(),
+            declared_len: blob.len() as u64,
             content_digest: digest(&blob),
         };
         for piece in [1usize, 7, 113, 4096, blob.len()] {
@@ -244,6 +284,7 @@ mod tests {
             version_id: VERSION,
             kind: BlobKind::Content,
             enc_meta: header.enc_meta(),
+            declared_len: blob.len() as u64,
             content_digest: digest(&blob),
         };
         check_blob(&blob, &good).unwrap();
@@ -268,6 +309,7 @@ mod tests {
                 Expected {
                     kind: BlobKind::Rendition {
                         version_wrap: &wrap,
+                        rendition_id: other,
                     },
                     ..good
                 },
@@ -287,6 +329,20 @@ mod tests {
                 },
                 Field::Digest,
             ),
+            (
+                Expected {
+                    declared_len: blob.len() as u64 + 1,
+                    ..good
+                },
+                Field::Length,
+            ),
+            (
+                Expected {
+                    declared_len: blob.len() as u64 - 1,
+                    ..good
+                },
+                Field::Length,
+            ),
         ];
         for (expected, field) in cases {
             assert_eq!(check_blob(&blob, &expected), Err(Error::Mismatch(field)));
@@ -294,6 +350,7 @@ mod tests {
         // A blob cut inside its last chunk's tag.
         let short = &blob[..blob.len() - 1 - 10];
         let e = Expected {
+            declared_len: short.len() as u64,
             content_digest: digest(short),
             ..good
         };
@@ -301,6 +358,7 @@ mod tests {
         // Shorter than its header, or not IDE1 at all.
         let tiny = &blob[..50];
         let e = Expected {
+            declared_len: tiny.len() as u64,
             content_digest: digest(tiny),
             ..good
         };
@@ -310,6 +368,12 @@ mod tests {
             c.update(b"ID\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00"),
             Err(Error::UnsupportedFormat)
         );
+        // A limit cuts the stream off at the declared size.
+        let mut c = BlobChecker::with_limit(blob.len() as u64);
+        c.update(&blob).unwrap();
+        assert_eq!(c.update(&[0]), Err(Error::Mismatch(Field::Length)));
+        let mut c = BlobChecker::with_limit(blob.len() as u64 - 1);
+        assert_eq!(c.update(&blob), Err(Error::Mismatch(Field::Length)));
     }
 
     #[test]
@@ -331,13 +395,16 @@ mod tests {
         let blob = encrypt(&t.rendition_key, &p, &data(300)).unwrap();
         let header = Header::parse(&blob).unwrap();
         let version_wrap = t.chain[0];
+        let rendition_id = *header.rendition_id().unwrap();
         let good = Expected {
             entry_id: ENTRY,
             version_id: VERSION,
             kind: BlobKind::Rendition {
                 version_wrap: &version_wrap,
+                rendition_id,
             },
             enc_meta: header.enc_meta(),
+            declared_len: blob.len() as u64,
             content_digest: digest(&blob),
         };
         check_blob(&blob, &good).unwrap();
@@ -346,12 +413,24 @@ mod tests {
         let bad = Expected {
             kind: BlobKind::Rendition {
                 version_wrap: &other,
+                rendition_id,
             },
             ..good
         };
         assert_eq!(
             check_blob(&blob, &bad),
             Err(Error::Mismatch(Field::KeyChain))
+        );
+        let another = Expected {
+            kind: BlobKind::Rendition {
+                version_wrap: &version_wrap,
+                rendition_id: Id::from_bytes([0x31; 16]),
+            },
+            ..good
+        };
+        assert_eq!(
+            check_blob(&blob, &another),
+            Err(Error::Mismatch(Field::RenditionId))
         );
         let content = Expected {
             kind: BlobKind::Content,

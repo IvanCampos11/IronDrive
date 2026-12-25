@@ -5,9 +5,10 @@ use std::vec::Vec;
 
 use super::chain::{ChainKind, ChainRecord, CHAIN_WRAP_LEN};
 use super::header::Header;
-use super::reader::{decrypt, open, unwrap_chain, StreamDecryptor};
+use super::reader::{decrypt, open, unwrap_chain, BlobRef, StreamDecryptor};
 use super::writer::{encrypt, encrypt_derand, start, start_derand, FileParams};
 use crate::encode::Id;
+use crate::error::Field;
 use crate::keys::Key;
 use crate::meta::{FileMeta, Metadata, RenditionMeta};
 use crate::wrap::wrap;
@@ -18,6 +19,9 @@ pub(crate) const VERSION: Id = Id::from_bytes([0x70; 16]);
 const FOLDER: Id = Id::from_bytes([0xf0; 16]);
 const ROOT: Id = Id::from_bytes([0x50; 16]);
 const RENDITION: Id = Id::from_bytes([0x30; 16]);
+/// The blobs the tests ask for.
+pub(crate) const CONTENT: BlobRef = BlobRef::content(ENTRY, VERSION);
+const THUMB: BlobRef = BlobRef::rendition(ENTRY, VERSION, RENDITION);
 
 /// A space root, a folder, a file and a version, with real wraps.
 pub(crate) struct Tree {
@@ -118,7 +122,7 @@ fn round_trips_around_chunk_boundaries() {
             header.layout().blob_len(len as u64),
             Some(blob.len() as u64)
         );
-        let (m, out) = decrypt(&blob, &t.vk).unwrap();
+        let (m, out) = decrypt(&blob, &t.vk, &CONTENT).unwrap();
         assert_eq!(m, meta);
         assert_eq!(&out[..], &plain[..], "len {len}");
         // The space root key alone opens it through the chain.
@@ -138,7 +142,10 @@ fn every_chunk_shift() {
         for len in lens {
             let meta = file_meta(len as u64);
             let blob = encrypt(&t.vk, &params(&t, &meta, shift), &data(len)).unwrap();
-            assert_eq!(&decrypt(&blob, &t.vk).unwrap().1[..], &data(len)[..]);
+            assert_eq!(
+                &decrypt(&blob, &t.vk, &CONTENT).unwrap().1[..],
+                &data(len)[..]
+            );
         }
     }
     for shift in [15u8, 25] {
@@ -160,7 +167,10 @@ fn largest_chunk_shift_across_a_boundary() {
     let len = (1usize << 24) + 1;
     let meta = file_meta(len as u64);
     let blob = encrypt(&t.vk, &params(&t, &meta, 24), &data(len)).unwrap();
-    assert_eq!(&decrypt(&blob, &t.vk).unwrap().1[..], &data(len)[..]);
+    assert_eq!(
+        &decrypt(&blob, &t.vk, &CONTENT).unwrap().1[..],
+        &data(len)[..]
+    );
 }
 
 #[test]
@@ -176,7 +186,7 @@ fn renditions() {
         unwrap_chain(header.chain(), &t.root).unwrap(),
         t.rendition_key
     );
-    let (m, out) = decrypt(&blob, &t.rendition_key).unwrap();
+    let (m, out) = decrypt(&blob, &t.rendition_key, &THUMB).unwrap();
     assert_eq!(m, meta);
     assert_eq!(&out[..], &plain[..]);
     // Rendition metadata with a content chain, and the other way round.
@@ -201,9 +211,12 @@ fn the_commitment_binds_the_key() {
     let meta = file_meta(3);
     let blob = encrypt(&t.vk, &params(&t, &meta, 16), &[1, 2, 3]).unwrap();
     let header = Header::parse(&blob).unwrap();
-    assert!(matches!(open(&header, &t.root), Err(Error::Commitment)));
     assert!(matches!(
-        open(&header, &t.rendition_key),
+        open(&header, &t.root, &CONTENT),
+        Err(Error::Commitment)
+    ));
+    assert!(matches!(
+        open(&header, &t.rendition_key, &CONTENT),
         Err(Error::Commitment)
     ));
 }
@@ -217,7 +230,8 @@ fn every_header_byte_is_protected() {
     for i in 0..h {
         let mut bad = blob.clone();
         bad[i] ^= 0x01;
-        let result = Header::parse(&bad).and_then(|header| open(&header, &t.vk).map(|_| ()));
+        let result =
+            Header::parse(&bad).and_then(|header| open(&header, &t.vk, &CONTENT).map(|_| ()));
         assert!(
             result.is_err(),
             "flipped bit in header byte {i} went unnoticed"
@@ -230,7 +244,7 @@ fn every_header_byte_is_protected() {
         let header = Header::parse(&bad);
         match header {
             Ok(header) => assert!(
-                matches!(open(&header, &t.vk), Err(Error::Commitment)),
+                matches!(open(&header, &t.vk, &CONTENT), Err(Error::Commitment)),
                 "byte {i}"
             ),
             Err(e) => assert_eq!(e, Error::Malformed, "byte {i}"),
@@ -249,7 +263,7 @@ fn three_chunks(t: &Tree, version: Id, seed: &[u8; 32]) -> (Vec<u8>, usize, usiz
         chain: &chain,
         ..params(t, &meta, 16)
     };
-    let blob = encrypt_derand(&t.vk, &p, &data(len), seed).unwrap();
+    let blob = encrypt_derand(&t.vk, &p, &data(len), seed, &[6; 16]).unwrap();
     let h = Header::parse(&blob).unwrap().len();
     (blob, h, (1 << 16) + 16)
 }
@@ -259,7 +273,8 @@ fn chunks_cant_be_swapped_reordered_dropped_or_added() {
     let t = tree();
     let (a, h, full) = three_chunks(&t, VERSION, &[7; 32]);
     let other = Id::from_bytes([0x71; 16]);
-    // Same key and nonce seed, another version: only the header differs.
+    // Same key, nonce seed and metadata salt, another version: only the
+    // header differs.
     let (b, hb, _) = three_chunks(&t, other, &[7; 32]);
     assert_eq!(hb, h);
     let chunk =
@@ -272,7 +287,12 @@ fn chunks_cant_be_swapped_reordered_dropped_or_added() {
         out
     };
     let [c0, c1, c2] = [chunk(&a, 0), chunk(&a, 1), chunk(&a, 2)];
-    decrypt(&rebuild(&[c0.clone(), c1.clone(), c2.clone()]), &t.vk).unwrap();
+    decrypt(
+        &rebuild(&[c0.clone(), c1.clone(), c2.clone()]),
+        &t.vk,
+        &CONTENT,
+    )
+    .unwrap();
     let cases: Vec<(&str, Vec<u8>)> = vec![
         (
             "chunk from another version",
@@ -288,15 +308,15 @@ fn chunks_cant_be_swapped_reordered_dropped_or_added() {
         ("truncated last chunk", a[..a.len() - 1].to_vec()),
     ];
     for (what, blob) in cases {
-        assert!(decrypt(&blob, &t.vk).is_err(), "{what}");
+        assert!(decrypt(&blob, &t.vk, &CONTENT).is_err(), "{what}");
     }
     // Streaming: no last chunk, or something after it.
     let header = Header::parse(&a).unwrap();
-    let mut s = StreamDecryptor::new(open(&header, &t.vk).unwrap());
+    let mut s = StreamDecryptor::new(open(&header, &t.vk, &CONTENT).unwrap());
     s.push(&c0, false).unwrap();
     s.push(&c1, false).unwrap();
     assert!(matches!(s.finish(), Err(Error::Truncated)));
-    let mut s = StreamDecryptor::new(open(&header, &t.vk).unwrap());
+    let mut s = StreamDecryptor::new(open(&header, &t.vk, &CONTENT).unwrap());
     s.push(&c0, false).unwrap();
     s.push(&c1, false).unwrap();
     assert!(matches!(s.push(&c2, false), Err(Error::Malformed)));
@@ -304,7 +324,7 @@ fn chunks_cant_be_swapped_reordered_dropped_or_added() {
     assert!(matches!(s.push(&c2, true), Err(Error::TrailingData)));
     s.finish().unwrap();
     // A full chunk claimed as the last one fails authentication.
-    let dec = open(&header, &t.vk).unwrap();
+    let dec = open(&header, &t.vk, &CONTENT).unwrap();
     assert!(matches!(
         dec.decrypt_chunk(0, &c0, true),
         Err(Error::Decrypt)
@@ -325,7 +345,7 @@ fn random_access() {
     let (blob, _, _) = three_chunks(&t, VERSION, &[8; 32]);
     let header = Header::parse(&blob).unwrap();
     let layout = header.layout();
-    let dec = open(&header, &t.vk).unwrap();
+    let dec = open(&header, &t.vk, &CONTENT).unwrap();
     let plain = data(2 * (1 << 16) + 100);
     let len = blob.len() as u64;
     for i in 0..layout.check_blob_len(len).unwrap() {
@@ -347,7 +367,10 @@ fn padding_after_size() {
     plain.resize((1 << 16) + 5, 0);
     let meta = file_meta(10);
     let blob = encrypt(&t.vk, &params(&t, &meta, 16), &plain).unwrap();
-    assert_eq!(&decrypt(&blob, &t.vk).unwrap().1[..], &data(10)[..]);
+    assert_eq!(
+        &decrypt(&blob, &t.vk, &CONTENT).unwrap().1[..],
+        &data(10)[..]
+    );
     // The writer refuses non-zero padding and plaintext shorter than size.
     let mut dirty = plain.clone();
     dirty[100] = 1;
@@ -362,7 +385,8 @@ fn padding_after_size() {
     ));
     // Blobs made anyway are refused by readers.
     let make = |meta: &Metadata, plain: &[u8]| {
-        let (mut out, mut enc) = start_derand(&t.vk, &params(&t, meta, 16), &[3; 32]).unwrap();
+        let (mut out, mut enc) =
+            start_derand(&t.vk, &params(&t, meta, 16), &[3; 32], &[6; 16]).unwrap();
         enc.skip_size_checks();
         out.extend_from_slice(&enc.encrypt_chunk(plain, true).unwrap());
         out
@@ -370,11 +394,11 @@ fn padding_after_size() {
     let mut dirty = data(10);
     dirty.push(1);
     assert!(matches!(
-        decrypt(&make(&meta, &dirty), &t.vk),
+        decrypt(&make(&meta, &dirty), &t.vk, &CONTENT),
         Err(Error::TrailingData)
     ));
     assert!(matches!(
-        decrypt(&make(&long, &data(10)), &t.vk),
+        decrypt(&make(&long, &data(10)), &t.vk, &CONTENT),
         Err(Error::Truncated)
     ));
 }
@@ -402,13 +426,72 @@ fn encryptor_enforces_chunk_sizes() {
 }
 
 #[test]
-fn nonce_seeds_are_random() {
+fn nonce_seeds_and_metadata_salts_are_random() {
     let t = tree();
     let meta = file_meta(1);
     let a = encrypt(&t.vk, &params(&t, &meta, 16), &[1]).unwrap();
     let b = encrypt(&t.vk, &params(&t, &meta, 16), &[1]).unwrap();
-    assert_ne!(
-        Header::parse(&a).unwrap().nonce_seed(),
-        Header::parse(&b).unwrap().nonce_seed()
+    let (a, b) = (Header::parse(&a).unwrap(), Header::parse(&b).unwrap());
+    assert_ne!(a.nonce_seed(), b.nonce_seed());
+    // Even under the same version key, the metadata is never encrypted twice
+    // under one key.
+    assert_ne!(a.enc_meta()[..16], b.enc_meta()[..16]);
+}
+
+#[test]
+fn readers_refuse_a_blob_they_didnt_ask_for() {
+    let t = tree();
+    let meta = file_meta(3);
+    let blob = encrypt(&t.vk, &params(&t, &meta, 16), &[1, 2, 3]).unwrap();
+    let header = Header::parse(&blob).unwrap();
+    let other = Id::from_bytes([0x99; 16]);
+    let cases = [
+        (BlobRef::content(other, VERSION), Field::EntryId),
+        (BlobRef::content(ENTRY, other), Field::VersionId),
+        (THUMB, Field::Rendition),
+    ];
+    for (want, field) in cases {
+        assert!(matches!(
+            open(&header, &t.vk, &want),
+            Err(Error::Mismatch(f)) if f == field
+        ));
+        assert!(matches!(
+            decrypt(&blob, &t.vk, &want),
+            Err(Error::Mismatch(f)) if f == field
+        ));
+    }
+    let thumb = encrypt(&t.rendition_key, &params(&t, &thumb_meta(), 16), &[9; 50]).unwrap();
+    let header = Header::parse(&thumb).unwrap();
+    assert!(matches!(
+        open(&header, &t.rendition_key, &CONTENT),
+        Err(Error::Mismatch(Field::Rendition))
+    ));
+    assert!(matches!(
+        open(
+            &header,
+            &t.rendition_key,
+            &BlobRef::rendition(ENTRY, VERSION, other)
+        ),
+        Err(Error::Mismatch(Field::RenditionId))
+    ));
+    open(&header, &t.rendition_key, &THUMB).unwrap();
+}
+
+#[test]
+fn an_empty_last_chunk_after_full_ones_is_read() {
+    // Writers use the shortest layout, but readers also accept this one
+    // (§4.10).
+    let t = tree();
+    let len = 1usize << 16;
+    let meta = file_meta(len as u64);
+    let (mut blob, mut enc) =
+        start_derand(&t.vk, &params(&t, &meta, 16), &[4; 32], &[6; 16]).unwrap();
+    blob.extend_from_slice(&enc.encrypt_chunk(&data(len), false).unwrap());
+    blob.extend_from_slice(&enc.encrypt_chunk(&[], true).unwrap());
+    let header = Header::parse(&blob).unwrap();
+    assert_eq!(header.layout().check_blob_len(blob.len() as u64), Ok(2));
+    assert_eq!(
+        &decrypt(&blob, &t.vk, &CONTENT).unwrap().1[..],
+        &data(len)[..]
     );
 }

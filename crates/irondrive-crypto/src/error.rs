@@ -56,12 +56,16 @@ pub enum Field {
     VersionId,
     /// The rendition flag.
     Rendition,
+    /// The rendition ID (the child of the first chain record).
+    RenditionId,
     /// The key chain.
     KeyChain,
     /// The encrypted metadata.
     Metadata,
     /// The blob length doesn't give a valid chunk layout.
     Layout,
+    /// The blob length isn't the size declared when the upload started.
+    Length,
     /// The SHA-256 of the blob.
     Digest,
 }
@@ -86,9 +90,11 @@ impl Error {
             Error::Mismatch(Field::EntryId) => "entry_id_mismatch",
             Error::Mismatch(Field::VersionId) => "version_id_mismatch",
             Error::Mismatch(Field::Rendition) => "rendition_mismatch",
+            Error::Mismatch(Field::RenditionId) => "rendition_id_mismatch",
             Error::Mismatch(Field::KeyChain) => "key_chain_mismatch",
             Error::Mismatch(Field::Metadata) => "metadata_mismatch",
             Error::Mismatch(Field::Layout) => "invalid_layout",
+            Error::Mismatch(Field::Length) => "length_mismatch",
             Error::Mismatch(Field::Digest) => "digest_mismatch",
             Error::Random => "random_failed",
         }
@@ -148,9 +154,11 @@ mod tests {
             Error::Mismatch(Field::EntryId),
             Error::Mismatch(Field::VersionId),
             Error::Mismatch(Field::Rendition),
+            Error::Mismatch(Field::RenditionId),
             Error::Mismatch(Field::KeyChain),
             Error::Mismatch(Field::Metadata),
             Error::Mismatch(Field::Layout),
+            Error::Mismatch(Field::Length),
             Error::Mismatch(Field::Digest),
             Error::Random,
         ];

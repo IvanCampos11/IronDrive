@@ -2,8 +2,9 @@
 //!
 //! Order: parse the header strictly ([`Header::parse`]), get the key (from
 //! the database wraps, or [`unwrap_chain`] from an ancestor key), [`open`]
-//! (checks the key commitment in constant time and decrypts the metadata),
-//! then decrypt chunks. [`StreamDecryptor`] enforces chunk order, the last
+//! (checks that the header names the blob that was asked for, checks the key
+//! commitment in constant time and decrypts the metadata), then decrypt
+//! chunks. [`StreamDecryptor`] enforces chunk order, the last
 //! chunk, and the `size` rules: output is exactly `size` bytes, anything
 //! after it must be zero, and fewer bytes is an error.
 //!
@@ -19,6 +20,8 @@ use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use zeroize::Zeroizing;
 
+use crate::encode::Id;
+use crate::error::Field;
 use crate::format::chain::ChainRecord;
 use crate::format::header::Header;
 use crate::format::layout::Layout;
@@ -29,6 +32,60 @@ use crate::keys::Key;
 use crate::meta::{decrypt_metadata, Metadata};
 use crate::wrap::unwrap;
 use crate::{Error, Result};
+
+/// The blob a reader asked for (§5.4). [`open`] refuses a header that names
+/// anything else, so a server can't hand out another file's or another
+/// version's blob, or a thumbnail as the file, in its place. That matters
+/// most when the key comes from the blob's own chain ([`unwrap_chain`]),
+/// which opens whatever version the chain names.
+///
+/// For a copy or restore that reuses another version's blob (§7.3), these
+/// are the source's IDs, as named by the signed version record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlobRef {
+    /// The entry.
+    pub entry_id: Id,
+    /// The version (for a rendition: the version it belongs to).
+    pub version_id: Id,
+    /// The rendition's ID for a thumbnail or preview, `None` for content.
+    pub rendition_id: Option<Id>,
+}
+
+impl BlobRef {
+    /// The content of a file version.
+    pub const fn content(entry_id: Id, version_id: Id) -> Self {
+        BlobRef {
+            entry_id,
+            version_id,
+            rendition_id: None,
+        }
+    }
+
+    /// A thumbnail or preview of a file version.
+    pub const fn rendition(entry_id: Id, version_id: Id, rendition_id: Id) -> Self {
+        BlobRef {
+            entry_id,
+            version_id,
+            rendition_id: Some(rendition_id),
+        }
+    }
+
+    /// Whether `header` names this blob.
+    pub fn check(&self, header: &Header) -> Result<()> {
+        if header.entry_id() != &self.entry_id {
+            return Err(Error::Mismatch(Field::EntryId));
+        }
+        if header.version_id() != &self.version_id {
+            return Err(Error::Mismatch(Field::VersionId));
+        }
+        match (self.rendition_id.as_ref(), header.rendition_id()) {
+            (None, None) => Ok(()),
+            (Some(want), Some(got)) if want == got => Ok(()),
+            (Some(_), Some(_)) => Err(Error::Mismatch(Field::RenditionId)),
+            _ => Err(Error::Mismatch(Field::Rendition)),
+        }
+    }
+}
 
 /// Decrypts the chunks of one blob after its header was opened.
 pub struct Decryptor {
@@ -51,10 +108,12 @@ pub fn unwrap_chain(chain: &[ChainRecord], top: &Key) -> Result<Key> {
     Ok(key)
 }
 
-/// Check the key commitment and decrypt the metadata. `key` is the version
-/// key, or the rendition key for a rendition. A key that doesn't match the
+/// Check that the header names `want`, check the key commitment and decrypt
+/// the metadata. `key` is the version key, or the rendition key for a
+/// rendition. Other IDs are [`Error::Mismatch`]; a key that doesn't match the
 /// commitment is [`Error::Commitment`].
-pub fn open(header: &Header, key: &Key) -> Result<Decryptor> {
+pub fn open(header: &Header, key: &Key, want: &BlobRef) -> Result<Decryptor> {
+    want.check(header)?;
     let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(commitment_key(key).as_bytes())
         .map_err(|_| Error::Malformed)?;
     mac.update(header.committed());
@@ -192,13 +251,13 @@ impl StreamDecryptor {
     }
 }
 
-/// Decrypt a whole blob. For small files, tests and vectors; large files go
-/// through [`StreamDecryptor`].
-pub fn decrypt(blob: &[u8], key: &Key) -> Result<(Metadata, Zeroizing<Vec<u8>>)> {
+/// Decrypt a whole blob that should be `want`. For small files, tests and
+/// vectors; large files go through [`StreamDecryptor`].
+pub fn decrypt(blob: &[u8], key: &Key, want: &BlobRef) -> Result<(Metadata, Zeroizing<Vec<u8>>)> {
     let header = Header::parse(blob)?;
     let layout = header.layout();
     let n = layout.check_blob_len(blob.len() as u64)?;
-    let mut stream = StreamDecryptor::new(open(&header, key)?);
+    let mut stream = StreamDecryptor::new(open(&header, key, want)?);
     let mut out = Zeroizing::new(Vec::with_capacity(blob.len()));
     for i in 0..n {
         let (len, last) = layout.stored_chunk_len(blob.len() as u64, i)?;

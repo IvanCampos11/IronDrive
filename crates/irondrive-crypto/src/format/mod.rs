@@ -13,7 +13,7 @@
 //!     44    32  nonce seed
 //!     76     2  key chain length K (117 bytes per record, at most 64 records)
 //!     78     K  key chain
-//!   78+K     4  metadata length M, 16..=16384
+//!   78+K     4  metadata length M, 32..=16384
 //!   82+K     M  encrypted metadata
 //!   H−32    32  HMAC-SHA256(commitment key, header[0 .. H−32])
 //! ```
@@ -60,6 +60,8 @@ pub const MIN_HEADER_LEN: usize = 114;
 pub const MAX_HEADER_LEN: usize = 65_536;
 /// Most records in a key chain.
 pub const MAX_CHAIN_RECORDS: usize = 64;
+/// Smallest encrypted metadata: its 16-byte salt and the 16-byte tag (§6.3).
+pub const MIN_ENC_META_LEN: usize = 32;
 /// Largest encrypted metadata.
 pub const MAX_ENC_META_LEN: usize = 16 * 1024;
 /// Length of the nonce seed.

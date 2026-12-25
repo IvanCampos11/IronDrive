@@ -1,10 +1,11 @@
 //! Writing `IDE1` blobs (§5).
 //!
 //! [`start`] builds the header and returns an [`Encryptor`] for the chunks.
-//! A version key and nonce seed encrypt exactly one plaintext: never call
-//! [`start`] twice with the same key and seed (§5.3). Resuming an upload
-//! re-encrypts with the same key and seed only after checking the plaintext
-//! is unchanged (§7.1).
+//! It draws a fresh nonce seed and metadata salt every time, so the content
+//! and metadata keys are new for every blob even if a version key were
+//! reused. Still, a version key encrypts exactly one plaintext (§5.3).
+//! Resuming an upload re-encrypts with the same key, seed and salt only after
+//! checking the plaintext is unchanged (§7.1).
 
 use alloc::vec::Vec;
 
@@ -21,7 +22,7 @@ use crate::format::layout::chunk_size;
 use crate::format::{COMMITMENT_LEN, MAX_CHUNK_SHIFT, MIN_CHUNK_SHIFT, NONCE_SEED_LEN, TAG_LEN};
 use crate::kdf::{commitment_key, content_key};
 use crate::keys::Key;
-use crate::meta::{encrypt_metadata, Metadata};
+use crate::meta::{encrypt_metadata_with, Metadata, META_SALT_LEN};
 use crate::{rng, Error, Result};
 
 /// What goes into a header.
@@ -59,25 +60,29 @@ pub fn chunk_nonce(index: u64, last: bool) -> [u8; 12] {
 }
 
 /// Build the header for `key` (the version key, or the rendition key) with a
-/// random nonce seed.
+/// random nonce seed and metadata salt.
 pub fn start(key: &Key, params: &FileParams<'_>) -> Result<(Vec<u8>, Encryptor)> {
-    start_with(key, params, &rng::array::<NONCE_SEED_LEN>()?)
+    let nonce_seed = rng::array::<NONCE_SEED_LEN>()?;
+    let meta_salt = rng::array::<META_SALT_LEN>()?;
+    start_with(key, params, &nonce_seed, &meta_salt)
 }
 
-/// [`start`] with a fixed nonce seed, for test vectors.
+/// [`start`] with a fixed nonce seed and metadata salt, for test vectors.
 #[cfg(any(test, feature = "hazmat"))]
 pub fn start_derand(
     key: &Key,
     params: &FileParams<'_>,
     nonce_seed: &[u8; NONCE_SEED_LEN],
+    meta_salt: &[u8; META_SALT_LEN],
 ) -> Result<(Vec<u8>, Encryptor)> {
-    start_with(key, params, nonce_seed)
+    start_with(key, params, nonce_seed, meta_salt)
 }
 
 fn start_with(
     key: &Key,
     params: &FileParams<'_>,
     nonce_seed: &[u8; NONCE_SEED_LEN],
+    meta_salt: &[u8; META_SALT_LEN],
 ) -> Result<(Vec<u8>, Encryptor)> {
     if !(MIN_CHUNK_SHIFT..=MAX_CHUNK_SHIFT).contains(&params.chunk_shift) {
         return Err(Error::UnsupportedFormat);
@@ -89,7 +94,13 @@ fn start_with(
         &params.entry_id,
         &params.version_id,
     )?;
-    let enc_meta = encrypt_metadata(key, &params.entry_id, &params.version_id, params.metadata)?;
+    let enc_meta = encrypt_metadata_with(
+        key,
+        &params.entry_id,
+        &params.version_id,
+        params.metadata,
+        meta_salt,
+    )?;
     let mut header = encode_header(
         params.chunk_shift,
         rendition,
@@ -191,15 +202,16 @@ pub fn encrypt(key: &Key, params: &FileParams<'_>, plaintext: &[u8]) -> Result<V
     encrypt_all(header, enc, plaintext)
 }
 
-/// [`encrypt`] with a fixed nonce seed, for test vectors.
+/// [`encrypt`] with a fixed nonce seed and metadata salt, for test vectors.
 #[cfg(any(test, feature = "hazmat"))]
 pub fn encrypt_derand(
     key: &Key,
     params: &FileParams<'_>,
     plaintext: &[u8],
     nonce_seed: &[u8; NONCE_SEED_LEN],
+    meta_salt: &[u8; META_SALT_LEN],
 ) -> Result<Vec<u8>> {
-    let (header, enc) = start_derand(key, params, nonce_seed)?;
+    let (header, enc) = start_derand(key, params, nonce_seed, meta_salt)?;
     encrypt_all(header, enc, plaintext)
 }
 

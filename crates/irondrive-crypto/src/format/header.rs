@@ -9,8 +9,8 @@ use crate::format::chain::{parse_chain, ChainRecord, CHAIN_RECORD_LEN};
 use crate::format::layout::{chunk_size, Layout};
 use crate::format::{
     AEAD_AES_256_GCM, COMMITMENT_LEN, FLAG_RENDITION, FORMAT_VERSION, MAGIC, MAX_CHAIN_RECORDS,
-    MAX_CHUNK_SHIFT, MAX_ENC_META_LEN, MAX_HEADER_LEN, MIN_CHUNK_SHIFT, MIN_HEADER_LEN,
-    NONCE_SEED_LEN, PREFIX_LEN, TAG_LEN,
+    MAX_CHUNK_SHIFT, MAX_ENC_META_LEN, MAX_HEADER_LEN, MIN_CHUNK_SHIFT, MIN_ENC_META_LEN,
+    MIN_HEADER_LEN, NONCE_SEED_LEN, PREFIX_LEN,
 };
 use crate::{Error, Result};
 
@@ -73,7 +73,7 @@ impl Header {
         let at = 78 + k;
         let m = u32::from_be_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]])
             as usize;
-        if !(TAG_LEN..=MAX_ENC_META_LEN).contains(&m) || at + 4 + m + COMMITMENT_LEN != h {
+        if !(MIN_ENC_META_LEN..=MAX_ENC_META_LEN).contains(&m) || at + 4 + m + COMMITMENT_LEN != h {
             return Err(Error::Malformed);
         }
         Ok(Header {
@@ -184,7 +184,7 @@ pub(crate) fn encode_header(
     let k = chain.len() * CHAIN_RECORD_LEN;
     let h = MIN_HEADER_LEN + k + enc_meta.len();
     if chain.len() > MAX_CHAIN_RECORDS
-        || !(TAG_LEN..=MAX_ENC_META_LEN).contains(&enc_meta.len())
+        || !(MIN_ENC_META_LEN..=MAX_ENC_META_LEN).contains(&enc_meta.len())
         || h > MAX_HEADER_LEN
         || !(MIN_CHUNK_SHIFT..=MAX_CHUNK_SHIFT).contains(&chunk_shift)
     {
@@ -299,9 +299,10 @@ pub(crate) mod tests {
         let mut b = bytes.clone();
         b[77] = b[77].wrapping_add(1);
         assert_eq!(Header::parse(&b), Err(Error::Malformed));
-        // M too short to hold a tag, or bigger than the header.
+        // M too short to hold the metadata salt and a tag, or bigger than the
+        // header.
         let at = 78 + 3 * CHAIN_RECORD_LEN;
-        for m in [0u32, 15, 41, 16 * 1024 + 1] {
+        for m in [0u32, 15, 31, 41, 16 * 1024 + 1] {
             let mut b = bytes.clone();
             set_u32(&mut b, at, m);
             assert_eq!(Header::parse(&b), Err(Error::Malformed), "M = {m}");
@@ -316,7 +317,8 @@ pub(crate) mod tests {
     fn encoder_refuses_bad_sizes() {
         let chain = content_chain();
         assert!(encode_header(15, false, &ENTRY, &VERSION, &[0; 32], &chain, &[0; 16]).is_err());
-        assert!(encode_header(20, false, &ENTRY, &VERSION, &[0; 32], &chain, &[0; 15]).is_err());
+        assert!(encode_header(20, false, &ENTRY, &VERSION, &[0; 32], &chain, &[0; 31]).is_err());
+        assert!(encode_header(20, false, &ENTRY, &VERSION, &[0; 32], &chain, &[0; 32]).is_ok());
         assert!(encode_header(
             20,
             false,
