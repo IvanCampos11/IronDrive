@@ -77,9 +77,12 @@ Argon2id for the password KDF vectors comes from Node.js 24.7 or later
 `negative.json` lists inputs every reader must refuse, each with its
 `Error::code()`: a flipped bit in each header field, chunks swapped from
 another version, reordered, dropped or added, a missing last chunk, wrong
-commitments, wraps moved to other nodes, unknown versions, AEADs, flags,
-KEMs and `sig_alg`s, seals for another recipient, bad seal signatures,
-non-zero bytes after `size`, non-canonical metadata, and more.
+commitments, a blob of another version, entry or rendition than the one
+asked for, sizes other than the declared one, wraps moved to other nodes,
+unknown versions, AEADs, flags, KEMs and `sig_alg`s, seals for another
+recipient, bad seal signatures, small-order Ed25519 keys and malleable
+(`S + L`) signatures, non-zero bytes after `size`, non-canonical metadata,
+and more.
 
 The `conformance` module (feature `hazmat`) runs every file. The native
 tests call it, and the WASM build runs the same function in browsers.
@@ -94,7 +97,8 @@ KEM ID, KDF and AEAD, so no byte may differ.
 
 `fuzz/` has a `cargo fuzz` target for each parser: header, key chain, chunk
 reader (with a real key), the server checker, seals, slot rows, recovery
-keys, metadata, names and the encoders. CI seeds them from the vectors
+keys, metadata, names, the encoders, and public keys, signatures, wraps and
+UUID text (`public_inputs`). CI seeds them from the vectors
 (`tools/fuzz_seeds.py`) and runs each for 60 seconds on every change to the
 crate, and for 10 minutes once a week.
 

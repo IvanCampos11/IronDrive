@@ -1,18 +1,20 @@
 {
- "description": "Subkeys of a version key (§4.5).",
+ "description": "Subkeys of a version key (§4.5). The metadata key uses the salt at the start of enc_meta.",
  "subkeys": [
   {
    "vk": "e696372f7f9e5edc73ed823b1b87dc512f7d9a4f2017b5a3dcc89dc784b0d8c7",
    "nonce_seed": "5441431f031de9b66e214afa55c33fd8bd44ea68828a23ce5037bbc320e4a54f",
    "content_key": "1f03d73e2b68e1a5ca414776571c1732e2270dd9041cf63166b1cb2139a5a849",
-   "metadata_key": "846913538947154ca7dde660fd0a2c9a101000b7b47f7788c719b930af08c923",
+   "meta_salt": "8d12d5bf3325a5a0daa2507d9321d301",
+   "metadata_key": "9244466327917a167342851d1e1f25ee657137195f8ae0f077ddbe8869272663",
    "commitment_key": "fef9c4efb4913797d69a4844f231c1bd125c41757a834a8eef155edcc711d168"
   },
   {
    "vk": "088f3497c690ddc6a4a31dd5d3ae93881648f5196caffd31ac3a7302f8d410bb",
    "nonce_seed": "268edf12db256b170a671bc5aa7fc7c27dd8fe73cfe8f3e722c9d118b465ea19",
    "content_key": "e9c6469e96391764207121a09b947307d726d59ff8577f3110905752e142ad06",
-   "metadata_key": "4d1ce49eb10e6f44a8fa455473ff1977d4c40121576f26e34c25844b1bfbcf32",
+   "meta_salt": "f00ebf2f3145cd9c77d4dd0017f55ad4",
+   "metadata_key": "74e76dcc103217b2ea03a71b0169593ca957591d1ece7fe1d69e3839800b2428",
    "commitment_key": "f824d2cd342d0826880698497a68225ae2874a6f7ea5f9ef0a8f8e68d6364bb9"
   }
  ]

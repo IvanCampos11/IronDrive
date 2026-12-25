@@ -8,9 +8,9 @@ use sha2::{Digest, Sha256};
 
 use super::files::{blob_vector, build, tree_key};
 use super::primitives::wrap_context;
-use super::{arr, ensure, fails, field, hex, id, key, num, num32, ok, text, Check, Env};
+use super::{arr, ensure, fails, field, hex, id, key, num, num32, ok, opt_id, text, Check, Env};
 use crate::check::{check_blob, BlobKind, Expected};
-use crate::format::reader::{decrypt, open, StreamDecryptor};
+use crate::format::reader::{decrypt, open, BlobRef, StreamDecryptor};
 use crate::keys::Key;
 use crate::meta::decrypt_metadata;
 use crate::names::{decrypt_name, NameContext};
@@ -62,6 +62,23 @@ fn apply(bytes: &mut Vec<u8>, v: &Value) -> Check {
     Ok(())
 }
 
+/// What a reader asks for: the base blob's IDs, with `want` overrides.
+fn want(env: &Env, v: &Value) -> Check<BlobRef> {
+    let mut want = build(env, text(v, "base")?)?.want;
+    if let Ok(w) = field(v, "want") {
+        if let Ok(x) = id(w, "entry_id") {
+            want.entry_id = x;
+        }
+        if let Ok(x) = id(w, "version_id") {
+            want.version_id = x;
+        }
+        if w.get("rendition_id").is_some() {
+            want.rendition_id = opt_id(w, "rendition_id")?;
+        }
+    }
+    Ok(want)
+}
+
 fn chunk(blob: &[u8], header_len: usize, shift: u8, index: usize) -> Vec<u8> {
     let full = (1usize << shift) + 16;
     let start = (header_len + index * full).min(blob.len());
@@ -76,7 +93,11 @@ fn ide1(env: &Env, f: &Value) -> Check<usize> {
             "other" => Key::from_bytes([0x42; 32]),
             name => tree_key(env, name)?,
         };
-        fails(text(v, "name")?, decrypt(&blob, &k), text(v, "expect")?)?;
+        fails(
+            text(v, "name")?,
+            decrypt(&blob, &k, &want(env, v)?),
+            text(v, "expect")?,
+        )?;
         n += 1;
     }
     for v in arr(f, "ide1_chunks")? {
@@ -91,7 +112,7 @@ fn ide1(env: &Env, f: &Value) -> Check<usize> {
         }
         fails(
             text(v, "name")?,
-            decrypt(&blob, &base.key),
+            decrypt(&blob, &base.key, &base.want),
             text(v, "expect")?,
         )?;
         n += 1;
@@ -99,7 +120,8 @@ fn ide1(env: &Env, f: &Value) -> Check<usize> {
     for v in arr(f, "ide1_stream")? {
         let base = build(env, text(v, "base")?)?;
         let h = base.header.len();
-        let mut stream = StreamDecryptor::new(ok("open", open(&base.header, &base.key))?);
+        let mut stream =
+            StreamDecryptor::new(ok("open", open(&base.header, &base.key, &base.want))?);
         let mut failed = None;
         for p in arr(v, "push")? {
             let p = p.as_array().ok_or("push")?;
@@ -128,11 +150,12 @@ fn ide1(env: &Env, f: &Value) -> Check<usize> {
         }
         n += 1;
     }
+    let crafted = BlobRef::content(id(env.get("ide1.json")?, "entry_id")?, env.id("version")?);
     for v in arr(f, "ide1_crafted")? {
         let k = tree_key(env, text(v, "key")?)?;
         fails(
             text(v, "name")?,
-            decrypt(&hex(v, "blob")?, &k),
+            decrypt(&hex(v, "blob")?, &k, &crafted),
             text(v, "expect")?,
         )?;
         n += 1;
@@ -148,17 +171,26 @@ fn check(env: &Env, f: &Value) -> Check<usize> {
         let base = build(env, base_name)?;
         let blob = edited(env, v)?;
         let o = field(v, "expected")?;
+        let rendition_id = match id(o, "rendition_id") {
+            Ok(x) => x,
+            Err(_) => match base.want.rendition_id {
+                Some(x) => x,
+                None => env.id("rendition")?,
+            },
+        };
         let other_chain;
         let kind = if let Ok(name) = text(o, "rendition_of") {
             other_chain = build(env, name)?.header;
             BlobKind::Rendition {
                 version_wrap: &other_chain.chain()[0],
+                rendition_id,
             }
         } else if text(o, "kind") == Ok("content") || !base.header.is_rendition() {
             BlobKind::Content
         } else {
             BlobKind::Rendition {
                 version_wrap: &base.header.chain()[1],
+                rendition_id,
             }
         };
         let enc_meta = hex(o, "enc_meta").unwrap_or_else(|_| base.header.enc_meta().to_vec());
@@ -167,6 +199,7 @@ fn check(env: &Env, f: &Value) -> Check<usize> {
             version_id: id(o, "version_id").unwrap_or(*base.header.version_id()),
             kind,
             enc_meta: &enc_meta,
+            declared_len: num(o, "declared_len").unwrap_or(blob.len() as u64),
             content_digest: match hex(o, "content_digest") {
                 Ok(d) => d.try_into().map_err(|_| "digest")?,
                 Err(_) => Sha256::digest(&blob).into(),
@@ -295,6 +328,12 @@ fn small(env: &Env, f: &Value) -> Check<usize> {
             _ => VerifyingKey::from_bytes(num(v, "sig_alg")? as u8, &bytes).map(|_| ()),
         };
         fails("public key", result, text(v, "expect")?)?;
+        n += 1;
+    }
+    for v in arr(f, "signatures")? {
+        let verifier = &env.ident(text(v, "verifier")?)?.keys.sig;
+        let result = verifier.verify(&hex(v, "message")?, &hex(v, "signature")?);
+        fails(text(v, "name")?, result, text(v, "expect")?)?;
         n += 1;
     }
     ensure!(n > 20, "too few negative vectors");

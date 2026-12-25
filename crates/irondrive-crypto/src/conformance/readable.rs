@@ -7,9 +7,10 @@ use serde_json::Value;
 
 use super::{arr, ensure, field, fixed, hex, id, key, num, num32, ok, same, text, Check, Env};
 use crate::codes;
-use crate::meta::{decrypt_metadata, encrypt_metadata, FileMeta, Metadata, RenditionMeta};
+use crate::meta::{decrypt_metadata, encrypt_metadata_derand, FileMeta, Metadata, RenditionMeta};
 use crate::names;
-use crate::recovery::RecoveryKey;
+use crate::records::RecoveryChallenge;
+use crate::recovery::{verify_challenge, RecoveryKey};
 
 pub(super) fn recovery(env: &Env) -> Check<usize> {
     let f = env.get("recovery.json")?;
@@ -37,7 +38,21 @@ pub(super) fn recovery(env: &Env) -> Check<usize> {
             )?,
             "matches"
         );
-        n += 5;
+        // The challenge is signed as its record, never as raw bytes.
+        let c = field(v, "challenge")?;
+        let challenge = RecoveryChallenge {
+            user_id: id(v, "user_id")?,
+            recovery_id: id(c, "recovery_id")?,
+            challenge: fixed(c, "challenge")?,
+        };
+        same("challenge record", &challenge.encode(), &hex(c, "bytes")?)?;
+        let signature = keys.sign_challenge(&challenge);
+        same("challenge signature", &signature, &hex(c, "signature")?)?;
+        ok(
+            "verify challenge",
+            verify_challenge(&stored.sig, &challenge, &signature),
+        )?;
+        n += 8;
     }
     for v in arr(f, "display")? {
         let rk = RecoveryKey::from_secret(fixed(v, "secret")?);
@@ -172,7 +187,10 @@ pub(super) fn metadata(env: &Env) -> Check<usize> {
             "parsed metadata"
         );
         let (k, e, ver) = (key(v, "key")?, id(v, "entry_id")?, id(v, "version_id")?);
-        let enc = ok("encrypt", encrypt_metadata(&k, &e, &ver, &meta))?;
+        let enc = ok(
+            "encrypt",
+            encrypt_metadata_derand(&k, &e, &ver, &meta, &fixed(v, "salt")?),
+        )?;
         same("enc_meta", &enc, &hex(v, "enc_meta")?)?;
         ensure!(
             ok("decrypt", decrypt_metadata(&k, &e, &ver, &enc, rendition))? == meta,

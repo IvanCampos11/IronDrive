@@ -54,6 +54,15 @@ def main(root):
         write(root, "names", bytes.fromhex(n["enc_name"]))
     for e in load("encoders.json")["version_record"]:
         write(root, "encoders", bytes.fromhex(e["bytes"])[:160].ljust(128, b"\0"))
+    keys = load("keys.json")
+    for i in keys["identities"].values():
+        write(root, "public_inputs", b"\x00" + bytes.fromhex(i["kem_pub"]))
+        write(root, "public_inputs", b"\x00" + bytes.fromhex(i["sig_pub"]) + bytes(65) + b"message")
+    for i in list(keys["ids"].values())[:4]:
+        u = i[:8] + "-" + i[8:12] + "-" + i[12:16] + "-" + i[16:20] + "-" + i[20:]
+        write(root, "public_inputs", u.encode())
+    for w in load("wraps.json")["wraps"]:
+        write(root, "public_inputs", bytes([w["kind"] - 1]) + bytes.fromhex(w["wrap"]))
 
 
 if __name__ == "__main__":

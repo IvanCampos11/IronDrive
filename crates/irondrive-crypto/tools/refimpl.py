@@ -280,6 +280,11 @@ def contact_acceptance(user_id, contact_id, accepted_at):
     return b"irondrive/v1/accept-contact" + user_id + contact_id + u64(accepted_at)
 
 
+def recovery_challenge(user_id, recovery_id, challenge):
+    assert len(challenge) == 32
+    return b"irondrive/v1/recovery-challenge" + user_id + recovery_id + challenge
+
+
 # --- Wraps (§4.6) ---
 
 
@@ -304,8 +309,9 @@ def content_key(vk, nonce_seed):
     return hkdf(vk, nonce_seed, b"irondrive/v1/content")
 
 
-def metadata_key(vk):
-    return hkdf(vk, b"", b"irondrive/v1/meta")
+def metadata_key(vk, salt):
+    assert len(salt) == 16
+    return hkdf(vk, salt, b"irondrive/v1/meta")
 
 
 def commitment_key(vk):
@@ -401,7 +407,7 @@ def pairing_commitment(keys, r):
 
 
 def pairing_digits(keys, r, n):
-    return int.from_bytes(sha256(b"irondrive/v1/pairing" + keys + r + n)[:4], "big") % 1_000_000
+    return int.from_bytes(sha256(b"irondrive/v1/pairing-code" + keys + r + n)[:4], "big") % 1_000_000
 
 
 def pairing_qr(pairing_id, keys):
@@ -449,8 +455,9 @@ def meta_ad(entry_id, version_id):
     return b"irondrive/v1/meta" + entry_id + version_id
 
 
-def encrypt_meta(vk, entry_id, version_id, json_bytes):
-    return aes_gcm(metadata_key(vk), META_NONCE, json_bytes, meta_ad(entry_id, version_id))
+def encrypt_meta(vk, entry_id, version_id, json_bytes, salt):
+    """enc_meta = salt (16) ‖ AES-256-GCM(HKDF(VK, salt, meta), 00…01, json, ad)."""
+    return salt + aes_gcm(metadata_key(vk, salt), META_NONCE, json_bytes, meta_ad(entry_id, version_id))
 
 
 # --- IDE1 (§5) ---
@@ -461,8 +468,8 @@ def chain_record(kind, child_id, child_kv, parent_id, parent_kv, w):
     return u8(kind) + child_id + u32(child_kv) + parent_id + u32(parent_kv) + w
 
 
-def ide1_header(key, entry_id, version_id, shift, rendition, chain, meta_json, nonce_seed):
-    enc_meta = encrypt_meta(key, entry_id, version_id, meta_json)
+def ide1_header(key, entry_id, version_id, shift, rendition, chain, meta_json, nonce_seed, meta_salt):
+    enc_meta = encrypt_meta(key, entry_id, version_id, meta_json, meta_salt)
     h = 114 + len(chain) + len(enc_meta)
     hdr = (
         b"IDE1" + u8(1) + u8(1) + u8(shift) + u8(1 if rendition else 0) + u32(h)

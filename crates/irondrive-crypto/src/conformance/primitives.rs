@@ -209,6 +209,14 @@ pub(super) fn encoders(env: &Env) -> Check<usize> {
         };
         n += record(env, v, &r.encode())?;
     }
+    for v in arr(f, "recovery_challenge")? {
+        let r = records::RecoveryChallenge {
+            user_id: id(v, "user_id")?,
+            recovery_id: id(v, "recovery_id")?,
+            challenge: fixed(v, "challenge")?,
+        };
+        n += record(env, v, &r.encode())?;
+    }
     ensure!(n >= 20, "only {n} encoder checks");
     Ok(n)
 }
@@ -455,7 +463,7 @@ pub(super) fn kdf(env: &Env) -> Check<usize> {
             "content key"
         );
         ensure!(
-            kdf::metadata_key(&vk) == key(v, "metadata_key")?,
+            kdf::metadata_key(&vk, &fixed(v, "meta_salt")?) == key(v, "metadata_key")?,
             "metadata key"
         );
         ensure!(

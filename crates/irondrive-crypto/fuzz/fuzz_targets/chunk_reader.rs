@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 use irondrive_crypto::format::chain::{ChainKind, ChainRecord, CHAIN_WRAP_LEN};
 use irondrive_crypto::format::header::Header;
-use irondrive_crypto::format::reader::{decrypt, open, StreamDecryptor};
+use irondrive_crypto::format::reader::{decrypt, open, BlobRef, StreamDecryptor};
 use irondrive_crypto::format::writer::{start_derand, FileParams};
 use irondrive_crypto::meta::{FileMeta, Metadata};
 use irondrive_crypto::{Id, Key};
@@ -56,14 +56,15 @@ fn header() -> &'static Vec<u8> {
             chain: &chain,
             metadata: &meta,
         };
-        start_derand(&key(), &params, &[5; 32]).unwrap().0
+        start_derand(&key(), &params, &[5; 32], &[6; 16]).unwrap().0
     })
 }
 
 fuzz_target!(|data: &[u8]| {
     let head = header();
     let parsed = Header::parse(head).unwrap();
-    let mut stream = StreamDecryptor::new(open(&parsed, &key()).unwrap());
+    let want = BlobRef::content(ENTRY, VERSION);
+    let mut stream = StreamDecryptor::new(open(&parsed, &key(), &want).unwrap());
     // Split the input into chunks: two length bytes and a last flag each.
     let mut rest = data;
     while rest.len() >= 3 {
@@ -78,5 +79,5 @@ fuzz_target!(|data: &[u8]| {
     }
     let mut blob = head.clone();
     blob.extend_from_slice(data);
-    assert!(decrypt(&blob, &key()).is_err());
+    assert!(decrypt(&blob, &key(), &want).is_err());
 });

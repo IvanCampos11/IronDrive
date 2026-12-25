@@ -111,6 +111,9 @@ def encoders_file():
     ca = r.contact_acceptance(I["alice"], I["bob"], 1_767_226_100)
     out["contact_acceptance"] = [{"user_id": h(I["alice"]), "contact_id": h(I["bob"]), "accepted_at": 1_767_226_100,
                                   "bytes": h(ca), "signer": "bob", "signature": h(r.sign(A["bob"].sig_seed, ca))}]
+    ch = det("recovery-challenge")
+    rc = r.recovery_challenge(I["alice"], I["recovery"], ch)
+    out["recovery_challenge"] = [{"user_id": h(I["alice"]), "recovery_id": h(I["recovery"]), "challenge": h(ch), "bytes": h(rc)}]
     return out
 
 
@@ -224,10 +227,18 @@ def slots_file():
 def kdf_file():
     cases = []
     for i in range(2):
-        vk, seed = det("kdf/vk/%d" % i), det("kdf/nonce-seed/%d" % i)
-        cases.append({"vk": h(vk), "nonce_seed": h(seed), "content_key": h(r.content_key(vk, seed)),
-                      "metadata_key": h(r.metadata_key(vk)), "commitment_key": h(r.commitment_key(vk))})
-    return {"description": "Subkeys of a version key (§4.5).", "subkeys": cases}
+        vk, seed, msalt = det("kdf/vk/%d" % i), det("kdf/nonce-seed/%d" % i), det("kdf/meta-salt/%d" % i, 16)
+        cases.append({"vk": h(vk), "nonce_seed": h(seed), "content_key": h(r.content_key(vk, seed)), "meta_salt": h(msalt),
+                      "metadata_key": h(r.metadata_key(vk, msalt)), "commitment_key": h(r.commitment_key(vk))})
+    return {"description": "Subkeys of a version key (§4.5). The metadata key uses the salt at the start of enc_meta.",
+            "subkeys": cases}
+
+
+def recovery_challenge(ed_seed):
+    """The server's challenge as the recovery key signs it (§11.1, §4.10)."""
+    ch = det("recovery-challenge")
+    rec = r.recovery_challenge(IDS["alice"], IDS["recovery"], ch)
+    return {"recovery_id": h(IDS["recovery"]), "challenge": h(ch), "bytes": h(rec), "signature": h(r.sign(ed_seed, rec))}
 
 
 def recovery_file():
@@ -238,7 +249,8 @@ def recovery_file():
     return {
         "description": "Recovery key v2 (§11.1): the #118 paper format, and the keys derived for one account.",
         "keys": [{"secret": h(RECOVERY_SECRET), "display": shown, "user_id": h(IDS["alice"]), "salt": h(RECOVERY_SALT),
-                  "kem_seed": h(kem_seed), "kem_pub": h(ident.kem_pub), "ed25519_seed": h(ed_seed), "ed25519_pub": h(ident.sig_pub)}],
+                  "kem_seed": h(kem_seed), "kem_pub": h(ident.kem_pub), "ed25519_seed": h(ed_seed), "ed25519_pub": h(ident.sig_pub),
+                  "challenge": recovery_challenge(ed_seed)}],
         "display": [{"secret": h(s), "display": r.recovery_display(s)} for s in [zero, bytes([0xFF] * 28), RECOVERY_SECRET]],
         "parse": [
             {"input": shown.replace("-", " ").lower(), "secret": h(RECOVERY_SECRET)},
@@ -302,12 +314,14 @@ def metadata_file():
     out = []
     for kind, obj in [("file", FILE_META), ("rendition", RENDITION_META)]:
         j = r.canonical_json(obj)
-        vk = det("meta/key/" + kind)
+        vk, salt = det("meta/key/" + kind), det("meta/salt/" + kind, 16)
         out.append({"kind": kind, "fields": obj, "json": j.decode(), "key": h(vk), "entry_id": h(I["entry"]),
-                    "version_id": h(I["version"]), "enc_meta": h(r.encrypt_meta(vk, I["entry"], I["version"], j))})
+                    "version_id": h(I["version"]), "salt": h(salt),
+                    "enc_meta": h(r.encrypt_meta(vk, I["entry"], I["version"], j, salt))})
     good = r.canonical_json(FILE_META).decode()
     return {
-        "description": "Version metadata (§6.3, §4.10): canonical JSON, and its encryption with nonce 00…01.",
+        "description": "Version metadata (§6.3, §4.10): canonical JSON, and enc_meta = salt ‖ AES-256-GCM under "
+                       "HKDF(key, salt, \"irondrive/v1/meta\") with nonce 00…01.",
         "encrypt": out,
         "non_canonical": [
             good.replace('{"mime"', '{ "mime"', 1),
@@ -357,14 +371,15 @@ def blob(name, size, plen, shift=16, rendition=False, version="version", padding
     key = TREE["rendition_key"] if rendition else TREE["vk"]
     meta = RENDITION_META if rendition else dict(FILE_META, size=size, sha256=r.sha256(plaintext(size)).hex(), name="data.bin", path=[])
     seed = det("ide1/nonce-seed/" + name)
+    msalt = det("ide1/meta-salt/" + name, 16)
     pt = plaintext(plen) + padding
     if dirty is not None:
         pt = pt[:dirty] + b"\x01" + pt[dirty + 1:]
-    hdr = r.ide1_header(key, I["entry"], vid, shift, rendition, chain_for(vid, rendition), r.canonical_json(meta), seed)
+    hdr = r.ide1_header(key, I["entry"], vid, shift, rendition, chain_for(vid, rendition), r.canonical_json(meta), seed, msalt)
     chunks = r.ide1_chunks(key, hdr, seed, shift, pt)
     full = hdr + b"".join(chunks)
     entry = {"name": name, "key": "rendition_key" if rendition else "vk", "chunk_shift": shift, "rendition": rendition,
-             "version_id": h(vid), "plaintext_len": plen, "padding_len": len(padding), "size": None if rendition else size,
+             "version_id": h(vid), "rendition_id": h(I["rendition"]) if rendition else None, "plaintext_len": plen, "padding_len": len(padding), "size": None if rendition else size,
              "nonce_seed": h(seed), "metadata": r.canonical_json(meta).decode(), "header": h(hdr),
              "chunks": len(chunks), "blob_len": len(full), "blob_sha256": h(r.sha256(full))}
     if len(full) <= 4096:

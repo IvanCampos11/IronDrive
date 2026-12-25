@@ -32,6 +32,7 @@ fuzz_target!(|data: &[u8]| {
         version_id: version,
         kind: BlobKind::Content,
         enc_meta: &meta,
+        declared_len: blob.len() as u64,
         content_digest: [0; 32],
     };
     let _ = checker.finish(&expected);

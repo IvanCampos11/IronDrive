@@ -4,7 +4,7 @@
 use irondrive_crypto::check::{check_blob, BlobChecker, BlobKind, Expected};
 use irondrive_crypto::format::chain::{ChainKind, ChainRecord, CHAIN_WRAP_LEN};
 use irondrive_crypto::format::header::Header;
-use irondrive_crypto::format::reader::{decrypt, open, unwrap_chain, StreamDecryptor};
+use irondrive_crypto::format::reader::{decrypt, open, unwrap_chain, BlobRef, StreamDecryptor};
 use irondrive_crypto::format::writer::{encrypt_derand, FileParams};
 use irondrive_crypto::meta::{FileMeta, Metadata};
 use irondrive_crypto::names::{decrypt_name, encrypt_name, name_mac, name_mac_key, NameContext};
@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 const ENTRY: Id = Id::from_bytes([0xe0; 16]);
 const VERSION: Id = Id::from_bytes([0x70; 16]);
 const ROOT: Id = Id::from_bytes([0x50; 16]);
+const WANT: BlobRef = BlobRef::content(ENTRY, VERSION);
 
 struct Tree {
     root: Key,
@@ -80,7 +81,7 @@ fn make(t: &Tree, shift: u8, plain: &[u8], size: u64) -> Vec<u8> {
         chain: &t.chain,
         metadata: &m,
     };
-    encrypt_derand(&t.vk, &p, plain, &[shift; 32]).unwrap()
+    encrypt_derand(&t.vk, &p, plain, &[shift; 32], &[shift; 16]).unwrap()
 }
 
 /// Sizes around multiples of the chunk size: k·2^s + delta.
@@ -99,7 +100,7 @@ proptest! {
         let blob = make(&t, 16, &plain, len as u64);
         let header = Header::parse(&blob).unwrap();
         prop_assert_eq!(header.layout().blob_len(len as u64), Some(blob.len() as u64));
-        prop_assert_eq!(&decrypt(&blob, &t.vk).unwrap().1[..], &plain[..]);
+        prop_assert_eq!(&decrypt(&blob, &t.vk, &WANT).unwrap().1[..], &plain[..]);
         prop_assert_eq!(unwrap_chain(header.chain(), &t.root).unwrap(), t.vk.clone());
     }
 
@@ -109,7 +110,7 @@ proptest! {
         let mut plain = data(len, 3);
         plain.resize(len + pad, 0);
         let blob = make(&t, 16, &plain, len as u64);
-        let (_, out) = decrypt(&blob, &t.vk).unwrap();
+        let (_, out) = decrypt(&blob, &t.vk, &WANT).unwrap();
         prop_assert_eq!(&out[..], &data(len, 3)[..]);
     }
 
@@ -122,8 +123,8 @@ proptest! {
         let layout = header.layout();
         let total = blob.len() as u64;
         let n = layout.check_blob_len(total).unwrap();
-        let dec = open(&header, &t.vk).unwrap();
-        let mut stream = StreamDecryptor::new(open(&header, &t.vk).unwrap());
+        let dec = open(&header, &t.vk, &WANT).unwrap();
+        let mut stream = StreamDecryptor::new(open(&header, &t.vk, &WANT).unwrap());
         let mut out = Vec::new();
         for i in 0..n {
             let (stored, last) = layout.stored_chunk_len(total, i).unwrap();
@@ -148,6 +149,7 @@ proptest! {
             version_id: VERSION,
             kind: BlobKind::Content,
             enc_meta: header.enc_meta(),
+            declared_len: blob.len() as u64,
             content_digest: Sha256::digest(&blob).into(),
         };
         let whole = check_blob(&blob, &expected).unwrap();
@@ -214,7 +216,7 @@ fn every_chunk_shift_at_the_boundary() {
             let plain = data(len, shift);
             let blob = make(&t, shift, &plain, len as u64);
             assert_eq!(
-                &decrypt(&blob, &t.vk).unwrap().1[..],
+                &decrypt(&blob, &t.vk, &WANT).unwrap().1[..],
                 &plain[..],
                 "shift {shift}, len {len}"
             );

@@ -84,3 +84,10 @@ path = "fuzz_targets/encoders.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "public_inputs"
+path = "fuzz_targets/public_inputs.rs"
+test = false
+doc = false
+bench = false
