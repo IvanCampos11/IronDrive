@@ -222,7 +222,9 @@ Details:
 - **Speed.** ML-KEM-768 takes tens of microseconds natively. We expect a
   seal or open to stay under a millisecond in WASM on a mid-range phone, so
   sealing a new epoch for 200 members takes well under a second. Slice 1
-  measures this and records the numbers in the crate's README.
+  measured it (numbers in `crates/irondrive-crypto/README.md`): sealing a
+  key takes 0.3–0.5 ms and opening 0.4–0.6 ms in Chromium, Firefox and
+  WebKit on a CI runner, and 0.1 ms natively.
 
 ### 3.3 Signatures
 
@@ -275,7 +277,8 @@ can use the formats; the rest of IronDrive stays AGPL-3.0.
   which every supported browser has. Bindings use `wasm-bindgen`, and
   randomness comes from `getrandom`'s `wasm_js` backend
   (`crypto.getRandomValues`). The size target is under 500 KB compressed
-  including Argon2id and ML-KEM. Slice 1 measures it.
+  including Argon2id and ML-KEM. Slice 1 measured 175 KiB with brotli
+  (227 KiB with gzip) for the bindings with everything in.
 - **Test vectors:** the X-Wing draft's vectors, the HPKE vectors for
   `0x647a` from draft-ietf-hpke-pq, RFC 9180 vectors for the key schedule
   (the `hpke` crate's `kat` feature), and our own vectors for every
@@ -1375,9 +1378,10 @@ the worker script from the server.
 #### 12.2.10 Mobile browsers
 
 - Current Safari on iOS, and Chrome and Firefox on Android, are supported.
-- Argon2id with KDF v1 parameters takes about 1–3 seconds on a mid-range phone
-  (slice 1 measures this). The parameters stay fixed, so phones can't lower
-  them. The app shows progress.
+- Argon2id with KDF v1 parameters takes about 1–3 seconds on a mid-range phone.
+  Slice 1 measured 0.2–0.3 s in desktop browsers on a CI runner; phones still
+  need measuring on real devices. The parameters stay fixed, so phones can't
+  lower them. The app shows progress.
 - Mobile browsers pause background tabs, so uploads pause too, and resume when
   the tab is back (§12.2.4). There's no background upload in a browser.
 - iOS may kill a tab under memory pressure. In session mode the keys are gone,
