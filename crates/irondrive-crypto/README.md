@@ -50,3 +50,14 @@ browsers).
 
 `.github/workflows/crypto.yml` runs rustfmt, clippy (all features, client
 only, verify only) and the tests in debug and release builds.
+
+## License
+
+This crate is licensed under either of [Apache License, Version
+2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option, so that
+other clients and tools can read and write IronDrive's encrypted formats.
+The rest of IronDrive stays under the AGPL-3.0.
+
+Unless you explicitly state otherwise, any contribution intentionally
+submitted for inclusion in this crate, as defined in the Apache-2.0 license,
+shall be dual licensed as above, without any additional terms or conditions.

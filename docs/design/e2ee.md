@@ -246,7 +246,9 @@ aren't on every version row in v1.
 and checks only. Feature `client` gives everything else. The crate also holds
 the I/O-free protocol logic both clients need: key tree resolution,
 freshness re-keying (§4.4), building requests and checking responses. That
-way the two clients differ only in UI, storage and networking.
+way the two clients differ only in UI, storage and networking. The crate and
+its WASM bindings are licensed MIT OR Apache-2.0, so other clients and tools
+can use the formats; the rest of IronDrive stays AGPL-3.0.
 
 | Purpose | Crate | Notes |
 |---|---|---|

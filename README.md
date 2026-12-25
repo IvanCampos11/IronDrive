@@ -173,4 +173,6 @@ data/          runtime storage (created automatically)
 
 ## License
 
-AGPL-3.0
+AGPL-3.0, except the end-to-end encryption crate in
+[`crates/irondrive-crypto`](crates/irondrive-crypto), which is MIT OR
+Apache-2.0 so other clients can use the formats.
