@@ -15,6 +15,9 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/crypto.yml"
+  schedule:
+    # Longer fuzzing once a week.
+    - cron: "23 3 * * 0"
 
 concurrency:
   group: crypto-${{ github.ref }}
@@ -117,3 +120,52 @@ jobs:
               print(*f)
           raise SystemExit(1 if found else 0)
           PY
+
+  vectors:
+    name: Crypto vectors (Python reference)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Regenerate the vectors and compare
+        run: |
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install --quiet "cryptography>=41" "kyber-py==1.2.0"
+          /tmp/venv/bin/python crates/irondrive-crypto/tools/gen_vectors.py --check
+
+  fuzz:
+    name: Crypto fuzz
+    runs-on: ubuntu-latest
+    env:
+      # A smoke run on every crate change, longer on the weekly schedule.
+      FUZZ_SECONDS: ${{ github.event_name == 'schedule' && '600' || '60' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/irondrive-crypto/fuzz
+          key: fuzz
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - name: Seed corpus from the vectors
+        run: python3 crates/irondrive-crypto/tools/fuzz_seeds.py crates/irondrive-crypto/fuzz/corpus
+      - name: Build
+        working-directory: crates/irondrive-crypto
+        run: cargo fuzz build
+      - name: Run every target
+        working-directory: crates/irondrive-crypto
+        run: |
+          for target in $(cargo fuzz list); do
+            echo "::group::$target"
+            cargo fuzz run "$target" -- -max_total_time="$FUZZ_SECONDS" -rss_limit_mb=4096
+            echo "::endgroup::"
+          done
+      - name: Keep crashes
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-artifacts
+          path: crates/irondrive-crypto/fuzz/artifacts

@@ -1,0 +1,1057 @@
+{
+ "description": "Inputs that must be refused, with the expected Error::code(). Blob cases start from a blob in ide1.json (`base`), apply `edits` (XOR at offset), then `truncate` (drop bytes at the end) or `append`. Readers ask for the base blob's IDs unless `want` overrides them (rendition_id null = the file itself).",
+ "ide1": [
+  {
+   "name": "magic",
+   "base": "small",
+   "key": "vk",
+   "edits": [
+    {
+     "offset": 0,
+     "xor": 1
+    }
+   ],
+   "expect": "unsupported_format"
+  },
+  {
+   "name": "format version 2",
+   "base": "small",
+   "key": "vk",
+   "edits": [
+    {
+     "offset": 4,
+     "xor": 3
+    }
+   ],
+   "expect": "unsupported_format"
+  },
+  {
+   "name": "unknown AEAD",
+   "base": "small",
+   "key": "vk",
+   "edits": [
+    {
+     "offset": 5,
+     "xor": 3
+    }
+   ],
+   "expect": "unsupported_format"
+  },
+  {
+   "name": "chunk shift 8",
+   "base": "small",
+   "key": "vk",
+   "edits": [
+    {
+     "offset": 6,
+     "xor": 24
+    }
+   ],
+   "expect": "unsupported_format"
+  },
+  {
+   "name": "chunk shift 17 (known, but not what was committed)",
+   "base": "small",
+   "key": "vk",
+   "edits": [
+    {
+     "offset": 6,
+     "xor": 1
+    }
+   ],
+   "expect": "bad_commitment"
+  },
+  {
+   "name": "unknown flag bit",
+   "base": "small",
+   "key": "vk",
+   "edits": [
+    {
+     "offset": 7,
+     "xor": 2
+    }
+   ],
+   "expect": "unsupported_format"
+  },
+  {
+   "name": "rendition flag on a content chain",
+   "base": "small",
+   "key": "vk",
+   "edits": [
+    {
+     "offset": 7,
+     "xor": 1
+    }
+   ],
+   "expect": "malformed"
+  },
+  {
+   "name": "header length",
+   "base": "small",
+   "key": "vk",
+   "edits": [
+    {
+     "offset": 11,
+     "xor": 1
+    }
+   ],
+   "expect": "malformed"
+  },
+  {
+   "name": "entry ID (no longer matches the chain)",
+   "base": "small",
+   "key": "vk",
+   "edits": [
+    {
+     "offset": 12,
+     "xor": 1
+    }
+   ],
+   "expect": "malformed"
+  },
+  {
+   "name": "version ID (no longer matches the chain)",
+   "base": "small",
+   "key": "vk",
+   "edits": [
+    {
+     "offset": 28,
+     "xor": 1
+    }
+   ],
+   "expect": "malformed"
+  },
+  {
+   "name": "nonce seed",
+   "base": "small",
+   "key": "vk",
+   "edits": [
+    {
+     "offset": 44,
+     "xor": 1
+    }
+   ],
+   "expect": "bad_commitment"
+  },
+  {
+   "name": "key chain length",
+   "base": "small",
+   "key": "vk",
+   "edits": [
+    {
+     "offset": 77,
+     "xor": 1
+    }
+   ],
+   "expect": "malformed"
+  },
+  {
+   "name": "chain record kind",
+   "base": "small",
+   "key": "vk",
+   "edits": [
+    {
+     "offset": 78,
+     "xor": 1
+    }
+   ],
+   "expect": "malformed"
+  },
+  {
+   "name": "chain: version key version not 0",
+   "base": "small",
+   "key": "vk",
+   "edits": [
+    {
+     "offset": 98,
+     "xor": 1
+    }
+   ],
+   "expect": "malformed"
+  },
+  {
+   "name": "chain: broken link",
+   "base": "small",
+   "key": "vk",
+   "edits": [
+    {
+     "offset": 114,
+     "xor": 1
+    }
+   ],
+   "expect": "malformed"
+  },
+  {
+   "name": "chain: epoch of the top record",
+   "base": "small",
+   "key": "vk",
+   "edits": [
+    {
+     "offset": 352,
+     "xor": 1
+    }
+   ],
+   "expect": "bad_commitment"
+  },
+  {
+   "name": "chain: wrap bytes",
+   "base": "small",
+   "key": "vk",
+   "edits": [
+    {
+     "offset": 236,
+     "xor": 1
+    }
+   ],
+   "expect": "bad_commitment"
+  },
+  {
+   "name": "metadata length",
+   "base": "small",
+   "key": "vk",
+   "edits": [
+    {
+     "offset": 432,
+     "xor": 1
+    }
+   ],
+   "expect": "malformed"
+  },
+  {
+   "name": "encrypted metadata",
+   "base": "small",
+   "key": "vk",
+   "edits": [
+    {
+     "offset": 433,
+     "xor": 1
+    }
+   ],
+   "expect": "bad_commitment"
+  },
+  {
+   "name": "key commitment",
+   "base": "small",
+   "key": "vk",
+   "edits": [
+    {
+     "offset": 659,
+     "xor": 1
+    }
+   ],
+   "expect": "bad_commitment"
+  },
+  {
+   "name": "first chunk ciphertext",
+   "base": "small",
+   "key": "vk",
+   "edits": [
+    {
+     "offset": 660,
+     "xor": 1
+    }
+   ],
+   "expect": "decrypt_failed"
+  },
+  {
+   "name": "last chunk tag",
+   "base": "small",
+   "key": "vk",
+   "edits": [
+    {
+     "offset": 678,
+     "xor": 1
+    }
+   ],
+   "expect": "decrypt_failed"
+  },
+  {
+   "name": "another version key (wrong key)",
+   "base": "small",
+   "key": "other",
+   "edits": [],
+   "expect": "bad_commitment"
+  },
+  {
+   "name": "the space root key instead of the version key",
+   "base": "small",
+   "key": "root",
+   "edits": [],
+   "expect": "bad_commitment"
+  },
+  {
+   "name": "cut inside the tag of the last chunk",
+   "base": "small",
+   "key": "vk",
+   "edits": [],
+   "truncate": 4,
+   "expect": "invalid_layout"
+  },
+  {
+   "name": "one byte short",
+   "base": "small",
+   "key": "vk",
+   "edits": [],
+   "truncate": 1,
+   "expect": "decrypt_failed"
+  },
+  {
+   "name": "one byte extra",
+   "base": "small",
+   "key": "vk",
+   "edits": [],
+   "append": "00",
+   "expect": "decrypt_failed"
+  },
+  {
+   "name": "shorter than the header",
+   "base": "small",
+   "key": "vk",
+   "edits": [],
+   "truncate": 629,
+   "expect": "truncated"
+  },
+  {
+   "name": "a blob of another version",
+   "base": "small",
+   "key": "vk",
+   "edits": [],
+   "want": {
+    "version_id": "b6de8e25ccafbc2f9d26e313dbe30b7f"
+   },
+   "expect": "version_id_mismatch"
+  },
+  {
+   "name": "a blob of another entry",
+   "base": "small",
+   "key": "vk",
+   "edits": [],
+   "want": {
+    "entry_id": "bc6ff484b60ecdd6bd467811650bad70"
+   },
+   "expect": "entry_id_mismatch"
+  },
+  {
+   "name": "the file asked for as a thumbnail",
+   "base": "small",
+   "key": "vk",
+   "edits": [],
+   "want": {
+    "rendition_id": "6ea9878af9ba120d91aef63d788e4783"
+   },
+   "expect": "rendition_mismatch"
+  },
+  {
+   "name": "a thumbnail asked for as the file",
+   "base": "rendition",
+   "key": "rendition_key",
+   "edits": [],
+   "want": {
+    "rendition_id": null
+   },
+   "expect": "rendition_mismatch"
+  },
+  {
+   "name": "another thumbnail of the version",
+   "base": "rendition",
+   "key": "rendition_key",
+   "edits": [],
+   "want": {
+    "rendition_id": "ac86569ad35e665e922eae8659be652e"
+   },
+   "expect": "rendition_id_mismatch"
+  }
+ ],
+ "ide1_chunks": [
+  {
+   "name": "chunk from another version",
+   "base": "three_chunks",
+   "chunks": [
+    [
+     "three_chunks",
+     0
+    ],
+    [
+     "three_chunks_other_version",
+     1
+    ],
+    [
+     "three_chunks",
+     2
+    ]
+   ],
+   "expect": "decrypt_failed"
+  },
+  {
+   "name": "reordered",
+   "base": "three_chunks",
+   "chunks": [
+    [
+     "three_chunks",
+     1
+    ],
+    [
+     "three_chunks",
+     0
+    ],
+    [
+     "three_chunks",
+     2
+    ]
+   ],
+   "expect": "decrypt_failed"
+  },
+  {
+   "name": "middle chunk dropped",
+   "base": "three_chunks",
+   "chunks": [
+    [
+     "three_chunks",
+     0
+    ],
+    [
+     "three_chunks",
+     2
+    ]
+   ],
+   "expect": "decrypt_failed"
+  },
+  {
+   "name": "last chunk dropped",
+   "base": "three_chunks",
+   "chunks": [
+    [
+     "three_chunks",
+     0
+    ],
+    [
+     "three_chunks",
+     1
+    ]
+   ],
+   "expect": "decrypt_failed"
+  },
+  {
+   "name": "extra chunk after the last",
+   "base": "three_chunks",
+   "chunks": [
+    [
+     "three_chunks",
+     0
+    ],
+    [
+     "three_chunks",
+     1
+    ],
+    [
+     "three_chunks",
+     2
+    ],
+    [
+     "three_chunks",
+     0
+    ]
+   ],
+   "expect": "decrypt_failed"
+  }
+ ],
+ "ide1_stream": [
+  {
+   "name": "missing last chunk",
+   "base": "three_chunks",
+   "push": [
+    [
+     0,
+     false
+    ],
+    [
+     1,
+     false
+    ]
+   ],
+   "expect_finish": "truncated"
+  },
+  {
+   "name": "chunk after the last",
+   "base": "three_chunks",
+   "push": [
+    [
+     0,
+     false
+    ],
+    [
+     1,
+     false
+    ],
+    [
+     2,
+     true
+    ],
+    [
+     2,
+     true
+    ]
+   ],
+   "expect_push": "trailing_data"
+  },
+  {
+   "name": "full chunk claimed as last",
+   "base": "three_chunks",
+   "push": [
+    [
+     0,
+     true
+    ]
+   ],
+   "expect_push": "decrypt_failed"
+  }
+ ],
+ "ide1_crafted": [
+  {
+   "name": "non-zero byte after size",
+   "blob": "494445310101100000000295ac86569ad35e665e922eae8659be652e4b272913e3babfe67963bc89b9934c508b3487900ec1f9c85968b9433bf4918d014c3134a7262a067062233964f8ffe2015f014b272913e3babfe67963bc89b9934c5000000000ac86569ad35e665e922eae8659be652e0000000211a81bc6ba6ef3374298ab988031a51c28e28addbe1b889964d4471cd0044145021a4f7770fe5aa522c40fa0cd7fef704025eaa19a82664f3f83a2e24bed3c1bd7883e1e9539a3cdec9c16be02ac86569ad35e665e922eae8659be652e00000002bc6ff484b60ecdd6bd467811650bad700000000148d22756d06d5759038fcb462fbda2940f6e423af9d3d1e14422ed05cacd8a2a1c498a19cbf2ef6b55e263b04849e3db6776f82dd7ed059cf6f9a66f891bcbc31f1633a8f511afcfc759b5cd02bc6ff484b60ecdd6bd467811650bad7000000001fc457ca4fd62e5b6eb52db506e70b4300000000342bdccb99d4f20e37eefaaa700f5d58de830432ebea5d58f21034f441002108dded12a665d8ffb85aeaaeb24d6bdc7f57b0c9bccfe21377b56fef718826e2209e4baab7622ba25809c433503000000c471734b6e412398720b049e5ee0cfdfc3ccc39f65fc62030a4d3ea4b39dc34cef582b1c792dde3ed92f4a23e55b2b23cb353b34ae43d0ef6a7c1ae28a9c1b386fecef88b88e9a226dd3544698c75269a628fe852f95c1fde2ba8b5e33d6a2509891dfc9a2dac25091ce540d1f47d265d66d4b5559a308c335305f0b56bc229c029aae00c3fb3d81430cbe5b43567773e4e5f482df70dcfa99c082d5864fd104f57f6ca15825973cb1dc620517b9a94e9de3235633041329138650eadf988042e58c8ea1c6f4da8bfbd6a70a54e3f561b6525b12385f911b8f2a1e286a21b9abe32e29a2dfdf2be4b11003952cfafe9c727f71cdda75e7374366360083b3c860",
+   "key": "vk",
+   "expect": "trailing_data"
+  },
+  {
+   "name": "plaintext shorter than size",
+   "blob": "494445310101100000000295ac86569ad35e665e922eae8659be652e4b272913e3babfe67963bc89b9934c509f8afd647ff3cf12f73cdd4059e1df9862cb6c27eb3764ce8478ed7eba7b5ef1015f014b272913e3babfe67963bc89b9934c5000000000ac86569ad35e665e922eae8659be652e0000000211a81bc6ba6ef3374298ab988031a51c28e28addbe1b889964d4471cd0044145021a4f7770fe5aa522c40fa0cd7fef704025eaa19a82664f3f83a2e24bed3c1bd7883e1e9539a3cdec9c16be02ac86569ad35e665e922eae8659be652e00000002bc6ff484b60ecdd6bd467811650bad700000000148d22756d06d5759038fcb462fbda2940f6e423af9d3d1e14422ed05cacd8a2a1c498a19cbf2ef6b55e263b04849e3db6776f82dd7ed059cf6f9a66f891bcbc31f1633a8f511afcfc759b5cd02bc6ff484b60ecdd6bd467811650bad7000000001fc457ca4fd62e5b6eb52db506e70b4300000000342bdccb99d4f20e37eefaaa700f5d58de830432ebea5d58f21034f441002108dded12a665d8ffb85aeaaeb24d6bdc7f57b0c9bccfe21377b56fef718826e2209e4baab7622ba25809c433503000000c468d5c1f9e5452d4469afbddbd08087a6ca0f5cfff8fb608e82a9653ecaba73f3fba693bf512a32cae275e9e836f5759c0b641535ed4c8e1c0a39d820da8e5d005923df708c6ca3312827e8bc11f1668ade912f159881e927e5201285220f7bd4d7224d6be8a95987c7e3de9e1b78b6d90033b42b71d0e93b4bc831f5ccf5ec8023aa8c1720710340e4a5c0b6bb8ff07d8b2f410a9049b019557abd8d296cbd7d51dd05132508e9884d0016a4645d0bd8dadc40628dd1e550290a4e38ea5fb90a8072336746502e37ca955ba7ffe308ce3ac6334d52de1effec91663e9b625555d8fdd78bc943127dd21e8deb5c526cd208600ec5887c26cb974f1d80ab60",
+   "key": "vk",
+   "expect": "truncated"
+  }
+ ],
+ "check": [
+  {
+   "name": "entry ID",
+   "base": "small",
+   "expected": {
+    "entry_id": "bc6ff484b60ecdd6bd467811650bad70"
+   },
+   "expect": "entry_id_mismatch"
+  },
+  {
+   "name": "version ID",
+   "base": "small",
+   "expected": {
+    "version_id": "b6de8e25ccafbc2f9d26e313dbe30b7f"
+   },
+   "expect": "version_id_mismatch"
+  },
+  {
+   "name": "content sent as a rendition",
+   "base": "small",
+   "expected": {
+    "rendition_of": "small"
+   },
+   "expect": "rendition_mismatch"
+  },
+  {
+   "name": "rendition sent as content",
+   "base": "rendition",
+   "expected": {
+    "kind": "content"
+   },
+   "expect": "rendition_mismatch"
+  },
+  {
+   "name": "rendition with another version wrap",
+   "base": "rendition",
+   "expected": {
+    "rendition_of": "three_chunks_other_version"
+   },
+   "expect": "key_chain_mismatch"
+  },
+  {
+   "name": "enc_meta",
+   "base": "small",
+   "expected": {
+    "enc_meta": "00000000000000000000000000000000000000000000000000000000000000000000000000000000"
+   },
+   "expect": "metadata_mismatch"
+  },
+  {
+   "name": "Content-Digest",
+   "base": "small",
+   "expected": {
+    "content_digest": "0000000000000000000000000000000000000000000000000000000000000000"
+   },
+   "expect": "digest_mismatch"
+  },
+  {
+   "name": "length",
+   "base": "small",
+   "truncate": 4,
+   "expected": {},
+   "expect": "invalid_layout"
+  },
+  {
+   "name": "longer than declared",
+   "base": "small",
+   "expected": {
+    "declared_len": 678
+   },
+   "expect": "length_mismatch"
+  },
+  {
+   "name": "shorter than declared",
+   "base": "small",
+   "expected": {
+    "declared_len": 680
+   },
+   "expect": "length_mismatch"
+  },
+  {
+   "name": "rendition ID",
+   "base": "rendition",
+   "expected": {
+    "rendition_id": "ac86569ad35e665e922eae8659be652e"
+   },
+   "expect": "rendition_id_mismatch"
+  },
+  {
+   "name": "not IDE1",
+   "base": "small",
+   "edits": [
+    {
+     "offset": 3,
+     "xor": 116
+    }
+   ],
+   "expected": {},
+   "expect": "unsupported_format"
+  }
+ ],
+ "seals": [
+  {
+   "name": "seal version 3",
+   "base": "device_slot",
+   "edits": [
+    {
+     "offset": 0,
+     "xor": 1
+    }
+   ],
+   "expect": "unsupported_format"
+  },
+  {
+   "name": "DHKEM(X25519) instead of X-Wing",
+   "base": "device_slot",
+   "edits": [
+    {
+     "offset": 1,
+     "xor": 100
+    },
+    {
+     "offset": 2,
+     "xor": 90
+    }
+   ],
+   "expect": "unsupported_kem"
+  },
+  {
+   "name": "pure ML-KEM-768 (0x0041)",
+   "base": "device_slot",
+   "edits": [
+    {
+     "offset": 1,
+     "xor": 100
+    },
+    {
+     "offset": 2,
+     "xor": 59
+    }
+   ],
+   "expect": "unsupported_kem"
+  },
+  {
+   "name": "unknown KDF",
+   "base": "device_slot",
+   "edits": [
+    {
+     "offset": 4,
+     "xor": 3
+    }
+   ],
+   "expect": "unsupported_format"
+  },
+  {
+   "name": "unknown AEAD",
+   "base": "device_slot",
+   "edits": [
+    {
+     "offset": 6,
+     "xor": 1
+    }
+   ],
+   "expect": "unsupported_format"
+  },
+  {
+   "name": "info names a different recipient",
+   "base": "device_slot",
+   "info": "69726f6e64726976652f76312f736c6f742f6465766963655bd548e8e1fac4a8fe6050d88c83626322e621c79651d5ba5a8e4ab91cbbaaba00000001",
+   "edits": [],
+   "expect": "decrypt_failed"
+  },
+  {
+   "name": "another recipient's key",
+   "base": "device_slot",
+   "recipient": "alice",
+   "edits": [],
+   "expect": "decrypt_failed"
+  },
+  {
+   "name": "ML-KEM ciphertext",
+   "base": "device_slot",
+   "edits": [
+    {
+     "offset": 100,
+     "xor": 1
+    }
+   ],
+   "expect": "decrypt_failed"
+  },
+  {
+   "name": "X25519 part of enc",
+   "base": "device_slot",
+   "edits": [
+    {
+     "offset": 1107,
+     "xor": 1
+    }
+   ],
+   "expect": "decrypt_failed"
+  },
+  {
+   "name": "AEAD tag",
+   "base": "device_slot",
+   "edits": [
+    {
+     "offset": 1174,
+     "xor": 1
+    }
+   ],
+   "expect": "decrypt_failed"
+  },
+  {
+   "name": "too short",
+   "base": "device_slot",
+   "edits": [],
+   "truncate": 1100,
+   "expect": "malformed"
+  }
+ ],
+ "seal_signatures": [
+  {
+   "name": "signed by someone else",
+   "base": "envelope",
+   "verifier": "bob",
+   "edits": [],
+   "expect": "bad_signature"
+  },
+  {
+   "name": "changed signature",
+   "base": "envelope",
+   "verifier": "alice",
+   "edits": [
+    {
+     "offset": 20,
+     "xor": 1
+    }
+   ],
+   "expect": "bad_signature"
+  },
+  {
+   "name": "sig_alg 2 (ML-DSA-65, reserved)",
+   "base": "envelope",
+   "verifier": "alice",
+   "edits": [
+    {
+     "offset": 0,
+     "xor": 3
+    }
+   ],
+   "expect": "unsupported_sig_alg"
+  },
+  {
+   "name": "sig_alg 3 (hybrid, reserved)",
+   "base": "envelope",
+   "verifier": "alice",
+   "edits": [
+    {
+     "offset": 0,
+     "xor": 2
+    }
+   ],
+   "expect": "unsupported_sig_alg"
+  },
+  {
+   "name": "signature over a different info",
+   "base": "envelope",
+   "verifier": "alice",
+   "edits": [],
+   "info": "69726f6e64726976652f76312f736c6f742f6465766963655bd548e8e1fac4a8fe6050d88c83626322e621c79651d5ba5a8e4ab91cbbaaba00000001",
+   "expect": "bad_signature"
+  }
+ ],
+ "wraps": [
+  {
+   "name": "moved to another node",
+   "base": "node key under parent",
+   "set": {
+    "child_id": "bc6ff484b60ecdd6bd467811650bad70"
+   },
+   "expect": "decrypt_failed"
+  },
+  {
+   "name": "moved under another parent",
+   "base": "node key under parent",
+   "set": {
+    "parent_id": "fc457ca4fd62e5b6eb52db506e70b430"
+   },
+   "expect": "decrypt_failed"
+  },
+  {
+   "name": "another key version",
+   "base": "node key under parent",
+   "set": {
+    "child_key_version": 3
+   },
+   "expect": "decrypt_failed"
+  },
+  {
+   "name": "another parent key version",
+   "base": "node key under parent",
+   "set": {
+    "parent_key_version": 2
+   },
+   "expect": "decrypt_failed"
+  },
+  {
+   "name": "another kind",
+   "base": "node key under parent",
+   "set": {
+    "kind": 1
+   },
+   "expect": "decrypt_failed"
+  },
+  {
+   "name": "another parent key",
+   "base": "node key under parent",
+   "set": {
+    "parent_key": "78aeca51fa04a4bc0de9c663a8ac9a550c583c23b00862731c8a3cebe073248b"
+   },
+   "expect": "decrypt_failed"
+  }
+ ],
+ "names": [
+  {
+   "name": "excess padding",
+   "folder_key": "1e14cee4eaf0fee82479f8223632d22cffbf8b8102682e3461bb4a688d7b95d0",
+   "entry_id": "ac86569ad35e665e922eae8659be652e",
+   "parent_id": "bc6ff484b60ecdd6bd467811650bad70",
+   "parent_key_version": 1,
+   "enc_name": "381be7f647792b36d762b2dd70f03c479c22465b078511b39dc15b9a5f3c1bb3407686f56d58574e46b35117ece2076f5fec268cc3a40476753d620c60afaa6e425c432622f4e52afc02ef974e9856ac341cba5f10ecb11800f171cc4e4c90e99478bd0050760ba68006f264",
+   "expect": "invalid_name"
+  },
+  {
+   "name": "not NFC",
+   "folder_key": "1e14cee4eaf0fee82479f8223632d22cffbf8b8102682e3461bb4a688d7b95d0",
+   "entry_id": "ac86569ad35e665e922eae8659be652e",
+   "parent_id": "bc6ff484b60ecdd6bd467811650bad70",
+   "parent_key_version": 1,
+   "enc_name": "381be7f647792b36d762b2dd70f03c479c22465b078511b39dc15b9a5d5d7dd68cf786f56d58574e46b35117ece2076f5fec268cc3a40476753d620c3ea77e7635d727bdce134777e01827ca",
+   "expect": "invalid_name"
+  },
+  {
+   "name": "contains a slash",
+   "folder_key": "1e14cee4eaf0fee82479f8223632d22cffbf8b8102682e3461bb4a688d7b95d0",
+   "entry_id": "ac86569ad35e665e922eae8659be652e",
+   "parent_id": "bc6ff484b60ecdd6bd467811650bad70",
+   "parent_key_version": 1,
+   "enc_name": "381be7f647792b36d762b2dd70f03c479c22465b078511b39dc15b9a5f1379b3407686f56d58574e46b35117ece2076f5fec268cc3a40476753d620c1a1fc30ea3512b647e4dacd6456e3263",
+   "expect": "invalid_name"
+  },
+  {
+   "name": "empty",
+   "folder_key": "1e14cee4eaf0fee82479f8223632d22cffbf8b8102682e3461bb4a688d7b95d0",
+   "entry_id": "ac86569ad35e665e922eae8659be652e",
+   "parent_id": "bc6ff484b60ecdd6bd467811650bad70",
+   "parent_key_version": 1,
+   "enc_name": "381be7f647792b36d762b2dd70f03c479c22465b078511b39dc15b9a3e3c1bb3407686f56d58574e46b35117ece2076f5fec268cc3a40476753d620c554a39833a6e918424b3c6e537a10932",
+   "expect": "invalid_name"
+  },
+  {
+   "name": "not UTF-8",
+   "folder_key": "1e14cee4eaf0fee82479f8223632d22cffbf8b8102682e3461bb4a688d7b95d0",
+   "entry_id": "ac86569ad35e665e922eae8659be652e",
+   "parent_id": "bc6ff484b60ecdd6bd467811650bad70",
+   "parent_key_version": 1,
+   "enc_name": "381be7f647792b36d762b2dd70f03c479c22465b078511b39dc15b9ac1c21bb3407686f56d58574e46b35117ece2076f5fec268cc3a40476753d620cde97687a3247645944a619e129e40793",
+   "expect": "invalid_name"
+  },
+  {
+   "name": "moved to another folder",
+   "folder_key": "1e14cee4eaf0fee82479f8223632d22cffbf8b8102682e3461bb4a688d7b95d0",
+   "entry_id": "ac86569ad35e665e922eae8659be652e",
+   "parent_id": "fc457ca4fd62e5b6eb52db506e70b430",
+   "parent_key_version": 1,
+   "enc_name": "381be7f647792b36d762b2dd70f03c479c22465b078511b39dc15b9a4c596bdc3202a885093e574e46b35117ece2076f5fec268cc3a40476753d620c6e81f5cc20b0655e7ee79ea091344ff0",
+   "expect": "decrypt_failed"
+  },
+  {
+   "name": "length not 28 + 32k + 16",
+   "folder_key": "1e14cee4eaf0fee82479f8223632d22cffbf8b8102682e3461bb4a688d7b95d0",
+   "entry_id": "ac86569ad35e665e922eae8659be652e",
+   "parent_id": "bc6ff484b60ecdd6bd467811650bad70",
+   "parent_key_version": 1,
+   "enc_name": "381be7f647792b36d762b2dd70f03c479c22465b078511b39dc15b9a4c596bdc3202a885093e574e46b35117ece2076f5fec268cc3a40476753d620c6e81f5cc20b0655e7ee79ea091344f",
+   "expect": "malformed"
+  }
+ ],
+ "metadata": [
+  {
+   "name": "leading zero in a number",
+   "key": "a05ce6160122d42fad8078e6e0fdfbbaf3b60d9023c10e51f249f3c20521b0e4",
+   "entry_id": "ac86569ad35e665e922eae8659be652e",
+   "version_id": "4b272913e3babfe67963bc89b9934c50",
+   "rendition": false,
+   "enc_meta": "aa6017037fec0ca2f2f7f5856f9ac6ab5a63f0ee605cef45ab7e8837b59e57249793a3b3d6e3e8832940294a0fa0b8cb718aec73e0ce6068df7e5a51a1e67a8308052466a808bc7f44fdfc48d25e3b72a548fb5577384ee112840176e0c3a349da0a30b76f851a0bbaa409a2ca38e0a3d328cdd53f4333382e19333de29da913165f92ce2dd91ac8f90aea49bf1a53aa65635a40c4167410c1a14ce01288cb8e43ca21d510ecfe9e5a9862fd1dd770b5d099e52b3753ff89f19e2afef0ba8a59809c30c0d9782a2fef73875c9fe24294c249f4330b71cb6652a043f84329a7",
+   "expect": "invalid_metadata"
+  },
+  {
+   "name": "rendition metadata in a file",
+   "key": "a05ce6160122d42fad8078e6e0fdfbbaf3b60d9023c10e51f249f3c20521b0e4",
+   "entry_id": "ac86569ad35e665e922eae8659be652e",
+   "version_id": "4b272913e3babfe67963bc89b9934c50",
+   "rendition": false,
+   "enc_meta": "aa6017037fec0ca2f2f7f5856f9ac6ab5a63f5e2645ea50bab30dc76f39d05259f97a8aacca2e98f3a54291145b0aedd7e9eec2da7cd7068c6721705aeed68c7505c6b6aeb49fb2a17bbc64f84017a67cf17efad092553a3b8e8031b7d2095fa3453",
+   "expect": "invalid_metadata"
+  },
+  {
+   "name": "wrong version ID",
+   "key": "a05ce6160122d42fad8078e6e0fdfbbaf3b60d9023c10e51f249f3c20521b0e4",
+   "entry_id": "ac86569ad35e665e922eae8659be652e",
+   "version_id": "b6de8e25ccafbc2f9d26e313dbe30b7f",
+   "rendition": false,
+   "enc_meta": "aa6017037fec0ca2f2f7f5856f9ac6ab5a63f0ee605cef45ab7e8837b59e57249793a3b3d6e3e8832940294a0fa0b8cb718aec73e0ce6068df7e5a51a1e67a8308052466a808bc7f44fdfc48d25e3b72a548fb5577384ee112840176e0c3a349da0a30b76f851a0bbaa409a2ca38e0a3d328cdd53f4333382e19333de29da913165f92ce2dd91ac8f90aea49bf1a53aa65635a40c4167410c1a14ce01288cb8e43ca21d510ecfe9e5a9862fd1dd770b5d099e52b3753ff89f19e2afef0ba8a59809c30c0d9782a2fef72845d98abc8838b2c312d7292e7274c7288af2343",
+   "expect": "decrypt_failed"
+  },
+  {
+   "name": "salt changed",
+   "key": "a05ce6160122d42fad8078e6e0fdfbbaf3b60d9023c10e51f249f3c20521b0e4",
+   "entry_id": "ac86569ad35e665e922eae8659be652e",
+   "version_id": "4b272913e3babfe67963bc89b9934c50",
+   "rendition": false,
+   "enc_meta": "ab6017037fec0ca2f2f7f5856f9ac6ab5a63f0ee605cef45ab7e8837b59e57249793a3b3d6e3e8832940294a0fa0b8cb718aec73e0ce6068df7e5a51a1e67a8308052466a808bc7f44fdfc48d25e3b72a548fb5577384ee112840176e0c3a349da0a30b76f851a0bbaa409a2ca38e0a3d328cdd53f4333382e19333de29da913165f92ce2dd91ac8f90aea49bf1a53aa65635a40c4167410c1a14ce01288cb8e43ca21d510ecfe9e5a9862fd1dd770b5d099e52b3753ff89f19e2afef0ba8a59809c30c0d9782a2fef72845d98abc8838b2c312d7292e7274c7288af2343",
+   "expect": "decrypt_failed"
+  },
+  {
+   "name": "shorter than a salt and a tag",
+   "key": "a05ce6160122d42fad8078e6e0fdfbbaf3b60d9023c10e51f249f3c20521b0e4",
+   "entry_id": "ac86569ad35e665e922eae8659be652e",
+   "version_id": "4b272913e3babfe67963bc89b9934c50",
+   "rendition": false,
+   "enc_meta": "aa6017037fec0ca2f2f7f5856f9ac6ab5a63f0ee605cef45ab7e8837b59e57",
+   "expect": "malformed"
+  }
+ ],
+ "recovery": [
+  {
+   "input": "",
+   "expect": "recovery_key_typo"
+  },
+  {
+   "input": "CS6D-W2TH-J82H-GDW6-2QBM-14RV-J6MF-A2J1-8MWW-EVQ3-ARNP-QB3",
+   "expect": "recovery_key_typo"
+  },
+  {
+   "input": "CS6D-W2TH-J82H-GDW6-2QBM-14RV-J6MF-A2J1-8MWW-EVQ3-ARNP-QB3NX",
+   "expect": "recovery_key_typo"
+  },
+  {
+   "input": "CS6D-A2TH-J82H-GDW6-2QBM-14RV-J6MF-A2J1-8MWW-EVQ3-ARNP-QB3N",
+   "expect": "recovery_key_typo"
+  },
+  {
+   "input": "US6D-W2TH-J82H-GDW6-2QBM-14RV-J6MF-A2J1-8MWW-EVQ3-ARNP-QB3N",
+   "expect": "recovery_key_typo"
+  },
+  {
+   "input": "not a key at all",
+   "expect": "recovery_key_typo"
+  }
+ ],
+ "public_keys": [
+  {
+   "kind": "kem",
+   "kem_id": 32,
+   "bytes": "bd8bb94a798ff8181d4fd6c89046167fd87117c02e73672daf84654ec57a941724c359a6af55a7eae30cdd978f72620084e10227dac40b1c4a6da9708c55128b4a120c99ae4c88c927d000cc4582af354825a82aac5b6c0cc02685eb9bcb2c14f2803088d512e4ebc61930633b8bc74799406738abab7680a9d51f0aac6941b4a468bc3ac2fc70fb74749984740f6c4619333a140533aa22af851a9c042001c853b6f9aace76f564a4fcc397a7036df89758e456c3d2b97184c2b6e3bf9db821f79b7e4b57cfecf24914041945ac2aacd82da153a027d3c5d6fa61ed75752f539805633cf037710c9c3eada46fa25cac1b373936b5596774441901846061bf46a0cb724c956a166a984663bd2217ed5cc79535cfea6473c0cbca65265b4c306e3f402728b91eabc53ec1f5937529b5336a62ccc30c36358a3ddaadd2d93fb3c4648d93c4f7786c0694b04b61b69382caea06695458bb15c59e5a201c71b3c4127ac4334a7b9df9adafa935429b9685752c90a9922a08a4ce48b0d8e0170a6320a3d68e24b243bd2aa10a3584abb7535f8cc9002306913b19c0596329031bd23b76d66a80ba860c7d1139e652888e03c760ac63633c38e6dba4804a5a4a221114f72b3cf1bb67511c1feb9d74819524db1002e7604e2a09406388a45823ae375443d1879484a29d6ccdd3a8a2f58b06e10a22679b847e97bc79987bcb771102c12cabba6b82db198a03302ce36d0c342f9e719fbfb185bee64a4e6c71725a37bc813dfc337f892c9255547e09d65287297934632cec49ce85e574af184229a1c692758e311a991b439a1a471336c466d6a784a09451b2c8003f7c646db3576ddc31189742acd86c82249ee150a8a01336f6daa5fc20430f1635f0656b507a62ec340afe1a92b703c58cb0ca7dc7503cf23ac8d233b2e40ce5137709a5b77da720dddc8118786a59c847d1b01921091d5e9145ee134a7665377a084099fb675d265cb5138dc903bf6658922975298c842e61455d1e6c2a47ec1526763c78499bc4260ddb1527853c40e59b99fad133dd3b041c477d02e9b979461cd01a81ae783c8e33614746ba4aa9823b8cc78b1308394a8ec9d512eaccbf4bf04283fcb32602b42db5ae1aa945a595906b299702f924093a24eb4b507e1a3eeec25eb892cbdc8972319827e83b386e6a48502c975fc8abac546e2ea4473612c33adc2404d88405216f5f51abb9298b7df29c80399b3ee362338a3bb341c168a01764e940756c14cb09584d603a3ee7b4dd859aa2b60931a795eb4a943ea0c85c597b0a147e84a4a10e913bce19a0159482384a5e546594ebd84987b745128391ec3885f92b5fb190bde6b8a17f2b4c448c131f2aaa384036d6f59ebec0519441bcbf4ba047fb4b6ba3b84777b814ea8d10b3819c325c871058f1558a9f313a34057037905bc855525b2343c9b5b2f9090f5e159638781def7563690a3d5b891f8cc784a12ab78624bdeef5872c559b2e723cdf5854bc37af4ee46e0c168e025b303ec2a1df40171b51c8ea0297e8e485809341b0418164481371511f83db0d2dac56cbfa8364f9b5e5daaf03c1558136c5d8a43d08f16773654c3b054856a08b191ca198a50ce1f120d72007f134754d68cb813ff4a93156dbcd3bb6d6e442f40a8ad69140aca97c6fe23b6bdf76989ebb2d633f40b250ce99306ef4e266d4c04fd7fb2f7518",
+   "expect": "unsupported_kem"
+  },
+  {
+   "kind": "kem",
+   "kem_id": 65,
+   "bytes": "bd8bb94a798ff8181d4fd6c89046167fd87117c02e73672daf84654ec57a941724c359a6af55a7eae30cdd978f72620084e10227dac40b1c4a6da9708c55128b4a120c99ae4c88c927d000cc4582af354825a82aac5b6c0cc02685eb9bcb2c14f2803088d512e4ebc61930633b8bc74799406738abab7680a9d51f0aac6941b4a468bc3ac2fc70fb74749984740f6c4619333a140533aa22af851a9c042001c853b6f9aace76f564a4fcc397a7036df89758e456c3d2b97184c2b6e3bf9db821f79b7e4b57cfecf24914041945ac2aacd82da153a027d3c5d6fa61ed75752f539805633cf037710c9c3eada46fa25cac1b373936b5596774441901846061bf46a0cb724c956a166a984663bd2217ed5cc79535cfea6473c0cbca65265b4c306e3f402728b91eabc53ec1f5937529b5336a62ccc30c36358a3ddaadd2d93fb3c4648d93c4f7786c0694b04b61b69382caea06695458bb15c59e5a201c71b3c4127ac4334a7b9df9adafa935429b9685752c90a9922a08a4ce48b0d8e0170a6320a3d68e24b243bd2aa10a3584abb7535f8cc9002306913b19c0596329031bd23b76d66a80ba860c7d1139e652888e03c760ac63633c38e6dba4804a5a4a221114f72b3cf1bb67511c1feb9d74819524db1002e7604e2a09406388a45823ae375443d1879484a29d6ccdd3a8a2f58b06e10a22679b847e97bc79987bcb771102c12cabba6b82db198a03302ce36d0c342f9e719fbfb185bee64a4e6c71725a37bc813dfc337f892c9255547e09d65287297934632cec49ce85e574af184229a1c692758e311a991b439a1a471336c466d6a784a09451b2c8003f7c646db3576ddc31189742acd86c82249ee150a8a01336f6daa5fc20430f1635f0656b507a62ec340afe1a92b703c58cb0ca7dc7503cf23ac8d233b2e40ce5137709a5b77da720dddc8118786a59c847d1b01921091d5e9145ee134a7665377a084099fb675d265cb5138dc903bf6658922975298c842e61455d1e6c2a47ec1526763c78499bc4260ddb1527853c40e59b99fad133dd3b041c477d02e9b979461cd01a81ae783c8e33614746ba4aa9823b8cc78b1308394a8ec9d512eaccbf4bf04283fcb32602b42db5ae1aa945a595906b299702f924093a24eb4b507e1a3eeec25eb892cbdc8972319827e83b386e6a48502c975fc8abac546e2ea4473612c33adc2404d88405216f5f51abb9298b7df29c80399b3ee362338a3bb341c168a01764e940756c14cb09584d603a3ee7b4dd859aa2b60931a795eb4a943ea0c85c597b0a147e84a4a10e913bce19a0159482384a5e546594ebd84987b745128391ec3885f92b5fb190bde6b8a17f2b4c448c131f2aaa384036d6f59ebec0519441bcbf4ba047fb4b6ba3b84777b814ea8d10b3819c325c871058f1558a9f313a34057037905bc855525b2343c9b5b2f9090f5e159638781def7563690a3d5b891f8cc784a12ab78624bdeef5872c559b2e723cdf5854bc37af4ee46e0c168e025b303ec2a1df40171b51c8ea0297e8e485809341b0418164481371511f83db0d2dac56cbfa8364f9b5e5daaf03c1558136c5d8a43d08f16773654c3b054856a08b191ca198a50ce1f120d72007f134754d68cb813ff4a93156dbcd3bb6d6e442f40a8ad69140ac",
+   "expect": "unsupported_kem"
+  },
+  {
+   "kind": "kem",
+   "kem_id": 25722,
+   "bytes": "bd8bb94a798ff8181d4fd6c89046167fd87117c02e73672daf84654ec57a941724c359a6af55a7eae30cdd978f72620084e10227dac40b1c4a6da9708c55128b4a120c99ae4c88c927d000cc4582af354825a82aac5b6c0cc02685eb9bcb2c14f2803088d512e4ebc61930633b8bc74799406738abab7680a9d51f0aac6941b4a468bc3ac2fc70fb74749984740f6c4619333a140533aa22af851a9c042001c853b6f9aace76f564a4fcc397a7036df89758e456c3d2b97184c2b6e3bf9db821f79b7e4b57cfecf24914041945ac2aacd82da153a027d3c5d6fa61ed75752f539805633cf037710c9c3eada46fa25cac1b373936b5596774441901846061bf46a0cb724c956a166a984663bd2217ed5cc79535cfea6473c0cbca65265b4c306e3f402728b91eabc53ec1f5937529b5336a62ccc30c36358a3ddaadd2d93fb3c4648d93c4f7786c0694b04b61b69382caea06695458bb15c59e5a201c71b3c4127ac4334a7b9df9adafa935429b9685752c90a9922a08a4ce48b0d8e0170a6320a3d68e24b243bd2aa10a3584abb7535f8cc9002306913b19c0596329031bd23b76d66a80ba860c7d1139e652888e03c760ac63633c38e6dba4804a5a4a221114f72b3cf1bb67511c1feb9d74819524db1002e7604e2a09406388a45823ae375443d1879484a29d6ccdd3a8a2f58b06e10a22679b847e97bc79987bcb771102c12cabba6b82db198a03302ce36d0c342f9e719fbfb185bee64a4e6c71725a37bc813dfc337f892c9255547e09d65287297934632cec49ce85e574af184229a1c692758e311a991b439a1a471336c466d6a784a09451b2c8003f7c646db3576ddc31189742acd86c82249ee150a8a01336f6daa5fc20430f1635f0656b507a62ec340afe1a92b703c58cb0ca7dc7503cf23ac8d233b2e40ce5137709a5b77da720dddc8118786a59c847d1b01921091d5e9145ee134a7665377a084099fb675d265cb5138dc903bf6658922975298c842e61455d1e6c2a47ec1526763c78499bc4260ddb1527853c40e59b99fad133dd3b041c477d02e9b979461cd01a81ae783c8e33614746ba4aa9823b8cc78b1308394a8ec9d512eaccbf4bf04283fcb32602b42db5ae1aa945a595906b299702f924093a24eb4b507e1a3eeec25eb892cbdc8972319827e83b386e6a48502c975fc8abac546e2ea4473612c33adc2404d88405216f5f51abb9298b7df29c80399b3ee362338a3bb341c168a01764e940756c14cb09584d603a3ee7b4dd859aa2b60931a795eb4a943ea0c85c597b0a147e84a4a10e913bce19a0159482384a5e546594ebd84987b745128391ec3885f92b5fb190bde6b8a17f2b4c448c131f2aaa384036d6f59ebec0519441bcbf4ba047fb4b6ba3b84777b814ea8d10b3819c325c871058f1558a9f313a34057037905bc855525b2343c9b5b2f9090f5e159638781def7563690a3d5b891f8cc784a12ab78624bdeef5872c559b2e723cdf5854bc37af4ee46e0c168e025b303ec2a1df40171b51c8ea0297e8e485809341b0418164481371511f83db0d2dac56cbfa8364f9b5e5daaf03c1558136c5d8a43d08f16773654c3b054856a08b191ca198a50ce1f120d72007f134754d68cb813ff4a93156dbcd3bb6d6e442f40a8ad69140aca97c6fe23b6bdf76989ebb2d633f40b250ce99306ef4e266d4c04fd7fb2f75",
+   "expect": "invalid_key"
+  },
+  {
+   "kind": "kem",
+   "kem_id": 25722,
+   "bytes": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+   "expect": "invalid_key"
+  },
+  {
+   "kind": "sig",
+   "sig_alg": 2,
+   "bytes": "0de00bff1f60955984da8e309ac73100d7261395c21ebec64c1769b8ee915e4a",
+   "expect": "unsupported_sig_alg"
+  },
+  {
+   "kind": "sig",
+   "sig_alg": 1,
+   "bytes": "0de00bff1f60955984da8e309ac73100d7261395c21ebec64c1769b8ee915e",
+   "expect": "invalid_key"
+  },
+  {
+   "kind": "sig",
+   "sig_alg": 1,
+   "bytes": "0100000000000000000000000000000000000000000000000000000000000000",
+   "expect": "invalid_key"
+  },
+  {
+   "kind": "sig",
+   "sig_alg": 1,
+   "bytes": "0000000000000000000000000000000000000000000000000000000000000000",
+   "expect": "invalid_key"
+  }
+ ],
+ "signatures": [
+  {
+   "name": "S + L (malleable copy of a good signature)",
+   "verifier": "alice",
+   "message": "69726f6e64726976652f76312f76657273696f6e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "signature": "01f69542ad5e97be0f761bfd7aaee057e865e71f6a10fa47dabe45d2b1baa71d9d8089952ca64fcf605bda5c81caa2e557471add9ddef16c8ff64e4ffb9681fc10",
+   "expect": "bad_signature"
+  },
+  {
+   "name": "R of small order, S = 0",
+   "verifier": "alice",
+   "message": "69726f6e64726976652f76312f76657273696f6e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "signature": "0101000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "expect": "bad_signature"
+  },
+  {
+   "name": "signature by another key",
+   "verifier": "bob",
+   "message": "69726f6e64726976652f76312f76657273696f6e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "signature": "01f69542ad5e97be0f761bfd7aaee057e865e71f6a10fa47dabe45d2b1baa71d9d93b59fcf8becbc08853d65deeba80643471add9ddef16c8ff64e4ffb9681fc00",
+   "expect": "bad_signature"
+  }
+ ]
+}

@@ -1,0 +1,129 @@
+{
+ "description": "Encrypted names (§6.1) and name MACs (§6.2, §4.10). `name` is the input; writers encrypt its NFC form.",
+ "encrypt": [
+  {
+   "name": "a",
+   "nfc": "a",
+   "folder_key": "dd1f0f35cce28fa232ceb0652c1d7e24e3442b8e01d5134351c9fe24eda5b1b4",
+   "entry_id": "ac86569ad35e665e922eae8659be652e",
+   "parent_id": "bc6ff484b60ecdd6bd467811650bad70",
+   "parent_key_version": 0,
+   "salt": "d4d4f018f253ec2c1470ac417108d4f4",
+   "nonce": "d662581c0ac7cce91330fb22",
+   "enc_name": "d4d4f018f253ec2c1470ac417108d4f4d662581c0ac7cce91330fb22fd4c9a30d83fcf282479faa42fa9ebaedac0564cfb53b4a99cd2e818dc022f0428d831c71ce88d81bec1a473eac67754"
+  },
+  {
+   "name": "report.pdf",
+   "nfc": "report.pdf",
+   "folder_key": "cce92d6cb863de4d64e7591f9db01c26e2e51d56123e2c9a9398c3b84bce7d46",
+   "entry_id": "ac86569ad35e665e922eae8659be652e",
+   "parent_id": "bc6ff484b60ecdd6bd467811650bad70",
+   "parent_key_version": 1,
+   "salt": "3634bf8d57356b4499d6003851d3ab2a",
+   "nonce": "1cd6956bf4eb4dfab6ec075c",
+   "enc_name": "3634bf8d57356b4499d6003851d3ab2a1cd6956bf4eb4dfab6ec075c64af70d32e6c4c689cdac7a1c6e4981ca1c066c70f963ff6486604686d438be668b8965c87459f139c32f517c322330a"
+  },
+  {
+   "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "nfc": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "folder_key": "a950fc6aa42c33f98b44757883f9aee9a739310169da9c89835c9810b2f24d92",
+   "entry_id": "ac86569ad35e665e922eae8659be652e",
+   "parent_id": "bc6ff484b60ecdd6bd467811650bad70",
+   "parent_key_version": 2,
+   "salt": "004d7d09a896b408ac8fee7de5fdcf54",
+   "nonce": "2a17638cba17fd2c9d5805f0",
+   "enc_name": "004d7d09a896b408ac8fee7de5fdcf542a17638cba17fd2c9d5805f0d2592e32537f558a6b2179144ef318a9808624b95d1b54cb48d2551102d56caff08ed881c659751fcd633986492067fa"
+  },
+  {
+   "name": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+   "nfc": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+   "folder_key": "c1bac1b3d4b6a4c5d69144fdf9a89b65dc0b0e0be54c311f4180371ef8a4f8a2",
+   "entry_id": "ac86569ad35e665e922eae8659be652e",
+   "parent_id": "bc6ff484b60ecdd6bd467811650bad70",
+   "parent_key_version": 3,
+   "salt": "aac603d4818be2262255e53790c68f17",
+   "nonce": "d7680fe43d2a15ea4f23a418",
+   "enc_name": "aac603d4818be2262255e53790c68f17d7680fe43d2a15ea4f23a4188b17a1b076ca17b7ea28115e3ddff5ff464be4e4f7c3efb13ec4b86f0b41625322d8cda1c3af669c8a9e367527b39c8858f35b834fc87f4fdf1f5fd189ad8e71e4122f4909cd386d086996ef311ce2a8"
+  },
+  {
+   "name": "café.txt",
+   "nfc": "café.txt",
+   "folder_key": "f9f35daef4744a4adb33646f471985294e1eadc534b0276a9f818a2943d45129",
+   "entry_id": "ac86569ad35e665e922eae8659be652e",
+   "parent_id": "bc6ff484b60ecdd6bd467811650bad70",
+   "parent_key_version": 4,
+   "salt": "56f87301667d1952c24e73a9839a1145",
+   "nonce": "8b598fcf581a0285ff7df9e7",
+   "enc_name": "56f87301667d1952c24e73a9839a11458b598fcf581a0285ff7df9e780da7946a223697ffccb52f3049cdbb65a5965400119d1e65cf7fe3afc3882a6802b6a25d0057e8ddf482831ae72f55f"
+  },
+  {
+   "name": "Fotos 2026 📷",
+   "nfc": "Fotos 2026 📷",
+   "folder_key": "6d70b6ceeaf13deb70fe6ba67d937111e27167b7d29ed76c390b205dc02ba006",
+   "entry_id": "ac86569ad35e665e922eae8659be652e",
+   "parent_id": "bc6ff484b60ecdd6bd467811650bad70",
+   "parent_key_version": 5,
+   "salt": "5c8853795e2c831123f35cbff2febf3a",
+   "nonce": "f44b298299b9a1168b4260d5",
+   "enc_name": "5c8853795e2c831123f35cbff2febf3af44b298299b9a1168b4260d5831fec77d22cdbf306fe55aaa3613490b036801ad1234250f389c3da05fb4a6684aa24ba482d7e9f99837711d58fb46d"
+  },
+  {
+   "name": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+   "nfc": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+   "folder_key": "73adaf6015a4288f10228209f15df2d6d29aa6a8e849acb53c83b206492976df",
+   "entry_id": "ac86569ad35e665e922eae8659be652e",
+   "parent_id": "bc6ff484b60ecdd6bd467811650bad70",
+   "parent_key_version": 6,
+   "salt": "1aa25f3e4fadb089d014528d1fe30744",
+   "nonce": "1b32781d41db73355786fb5e",
+   "enc_name": "1aa25f3e4fadb089d014528d1fe307441b32781d41db73355786fb5e705209a33711bd27c986f257c959f2884d59a8d5cc820a3fcc5a557bcdb13907ab0a4487643bb36e6a4039a30484e2e537f9134ad2841b4758c336c611eee17c22154c81b262e36a297ba2cc10a6c63bd3b3cd9894d3678328b9ff8d3b57e62eb588c581922f78d98a597abb46498ae3ee32d784a8ff8e9f4f2a80f0f137e8274241bae5a723bc8c8ca93d6307ebebf18893feadc9fd6b6c927a453b5f748ad99df522ca506f81faabf5652eb985da65594333e68ab7e30e71a1214889928e27b8b4afeb87a95c5a10186c7c80100ce0876f1066b26b1395ed38b06c1e90685ad4368307b38bef84f6fa4a17efc97844275167b31f425a21446992e07f26bb4509304b32737471b5100c66fb8f8f4c62"
+  },
+  {
+   "name": "quote \" and \\ slash",
+   "nfc": "quote \" and \\ slash",
+   "folder_key": "9d10658d38b087adac39232bc05180127ff57e517da311f227f4b7b2768edf73",
+   "entry_id": "ac86569ad35e665e922eae8659be652e",
+   "parent_id": "bc6ff484b60ecdd6bd467811650bad70",
+   "parent_key_version": 7,
+   "salt": "ab700faca38310ddf79a6f59fc86c926",
+   "nonce": "08e2a507f675cf896015130c",
+   "enc_name": "ab700faca38310ddf79a6f59fc86c92608e2a507f675cf896015130cee581ba0b386676e92297b5e76d45604d92ca7b3e8e24eeda78c77a02342e099ea6cde22868ef21d538a64b9a44f687f"
+  }
+ ],
+ "macs": {
+  "first_folder_key": "3b8a26b0fc18f968a2d526cb1531f9595a401c3bfec370f4692015a2577b1a88",
+  "name_mac_key": "2cd1a2fb44b3f2e2df03206e04e164ba4f798f2a0330ad0422c4c51bcf41a7bb",
+  "names": [
+   {
+    "name": "Photos",
+    "mac": "af5143ef49cba19396938fda583ab300c5e041bcdc1c62d9ea6a5c5ddc8690b5"
+   },
+   {
+    "name": "photos",
+    "mac": "d2265131782ae48b4cc7395aba37bf8375f2274097aea906d6981ed104ae692e"
+   },
+   {
+    "name": "café",
+    "mac": "4c3638eb2de7f2a86e3dc5062403e814c7b55f4e159ab9e626cf6af7d0fbec14"
+   },
+   {
+    "name": "café",
+    "mac": "4c3638eb2de7f2a86e3dc5062403e814c7b55f4e159ab9e626cf6af7d0fbec14"
+   },
+   {
+    "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "mac": "bfa06df61ed6f266a9a409190a73e8d4a6a84c8f82af8321ddb524ba36c2cf30"
+   }
+  ]
+ },
+ "invalid": [
+  "",
+  ".",
+  "..",
+  "a/b",
+  "a\u0000b",
+  "tab\there",
+  "",
+  "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+ ]
+}

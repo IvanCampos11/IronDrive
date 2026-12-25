@@ -1,0 +1,93 @@
+[package]
+name = "irondrive-crypto-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+irondrive-crypto = { path = "..", features = ["hazmat"] }
+
+# Its own workspace, so the server's workspace never builds it.
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "header"
+path = "fuzz_targets/header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "key_chain"
+path = "fuzz_targets/key_chain.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "chunk_reader"
+path = "fuzz_targets/chunk_reader.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "checker"
+path = "fuzz_targets/checker.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "seal"
+path = "fuzz_targets/seal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "slot"
+path = "fuzz_targets/slot.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "recovery_key"
+path = "fuzz_targets/recovery_key.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "metadata"
+path = "fuzz_targets/metadata.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "names"
+path = "fuzz_targets/names.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "encoders"
+path = "fuzz_targets/encoders.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "public_inputs"
+path = "fuzz_targets/public_inputs.rs"
+test = false
+doc = false
+bench = false
