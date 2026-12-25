@@ -121,19 +121,19 @@ pub fn run_all() -> core::result::Result<Report, Failure> {
     };
     run(
         "upstream: X-Wing draft",
-        upstream::xwing(&env.file("upstream/xwing-draft-10.json")?),
+        upstream::xwing(env.file("upstream/xwing-draft-10.json")?),
     )?;
     run(
         "upstream: concrete hybrid KEM",
-        upstream::hybrid(&env.file("upstream/concrete-hybrid-mlkem768-x25519.json")?),
+        upstream::hybrid(env.file("upstream/concrete-hybrid-mlkem768-x25519.json")?),
     )?;
     run(
         "upstream: HPKE-PQ X-Wing",
-        upstream::hpke_pq(&env.file("upstream/hpke-pq-xwing.json")?),
+        upstream::hpke_pq(env.file("upstream/hpke-pq-xwing.json")?),
     )?;
     run(
         "upstream: RFC 9180",
-        upstream::rfc9180(&env.file("upstream/rfc9180-base-x25519-sha256-aes256gcm.json")?),
+        upstream::rfc9180(env.file("upstream/rfc9180-base-x25519-sha256-aes256gcm.json")?),
     )?;
     run("keys", primitives::keys(&env))?;
     run("encoders", primitives::encoders(&env))?;
