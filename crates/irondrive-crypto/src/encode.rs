@@ -264,6 +264,9 @@ pub mod labels {
     pub const CONTACT: &str = "irondrive/v1/contact";
     /// A contact accepting (§11.4).
     pub const ACCEPT_CONTACT: &str = "irondrive/v1/accept-contact";
+    /// The server's challenge, signed with the recovery key's Ed25519 key
+    /// when recovering (§11.1). The raw challenge is never signed.
+    pub const RECOVERY_CHALLENGE: &str = "irondrive/v1/recovery-challenge";
 
     /// The signed-record labels, for the prefix check in the tests.
     pub const SIGNED: &[&str] = &[
@@ -277,6 +280,7 @@ pub mod labels {
         RENDITION,
         CONTACT,
         ACCEPT_CONTACT,
+        RECOVERY_CHALLENGE,
     ];
 
     // Hash inputs.
@@ -287,9 +291,18 @@ pub mod labels {
     /// Pairing commitment (§11.2).
     pub const PAIRING_COMMIT: &str = "irondrive/v1/pairing-commit";
     /// Pairing digits (§11.2).
-    pub const PAIRING: &str = "irondrive/v1/pairing";
+    pub const PAIRING_CODE: &str = "irondrive/v1/pairing-code";
     /// Pairing QR code (§11.2).
     pub const PAIRING_QR: &str = "irondrive/v1/pairing-qr";
+
+    /// The hash-input labels, for the prefix check in the tests.
+    pub const HASHED: &[&str] = &[
+        SAFETY_CODE,
+        ESCROW_CODE,
+        PAIRING_COMMIT,
+        PAIRING_CODE,
+        PAIRING_QR,
+    ];
 }
 
 #[cfg(test)]
@@ -340,10 +353,17 @@ mod tests {
     }
 
     #[test]
-    fn signed_labels_are_prefix_free() {
-        for a in labels::SIGNED {
-            for b in labels::SIGNED {
-                if a != b {
+    fn signed_and_hashed_labels_are_prefix_free() {
+        // Fields follow these labels, so no label may be a prefix of another:
+        // otherwise one record (or hash input) could be read as another.
+        let all: std::vec::Vec<&str> = labels::SIGNED
+            .iter()
+            .chain(labels::HASHED)
+            .copied()
+            .collect();
+        for (i, a) in all.iter().enumerate() {
+            for (j, b) in all.iter().enumerate() {
+                if i != j {
                     assert!(!b.starts_with(a), "{a} is a prefix of {b}");
                 }
             }

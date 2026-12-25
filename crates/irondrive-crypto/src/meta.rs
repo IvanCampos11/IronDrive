@@ -14,8 +14,11 @@
 //! - Rendition: `{"height","mime","rendition","width"}`. Renditions have no
 //!   `size`: their plaintext is all of their chunks.
 //!
-//! Encrypted with the metadata key (§4.5), nonce `00…01` (the key is used
-//! once), associated data `"irondrive/v1/meta" ‖ entry_id ‖ version_id`.
+//! `enc_meta = salt (16) ‖ AES-256-GCM(metadata key, 00…01, json, ad)`. The
+//! metadata key is `HKDF(VK, salt, "irondrive/v1/meta")` with a fresh random
+//! salt (§4.5), so each key encrypts once even if a version key were ever
+//! reused, and the fixed nonce is safe. Associated data:
+//! `"irondrive/v1/meta" ‖ entry_id ‖ version_id`.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -27,15 +30,19 @@ use crate::kdf::metadata_key;
 use crate::keys::Key;
 use crate::names::check_name;
 use crate::wrap::{aes_gcm_decrypt, aes_gcm_encrypt, NONCE_LEN, TAG_LEN};
-use crate::{Error, Result};
+use crate::{rng, Error, Result};
 
+/// Length of the salt at the start of `enc_meta`.
+pub const META_SALT_LEN: usize = 16;
+/// Shortest encrypted metadata: the salt and the tag.
+pub const MIN_ENC_META_LEN: usize = META_SALT_LEN + TAG_LEN;
 /// Longest encrypted metadata (`M` in the header, §5.1).
 pub const MAX_ENC_META_LEN: usize = 16 * 1024;
 /// Longest metadata JSON.
-pub const MAX_META_JSON_LEN: usize = MAX_ENC_META_LEN - TAG_LEN;
+pub const MAX_META_JSON_LEN: usize = MAX_ENC_META_LEN - MIN_ENC_META_LEN;
 /// Most ancestor names in `path`.
 pub const MAX_PATH_DEPTH: usize = 64;
-/// The metadata nonce: the key is used exactly once.
+/// The metadata nonce. Every salt gives a new key, used exactly once.
 pub const META_NONCE: [u8; NONCE_LEN] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
 
 /// Metadata of a file version.
@@ -167,21 +174,48 @@ pub fn meta_associated_data(entry_id: &Id, version_id: &Id) -> Vec<u8> {
         .finish()
 }
 
-/// Encrypt metadata under the metadata key of `vk` (the version key, or the
-/// rendition key for a rendition).
+/// Encrypt metadata under `vk` (the version key, or the rendition key for a
+/// rendition) with a fresh random salt.
 pub fn encrypt_metadata(
     vk: &Key,
     entry_id: &Id,
     version_id: &Id,
     meta: &Metadata,
 ) -> Result<Vec<u8>> {
+    let salt = rng::array::<META_SALT_LEN>()?;
+    encrypt_metadata_with(vk, entry_id, version_id, meta, &salt)
+}
+
+/// [`encrypt_metadata`] with a fixed salt, for test vectors.
+#[cfg(any(test, feature = "hazmat"))]
+pub fn encrypt_metadata_derand(
+    vk: &Key,
+    entry_id: &Id,
+    version_id: &Id,
+    meta: &Metadata,
+    salt: &[u8; META_SALT_LEN],
+) -> Result<Vec<u8>> {
+    encrypt_metadata_with(vk, entry_id, version_id, meta, salt)
+}
+
+fn encrypt_metadata_with(
+    vk: &Key,
+    entry_id: &Id,
+    version_id: &Id,
+    meta: &Metadata,
+    salt: &[u8; META_SALT_LEN],
+) -> Result<Vec<u8>> {
     let json = zeroize::Zeroizing::new(meta.to_json()?);
-    aes_gcm_encrypt(
-        &metadata_key(vk),
+    let sealed = aes_gcm_encrypt(
+        &metadata_key(vk, salt),
         &META_NONCE,
         &json,
         &meta_associated_data(entry_id, version_id),
-    )
+    )?;
+    let mut out = Vec::with_capacity(META_SALT_LEN + sealed.len());
+    out.extend_from_slice(salt);
+    out.extend_from_slice(&sealed);
+    Ok(out)
 }
 
 /// Decrypt and parse metadata.
@@ -192,13 +226,15 @@ pub fn decrypt_metadata(
     enc_meta: &[u8],
     rendition: bool,
 ) -> Result<Metadata> {
-    if enc_meta.len() > MAX_ENC_META_LEN {
+    if !(MIN_ENC_META_LEN..=MAX_ENC_META_LEN).contains(&enc_meta.len()) {
         return Err(Error::Malformed);
     }
+    let (salt, sealed) = enc_meta.split_at(META_SALT_LEN);
+    let salt: &[u8; META_SALT_LEN] = salt.try_into().map_err(|_| Error::Malformed)?;
     let json = aes_gcm_decrypt(
-        &metadata_key(vk),
+        &metadata_key(vk, salt),
         &META_NONCE,
-        enc_meta,
+        sealed,
         &meta_associated_data(entry_id, version_id),
     )?;
     Metadata::from_json(&json, rendition)
@@ -328,8 +364,29 @@ mod tests {
         let e = Id::from_bytes([2; 16]);
         let v = Id::from_bytes([3; 16]);
         let enc = encrypt_metadata(&vk, &e, &v, &file()).unwrap();
-        assert_eq!(enc.len(), file().to_json().unwrap().len() + 16);
+        assert_eq!(enc.len(), file().to_json().unwrap().len() + 32);
         assert_eq!(decrypt_metadata(&vk, &e, &v, &enc, false).unwrap(), file());
+        // A fresh salt each time: the same version key never encrypts twice
+        // under one metadata key.
+        let again = encrypt_metadata(&vk, &e, &v, &file()).unwrap();
+        assert_ne!(enc[..META_SALT_LEN], again[..META_SALT_LEN]);
+        assert_ne!(enc, again);
+        let fixed = encrypt_metadata_derand(&vk, &e, &v, &file(), &[5; 16]).unwrap();
+        assert_eq!(fixed[..META_SALT_LEN], [5; 16]);
+        assert_eq!(
+            fixed,
+            encrypt_metadata_derand(&vk, &e, &v, &file(), &[5; 16]).unwrap()
+        );
+        let mut salted = fixed.clone();
+        salted[0] ^= 1;
+        assert_eq!(
+            decrypt_metadata(&vk, &e, &v, &salted, false),
+            Err(Error::Decrypt)
+        );
+        assert_eq!(
+            decrypt_metadata(&vk, &e, &v, &fixed[..MIN_ENC_META_LEN - 1], false),
+            Err(Error::Malformed)
+        );
         assert_eq!(
             decrypt_metadata(&vk, &v, &e, &enc, false),
             Err(Error::Decrypt)

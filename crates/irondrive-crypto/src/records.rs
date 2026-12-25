@@ -348,6 +348,29 @@ impl ContactAcceptance {
     }
 }
 
+/// What the recovery key's Ed25519 key signs when recovering (§11.1), so it
+/// never signs bytes chosen by the server on their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecoveryChallenge {
+    /// The account being recovered.
+    pub user_id: Id,
+    /// The recovery key row.
+    pub recovery_id: Id,
+    /// 32 random bytes from the server, used once.
+    pub challenge: [u8; 32],
+}
+
+impl RecoveryChallenge {
+    /// `"irondrive/v1/recovery-challenge" ‖ user_id ‖ recovery_id ‖ challenge`.
+    pub fn encode(&self) -> Vec<u8> {
+        Encoder::new(labels::RECOVERY_CHALLENGE)
+            .id(&self.user_id)
+            .id(&self.recovery_id)
+            .fixed(&self.challenge)
+            .finish()
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -426,6 +449,20 @@ pub(crate) mod tests {
             cert.encode().unwrap().len(),
             labels::DEVICE_CERT.len() + 32 + 1251 + 4 + 16 + 8
         );
+    }
+
+    #[test]
+    fn recovery_challenge_layout() {
+        let c = RecoveryChallenge {
+            user_id: Id::from_bytes([1; 16]),
+            recovery_id: Id::from_bytes([2; 16]),
+            challenge: [3; 32],
+        };
+        let bytes = c.encode();
+        let s = labels::RECOVERY_CHALLENGE.len();
+        assert_eq!(bytes.len(), s + 64);
+        assert_eq!(&bytes[..s], labels::RECOVERY_CHALLENGE.as_bytes());
+        assert_eq!(&bytes[s + 32..], &[3; 32]);
     }
 
     #[test]

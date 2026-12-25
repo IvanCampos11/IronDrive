@@ -15,9 +15,11 @@ Nothing in the server uses it yet. E2EE ships in later slices (§19.1).
 | `client` (default) | Browser and desktop | Everything else |
 | `hazmat` | Tests and vectors only | Variants with fixed salts, nonces, seeds and encapsulation randomness |
 
-`hazmat` must never be enabled in a client build. Normal builds take every
-random byte from the operating system (`crypto.getRandomValues` in
-browsers).
+`hazmat` must never be enabled in a client build. An optimised build (no
+debug assertions) with `hazmat` stops with a compile error unless RUSTFLAGS
+has `--cfg irondrive_hazmat`, which only the release test jobs in CI set.
+Normal builds take every random byte from the operating system
+(`crypto.getRandomValues` in browsers).
 
 ## What's here
 
@@ -49,7 +51,9 @@ browsers).
 ## Checks
 
 `.github/workflows/crypto.yml` runs rustfmt, clippy (all features, client
-only, verify only) and the tests in debug and release builds.
+only, verify only), the tests in debug and release builds, a check that a
+release build with `hazmat` doesn't compile, and `cargo audit` over this
+crate's dependencies.
 
 ## License
 

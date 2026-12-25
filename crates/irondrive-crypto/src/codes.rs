@@ -12,7 +12,7 @@
 //!
 //! ```text
 //! commitment = SHA-256("irondrive/v1/pairing-commit" ‖ keys ‖ R)
-//! digits     = BE u32(SHA-256("irondrive/v1/pairing" ‖ keys ‖ R ‖ N)[0..4]) mod 1,000,000
+//! digits     = BE u32(SHA-256("irondrive/v1/pairing-code" ‖ keys ‖ R ‖ N)[0..4]) mod 1,000,000
 //! qr         = 01 ‖ pairing_id ‖ SHA-256("irondrive/v1/pairing-qr" ‖ keys)
 //! ```
 
@@ -131,7 +131,7 @@ pub fn pairing_digits(
     r: &[u8; PAIRING_SECRET_LEN],
     n: &[u8; PAIRING_SECRET_LEN],
 ) -> u32 {
-    let bytes = Encoder::new(labels::PAIRING)
+    let bytes = Encoder::new(labels::PAIRING_CODE)
         .fixed(&keys.to_bytes())
         .fixed(r)
         .fixed(n)

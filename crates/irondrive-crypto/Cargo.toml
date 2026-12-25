@@ -36,7 +36,9 @@ client = [
     "dep:zeroize",
 ]
 # Functions that take fixed salts, nonces, seeds and encapsulation randomness.
-# Only for test vectors and tests. Never enable it in a client build.
+# Only for test vectors and tests. Never enable it in a client build: a build
+# without debug assertions refuses to compile with it unless RUSTFLAGS has
+# `--cfg irondrive_hazmat` (see src/lib.rs).
 hazmat = ["client"]
 
 [dependencies]
@@ -58,3 +60,8 @@ sha2 = { version = "=0.11.3", default-features = false, optional = true }
 subtle = { version = "=2.6.1", default-features = false, optional = true }
 unicode-normalization = { version = "=0.1.25", default-features = false, optional = true }
 zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"], optional = true }
+
+[lints.rust]
+# `fuzzing` is set by cargo-fuzz, `irondrive_hazmat` by the CI jobs that build
+# `hazmat` with optimisations.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)", "cfg(irondrive_hazmat)"] }

@@ -24,9 +24,9 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::encode::{labels, Id};
 use crate::kdf::hkdf;
-use crate::records::PublicKeys;
+use crate::records::{PublicKeys, RecoveryChallenge};
 use crate::seal::KemSecretKey;
-use crate::sign::SigningKey;
+use crate::sign::{SigningKey, VerifyingKey, SIGNATURE_LEN};
 use crate::{rng, Error, Result};
 
 /// Random bytes in a recovery key (224 bits).
@@ -62,6 +62,22 @@ impl RecoveryKeys {
             kem: self.kem.public_key().clone(),
         }
     }
+
+    /// Sign the server's recovery challenge (§11.1). Only this record is ever
+    /// signed with the recovery key, never the challenge bytes alone.
+    pub fn sign_challenge(&self, challenge: &RecoveryChallenge) -> [u8; SIGNATURE_LEN] {
+        self.signing.sign(&challenge.encode())
+    }
+}
+
+/// Check a recovery challenge signature against the stored
+/// `signing_public_key`. The server runs this.
+pub fn verify_challenge(
+    signing_public_key: &VerifyingKey,
+    challenge: &RecoveryChallenge,
+    signature: &[u8],
+) -> Result<()> {
+    signing_public_key.verify(&challenge.encode(), signature)
 }
 
 impl RecoveryKey {
@@ -250,6 +266,35 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn challenges_are_signed_as_records() {
+        let key = RecoveryKey::from_secret([7; RECOVERY_SECRET_LEN]);
+        let user = Id::from_bytes([1; 16]);
+        let keys = key.derive(&user, &[2; RECOVERY_SALT_LEN]).unwrap();
+        let challenge = RecoveryChallenge {
+            user_id: user,
+            recovery_id: Id::from_bytes([3; 16]),
+            challenge: [4; 32],
+        };
+        let sig = keys.sign_challenge(&challenge);
+        let public = keys.public_keys().sig;
+        verify_challenge(&public, &challenge, &sig).unwrap();
+        let other = RecoveryChallenge {
+            challenge: [5; 32],
+            ..challenge
+        };
+        assert_eq!(
+            verify_challenge(&public, &other, &sig),
+            Err(Error::BadSignature)
+        );
+        // A signature over the raw challenge isn't accepted.
+        let raw = keys.signing.sign(&challenge.challenge);
+        assert_eq!(
+            verify_challenge(&public, &challenge, &raw),
+            Err(Error::BadSignature)
+        );
     }
 
     #[test]

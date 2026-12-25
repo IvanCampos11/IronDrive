@@ -382,8 +382,13 @@ cross-space moves safe.
 | Key | Derivation |
 |---|---|
 | Content key | `HKDF(ikm = VK, salt = nonce_seed, info = "irondrive/v1/content")` |
-| Metadata key | `HKDF(ikm = VK, salt = "", info = "irondrive/v1/meta")` |
+| Metadata key | `HKDF(ikm = VK, salt = meta_salt, info = "irondrive/v1/meta")` |
 | Commitment key | `HKDF(ikm = VK, salt = "", info = "irondrive/v1/commit")` |
+
+`meta_salt` is 16 random bytes at the start of `enc_meta` (§6.3), new each
+time metadata is encrypted. Like the nonce seed for the content key, it means
+a client that reused a version key by mistake still never encrypts twice
+under the same key and nonce.
 
 Each thumbnail or preview gets its own random rendition key, wrapped by VK
 (§5.2, §16.1).
@@ -463,7 +468,11 @@ pin all of them.
 - **Labels of signed records** are prefix-free, so a signature over one
   record can't be read as another. All under `irondrive/v1/`: `seal-sig`,
   `bundle`, `key-continuity`, `account-slot`, `device-cert`, `genesis`,
-  `version`, `rendition`, `contact`, `accept-contact`.
+  `version`, `rendition`, `contact`, `accept-contact`, `recovery-challenge`.
+  The hash-input labels (`safety-code`, `escrow-code`, `pairing-commit`,
+  `pairing-code`, `pairing-qr`) are prefix-free too, also against the
+  signed ones. No key ever signs bytes it didn't encode itself: every
+  signature is over one of these records, and a new use gets a new label.
 - **Records**, fields in this order after the label:
   - Bundle (§4.2): `user_id ‖ key_version ‖ sig_alg ‖ sig_pub ‖ kem_id ‖
     kem_pub ‖ created_at`. Continuity signature: `user_id ‖ old_key_version
@@ -481,6 +490,8 @@ pin all of them.
   - Contact record and acceptance (§11.4): `user_id ‖ contact_id ‖
     contact_key_version ‖ wait_days ‖ created_at`, and `user_id ‖ contact_id ‖
     accepted_at`.
+  - Recovery challenge (§11.1): `user_id ‖ recovery_id ‖ challenge`, where
+    `challenge` is 32 random bytes from the server.
   - Epoch records, grants and recovery requests get their encoders in the
     slices that use them.
 - **Password KDF v1** (§11.3): the password is normalised to NFC, the salt is
@@ -495,8 +506,9 @@ pin all of them.
   name is 1 to 255 bytes of NFC UTF-8 without control characters or `/`, and
   isn't `.` or `..`. Padding is zero bytes up to the next multiple of 32, and
   readers refuse more padding than that.
-- **Metadata** (§6.3): canonical JSON has the fields in alphabetical order and
-  no whitespace, as `serde_json` writes it. Readers encode what they parsed
+- **Metadata** (§6.3): `enc_meta = salt (16) ‖ ciphertext ‖ tag`, with the
+  metadata key from that salt (§4.5). Canonical JSON has the fields in
+  alphabetical order and no whitespace, as `serde_json` writes it. Readers encode what they parsed
   again and refuse anything that doesn't come out byte-identical. `sha256` is
   lowercase hex. Rendition metadata has no `size`: a rendition's plaintext is
   all of its chunks.
@@ -506,8 +518,10 @@ pin all of them.
   codes hash `"irondrive/v1/escrow-code" ‖ kem_id ‖ kem_pub`, and their QR
   code holds the escrow key ID instead of a user ID.
 - **Pairing** (§11.2): `keys = sig_alg ‖ sig_pub ‖ kem_id ‖ kem_pub` of the
-  new device. `R` and `N` are 32 random bytes each. The digits are the
-  big-endian `u32` of the first four hash bytes mod 1,000,000. The QR code
+  new device. `R` and `N` are 32 random bytes each. The digits hash is
+  labelled `irondrive/v1/pairing-code`, so no pairing label is a prefix of
+  another. The digits are the big-endian `u32` of the first four hash bytes
+  mod 1,000,000 (the bias of the modulo is under 0.03%). The QR code
   holds `01 ‖ pairing_id ‖ SHA-256("irondrive/v1/pairing-qr" ‖ keys)`.
 
 ## 5. File format `IDE1`
@@ -533,7 +547,7 @@ All integers are big-endian.
 | 44 | 32 | nonce seed (random) |
 | 76 | 2 | key chain length `K` |
 | 78 | K | key chain (§5.2) |
-| 78+K | 4 | metadata length `M`, at most 16 KiB |
+| 78+K | 4 | metadata length `M`, 32 to 16 KiB |
 | 82+K | M | encrypted metadata (§6.3) |
 | H−32 | 32 | key commitment: `HMAC-SHA256(commitment key, header[0 .. H−32])` |
 
@@ -662,8 +676,10 @@ Canonical JSON (strict parser, duplicate keys rejected):
 `{name, path, size, mtime, mime, sha256}`. `path` is the list of ancestor
 names at write time, and `sha256` is the plaintext hash, which sync clients
 use to detect unchanged files. Renditions use
-`{rendition, width, height, mime}` (§16.1). It's encrypted with the metadata
-key, nonce `00…01` (the key is used exactly once), and associated data
+`{rendition, width, height, mime}` (§16.1). It's stored as
+`enc_meta = salt (16) ‖ ciphertext ‖ tag`: AES-256-GCM under the metadata key
+made from a fresh random salt (§4.5), nonce `00…01` (each salt gives a new
+key, used once), and associated data
 `"irondrive/v1/meta" ‖ entry_id ‖ version_id`. Stored in the header and in
 `versions.enc_meta`. A version's metadata never changes.
 
@@ -688,8 +704,8 @@ have, so they answer `409 e2ee_space`. #97's ID routes are the API.
    row and its renditions. If `If-Match` still matches, it also moves the
    entry's current version.
 
-**Resuming.** An upload session records its version ID, nonce seed, the
-version key (wrapped under the file key, or under the device-local key on the
+**Resuming.** An upload session records its version ID, nonce seed,
+metadata salt, the version key (wrapped under the file key, or under the device-local key on the
 desktop), the local file's identity (size, modification time, file ID where
 the OS has one) and the SHA-256 of each transport chunk already sent. To
 resume, the client re-reads the file from the start, re-encrypts it to
@@ -926,7 +942,9 @@ and displayed it. Turning on E2EE issues a new one. The old row keeps working
 for the server-side tier until the personal library is converted.
 
 **Recovering.** Signed out, the user enters a username and recovery key. The
-client signs a server challenge with the recovery Ed25519 key, and the server
+client signs the server's 32-byte challenge with the recovery Ed25519 key, as
+the record `"irondrive/v1/recovery-challenge" ‖ user_id ‖ recovery_id ‖
+challenge` (§4.10) and never the bare challenge, and the server
 checks it against the stored public key (rate-limited as in #118). The client
 then opens the ARK through the recovery slot and sends a new password slot
 and login verifier. In one transaction the server stores them, signs out
@@ -944,7 +962,7 @@ sign-in, never file access.
    `SHA-256("irondrive/v1/pairing-commit" ‖ device public keys ‖ R)`. An
    approving client posts a random `N`.
    The new device then reveals its keys and `R`. Both screens show 6 digits
-   taken from `SHA-256("irondrive/v1/pairing" ‖ keys ‖ R ‖ N)`.
+   taken from `SHA-256("irondrive/v1/pairing-code" ‖ keys ‖ R ‖ N)`.
    **QR instead of digits:** the new device's screen also shows a QR code with
    the pairing ID and `SHA-256("irondrive/v1/pairing-qr" ‖ keys)`. An
    approving device with a camera scans it and checks the revealed keys

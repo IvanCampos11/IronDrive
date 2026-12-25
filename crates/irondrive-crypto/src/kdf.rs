@@ -28,9 +28,11 @@ pub fn content_key(vk: &Key, nonce_seed: &[u8; 32]) -> Key {
     hkdf(vk.as_bytes(), nonce_seed, &[labels::CONTENT.as_bytes()])
 }
 
-/// Metadata key of a version: `HKDF(VK, "", "irondrive/v1/meta")`.
-pub fn metadata_key(vk: &Key) -> Key {
-    hkdf(vk.as_bytes(), b"", &[labels::META.as_bytes()])
+/// Metadata key of a version: `HKDF(VK, salt, "irondrive/v1/meta")`, with
+/// the random salt that starts `enc_meta` (§6.3). For a rendition, pass the
+/// rendition key as `vk`.
+pub fn metadata_key(vk: &Key, salt: &[u8; 16]) -> Key {
+    hkdf(vk.as_bytes(), salt, &[labels::META.as_bytes()])
 }
 
 /// Key-commitment key of a version: `HKDF(VK, "", "irondrive/v1/commit")`.
@@ -125,12 +127,14 @@ mod tests {
         let seed = [4; 32];
         let keys = [
             content_key(&vk, &seed),
-            metadata_key(&vk),
+            metadata_key(&vk, &[4; 16]),
             commitment_key(&vk),
         ];
         assert_ne!(keys[0], keys[1]);
         assert_ne!(keys[1], keys[2]);
+        assert_ne!(keys[0], keys[2]);
         assert_ne!(keys[0], content_key(&vk, &[5; 32]));
+        assert_ne!(keys[1], metadata_key(&vk, &[5; 16]));
     }
 
     #[test]

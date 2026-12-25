@@ -12,13 +12,26 @@
 //!   (§6.1, §6.2), metadata (§6.3) and the record encoders (§4.9).
 //! - `hazmat`: variants that take fixed salts, nonces, seeds and
 //!   encapsulation randomness. Test vectors need them. Never enable it in a
-//!   client build.
+//!   client build. A build without debug assertions (any release build)
+//!   refuses to compile with it, unless RUSTFLAGS has
+//!   `--cfg irondrive_hazmat` (the release test jobs in CI) or it's a
+//!   cargo-fuzz build.
 //!
 //! Secrets are wiped from memory when they're dropped, comparisons of
 //! secret values are constant time, and there is no `unsafe` code.
 
 #![no_std]
 #![forbid(unsafe_code)]
+
+// Fixed randomness must never reach a build that's shipped to users.
+#[cfg(all(
+    feature = "hazmat",
+    not(any(debug_assertions, fuzzing, irondrive_hazmat))
+))]
+compile_error!(
+    "the `hazmat` feature is for tests and vectors only; optimised builds \
+     need RUSTFLAGS=\"--cfg irondrive_hazmat\" to show it's on purpose"
+);
 
 extern crate alloc;
 #[cfg(test)]
