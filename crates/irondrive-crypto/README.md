@@ -139,11 +139,26 @@ In headless browsers (Playwright 1.66.1):
 | `IDE1` chunks, WASM AES-GCM decrypt | 85 MiB/s | 81 MiB/s | 69 MiB/s |
 | `IDE1` chunks, WebCrypto AES-GCM encrypt | 696 MiB/s | 593 MiB/s | 1143 MiB/s |
 
-So a seal or open stays well under a millisecond (§3.2 expected that),
-sealing a new epoch for 200 members takes under 0.1 s, and content chunks
-belong on WebCrypto (§12.2.2), with WASM AES-GCM as the slower fallback.
-These are desktop-class runner numbers; a mid-range phone is likely 3 to 5
-times slower, which still keeps Argon2id around a second.
+Natively (`cargo run -p irondrive-crypto --release --example speed`, x86_64):
+
+| Operation | Time |
+|---|---|
+| X-Wing key pair from seed | 0.052 ms |
+| Seal a 32-byte key | 0.092 ms |
+| Open a seal | 0.111 ms |
+| Ed25519 sign | 0.038 ms |
+| Ed25519 verify | 0.046 ms |
+| Argon2id, KDF v1 (64 MiB, t=3, p=1) | 121 ms |
+| `IDE1` encrypt (1 MiB chunks) | 1294 MiB/s |
+| `IDE1` decrypt (1 MiB chunks) | 1644 MiB/s |
+
+A seal or open stays well under a millisecond in every browser (§3.2
+expected that), so sealing a new epoch for 200 members takes about 0.1 s.
+Content chunks belong on WebCrypto (§12.2.2): it's 7 to 16 times faster
+than AES-GCM in WASM, which stays as the fallback. These are CI runner
+numbers. Phones aren't measured yet, because CI has no mobile browser; §12.2.10
+expects 1 to 3 seconds for Argon2id on a mid-range phone, and that needs a
+real device to confirm.
 
 ## Checks
 
