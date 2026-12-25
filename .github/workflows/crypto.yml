@@ -1,0 +1,73 @@
+name: Crypto crate
+
+on:
+  push:
+    branches: [dev, main]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/crypto.yml"
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/crypto.yml"
+
+concurrency:
+  group: crypto-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  fmt:
+    name: Crypto format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt -p irondrive-crypto --check
+
+  clippy:
+    name: Crypto clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: crypto
+      - name: All features
+        run: cargo clippy -p irondrive-crypto --all-targets --all-features --locked -- -D warnings
+      - name: Client build (no hazmat)
+        run: cargo clippy -p irondrive-crypto --lib --locked -- -D warnings
+      - name: Server build (verify only)
+        run: cargo clippy -p irondrive-crypto --lib --no-default-features --features verify --locked -- -D warnings
+
+  test:
+    name: Crypto tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: crypto
+      - name: Debug (overflow checks)
+        run: cargo test -p irondrive-crypto --all-features --locked
+      - name: Release (includes the 64 MiB Argon2id tests)
+        run: cargo test -p irondrive-crypto --all-features --locked --release
+      - name: Verify feature only
+        run: cargo test -p irondrive-crypto --no-default-features --features verify --locked
