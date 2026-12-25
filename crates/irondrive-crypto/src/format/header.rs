@@ -171,6 +171,7 @@ impl Header {
 
 /// Write a header with an all-zero commitment, for the writer to fill in.
 /// The caller checks the chain and the sizes first.
+#[cfg(any(test, feature = "client"))]
 pub(crate) fn encode_header(
     chunk_shift: u8,
     rendition: bool,
