@@ -46,16 +46,21 @@ impl SigningKey {
 pub struct VerifyingKey(ed25519_dalek::VerifyingKey);
 
 impl VerifyingKey {
-    /// A public key from its algorithm ID and bytes.
+    /// A public key from its algorithm ID and bytes. Points that don't
+    /// decode and small-order (weak) points are [`Error::InvalidKey`]: a weak
+    /// key verifies forged signatures under lax rules, so it's refused when
+    /// it's read, not only when it's used.
     pub fn from_bytes(sig_alg: u8, bytes: &[u8]) -> Result<Self> {
         if sig_alg != SIG_ALG_ED25519 {
             return Err(Error::UnsupportedSigAlg);
         }
         let bytes: [u8; ED25519_PUBLIC_KEY_LEN] =
             bytes.try_into().map_err(|_| Error::InvalidKey)?;
-        ed25519_dalek::VerifyingKey::from_bytes(&bytes)
-            .map(VerifyingKey)
-            .map_err(|_| Error::InvalidKey)
+        let key = ed25519_dalek::VerifyingKey::from_bytes(&bytes).map_err(|_| Error::InvalidKey)?;
+        if key.is_weak() {
+            return Err(Error::InvalidKey);
+        }
+        Ok(VerifyingKey(key))
     }
 
     /// The algorithm ID.
@@ -138,6 +143,38 @@ mod tests {
         assert_eq!(
             VerifyingKey::from_bytes(1, &public.to_bytes()).unwrap(),
             public
+        );
+    }
+
+    #[test]
+    fn weak_keys_and_malleable_signatures_are_refused() {
+        // The identity point: with R = identity and S = 0 it "verifies" any
+        // message under cofactorless rules.
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        assert_eq!(
+            VerifyingKey::from_bytes(1, &identity),
+            Err(Error::InvalidKey)
+        );
+        // S + L (the group order) is the same signature under lax rules.
+        let key = SigningKey::from_seed(&Key::from_bytes([5; 32]));
+        let sig = key.sign(b"message");
+        let mut s_plus_l = sig;
+        let l: [u8; 32] = [
+            0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9,
+            0xde, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x10,
+        ];
+        let mut carry = 0u16;
+        for (byte, add) in s_plus_l[33..].iter_mut().zip(l) {
+            let sum = u16::from(*byte) + u16::from(add) + carry;
+            *byte = sum as u8;
+            carry = sum >> 8;
+        }
+        assert_eq!(carry, 0);
+        assert_eq!(
+            key.verifying_key().verify(b"message", &s_plus_l),
+            Err(Error::BadSignature)
         );
     }
 }
