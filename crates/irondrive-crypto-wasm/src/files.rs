@@ -2,7 +2,7 @@
 
 use irondrive_crypto::format::chain::{ChainRecord, CHAIN_RECORD_LEN};
 use irondrive_crypto::format::header::Header;
-use irondrive_crypto::format::reader::{self, Decryptor};
+use irondrive_crypto::format::reader::{self, BlobRef, Decryptor};
 use irondrive_crypto::format::writer::{self, chunk_nonce, Encryptor, FileParams};
 use irondrive_crypto::meta::Metadata;
 use wasm_bindgen::prelude::*;
@@ -67,6 +67,20 @@ impl FileEncryptor {
     }
 }
 
+/// The blob the caller asked for: the header must name exactly these IDs
+/// (§5.4). `rendition_id` is set for a thumbnail or preview.
+fn blob_ref(
+    entry_id: &str,
+    version_id: &str,
+    rendition_id: Option<String>,
+) -> Result<BlobRef, JsError> {
+    let (entry, version) = (id(entry_id)?, id(version_id)?);
+    Ok(match rendition_id {
+        Some(r) => BlobRef::rendition(entry, version, id(&r)?),
+        None => BlobRef::content(entry, version),
+    })
+}
+
 /// Decrypts one blob after checking its header and key commitment.
 #[wasm_bindgen]
 pub struct FileDecryptor {
@@ -76,11 +90,22 @@ pub struct FileDecryptor {
 
 #[wasm_bindgen]
 impl FileDecryptor {
-    /// Parse the header, check the key commitment and decrypt the metadata.
+    /// Parse the header, check that it names the blob that was asked for
+    /// (`entry_id`, `version_id`, and `rendition_id` for a thumbnail or
+    /// preview; the source's IDs for a copy), check the key commitment and
+    /// decrypt the metadata. Another blob throws `entry_id_mismatch`,
+    /// `version_id_mismatch`, `rendition_mismatch` or `rendition_id_mismatch`.
     #[wasm_bindgen(constructor)]
-    pub fn new(header: &[u8], key_bytes: &[u8]) -> Result<FileDecryptor, JsError> {
+    pub fn new(
+        header: &[u8],
+        key_bytes: &[u8],
+        entry_id: &str,
+        version_id: &str,
+        rendition_id: Option<String>,
+    ) -> Result<FileDecryptor, JsError> {
         let parsed = Header::parse(header).map_err(js)?;
-        let inner = reader::open(&parsed, &key(key_bytes)?).map_err(js)?;
+        let want = blob_ref(entry_id, version_id, rendition_id)?;
+        let inner = reader::open(&parsed, &key(key_bytes)?, &want).map_err(js)?;
         Ok(FileDecryptor {
             inner,
             header_len: parsed.len() as u32,
@@ -135,10 +160,18 @@ pub fn nonce(index: u32, last: bool) -> Vec<u8> {
     chunk_nonce(u64::from(index), last).to_vec()
 }
 
-/// Decrypt a whole blob; returns exactly `size` bytes.
+/// Decrypt a whole blob that should be the one named by the IDs (see
+/// [`FileDecryptor::new`]); returns exactly `size` bytes.
 #[wasm_bindgen(js_name = decryptFile)]
-pub fn decrypt_file(blob: &[u8], key_bytes: &[u8]) -> Result<Vec<u8>, JsError> {
-    Ok(reader::decrypt(blob, &key(key_bytes)?)
+pub fn decrypt_file(
+    blob: &[u8],
+    key_bytes: &[u8],
+    entry_id: &str,
+    version_id: &str,
+    rendition_id: Option<String>,
+) -> Result<Vec<u8>, JsError> {
+    let want = blob_ref(entry_id, version_id, rendition_id)?;
+    Ok(reader::decrypt(blob, &key(key_bytes)?, &want)
         .map_err(js)?
         .1
         .to_vec())

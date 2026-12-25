@@ -29,7 +29,10 @@ wasm-bindgen --target web --out-dir crates/irondrive-crypto-wasm/pkg \
 ## Browser tests
 
 The `selftest` feature compiles in the test vectors and `runVectors()`,
-which runs exactly what the native tests run. It's for tests only.
+which runs exactly what the native tests run. It's for tests only: it turns
+on `irondrive-crypto/hazmat`, so an optimised build with it needs
+`RUSTFLAGS="--cfg irondrive_hazmat"` and fails to compile otherwise. CI also
+checks that the normal build doesn't export `runVectors`.
 `browser-test/` loads that build in headless Chromium, Firefox and WebKit
 (Playwright), and checks:
 

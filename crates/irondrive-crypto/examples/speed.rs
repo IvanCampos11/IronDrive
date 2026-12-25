@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use irondrive_crypto::format::chain::{ChainKind, ChainRecord, CHAIN_WRAP_LEN};
 use irondrive_crypto::format::header::Header;
-use irondrive_crypto::format::reader::open;
+use irondrive_crypto::format::reader::{open, BlobRef};
 use irondrive_crypto::format::writer::{start, FileParams};
 use irondrive_crypto::kdf::{password_keys, KDF_V1};
 use irondrive_crypto::meta::{FileMeta, Metadata};
@@ -123,7 +123,8 @@ fn main() {
         f64::from(chunks) / t.elapsed().as_secs_f64(),
         "MiB/s",
     ));
-    let dec = open(&Header::parse(&header).unwrap(), &vk).unwrap();
+    let want = BlobRef::content(entry, version);
+    let dec = open(&Header::parse(&header).unwrap(), &vk, &want).unwrap();
     let t = Instant::now();
     for (i, c) in stored.iter().enumerate() {
         black_box(

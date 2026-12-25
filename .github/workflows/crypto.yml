@@ -200,7 +200,15 @@ jobs:
           out=target/wasm32-unknown-unknown/wasm-release/irondrive_crypto_wasm.wasm
           cargo build -p irondrive-crypto-wasm --target wasm32-unknown-unknown --profile wasm-release --locked
           wasm-bindgen --target web --out-dir crates/irondrive-crypto-wasm/pkg "$out"
-          cargo build -p irondrive-crypto-wasm --target wasm32-unknown-unknown --profile wasm-release --features selftest --locked
+          # The build users would get has no test entry points.
+          if grep -q runVectors crates/irondrive-crypto-wasm/pkg/irondrive_crypto_wasm.js; then
+            echo "runVectors is in the build without selftest" >&2
+            exit 1
+          fi
+          # selftest turns on hazmat, which an optimised build refuses without
+          # this cfg (irondrive-crypto/src/lib.rs).
+          RUSTFLAGS="$RUSTFLAGS --cfg irondrive_hazmat" \
+            cargo build -p irondrive-crypto-wasm --target wasm32-unknown-unknown --profile wasm-release --features selftest --locked
           wasm-bindgen --target web --out-dir crates/irondrive-crypto-wasm/pkg-selftest "$out"
       - name: Size
         run: |

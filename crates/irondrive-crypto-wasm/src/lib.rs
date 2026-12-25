@@ -254,11 +254,12 @@ pub fn unwrap(
         .to_vec())
 }
 
-/// The keys of a password (§11.3): Argon2id 64 MiB, then HKDF.
+/// The keys of a password (§11.3): Argon2id 64 MiB, then HKDF. The keys are
+/// wiped from WASM memory when JS calls `free()`; the getters hand out copies.
 #[wasm_bindgen]
 pub struct PasswordKeys {
-    auth: Vec<u8>,
-    slot: Vec<u8>,
+    auth: Key,
+    slot: Key,
 }
 
 #[wasm_bindgen]
@@ -266,13 +267,13 @@ impl PasswordKeys {
     /// The login key sent to the server.
     #[wasm_bindgen(getter, js_name = authKey)]
     pub fn auth_key(&self) -> Vec<u8> {
-        self.auth.clone()
+        self.auth.as_bytes().to_vec()
     }
 
     /// The password-slot key. Never leaves the client.
     #[wasm_bindgen(getter, js_name = slotKey)]
     pub fn slot_key(&self) -> Vec<u8> {
-        self.slot.clone()
+        self.slot.as_bytes().to_vec()
     }
 }
 
@@ -285,7 +286,7 @@ pub fn password_keys(
 ) -> Result<PasswordKeys, JsError> {
     let keys = kdf::password_keys(kdf_version, password, salt).map_err(js)?;
     Ok(PasswordKeys {
-        auth: keys.auth_key.as_bytes().to_vec(),
-        slot: keys.slot_key.as_bytes().to_vec(),
+        auth: keys.auth_key,
+        slot: keys.slot_key,
     })
 }

@@ -85,8 +85,8 @@ async function main() {
     const blob = new Uint8Array(head.length + chunks.reduce((s, x) => s + x.length, 0));
     blob.set(head, 0);
     chunks.reduce((at, x) => (blob.set(x, at), at + x.length), head.length);
-    equal(c.decryptFile(blob, vk), plain, `IDE1 round trip ${len}`);
-    const fd = new c.FileDecryptor(head, vk);
+    equal(c.decryptFile(blob, vk, entry, version, undefined), plain, `IDE1 round trip ${len}`);
+    const fd = new c.FileDecryptor(head, vk, entry, version, undefined);
     const ck = await crypto.subtle.importKey("raw", fd.contentKey(), { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
     for (let i = 0; i < n; i++) {
       const params = { name: "AES-GCM", iv: c.chunkNonce(i, i === n - 1), additionalData: fd.headerHash(), tagLength: 128 };
@@ -98,7 +98,15 @@ async function main() {
     }
   }
   equal(c.unwrapChain(header, hex(vectors.tree.root)), vk, "unwrap chain");
-  result.checks.push("ide1", "webcrypto");
+  // A reader refuses a blob other than the one it asked for (§5.4).
+  const other = uuid(vectors.entry_id.slice(0, 31) + (vectors.entry_id[31] === "0" ? "1" : "0"));
+  for (const [args, code] of [[[other, version, undefined], "entry_id_mismatch"], [[entry, other, undefined], "version_id_mismatch"],
+                              [[entry, version, other], "rendition_mismatch"]]) {
+    let got = "";
+    try { new c.FileDecryptor(header, vk, ...args); } catch (e) { got = e.message; }
+    if (got !== code) throw new Error(`asking for another blob gave ${got || "nothing"}, expected ${code}`);
+  }
+  result.checks.push("ide1", "webcrypto", "blob ids");
 
   // 4. Timings.
   const T = result.timings;
@@ -117,7 +125,7 @@ async function main() {
   const tw = performance.now();
   for (let i = 0; i < 16; i++) stored.push(fe.encryptChunk(mib, i === 15));
   T.wasm_encrypt_mib_s = 16 / ((performance.now() - tw) / 1000);
-  const fd = new c.FileDecryptor(fe.header(), vk);
+  const fd = new c.FileDecryptor(fe.header(), vk, entry, version, undefined);
   const td = performance.now();
   for (let i = 0; i < 16; i++) fd.decryptChunk(i, stored[i], i === 15);
   T.wasm_decrypt_mib_s = 16 / ((performance.now() - td) / 1000);

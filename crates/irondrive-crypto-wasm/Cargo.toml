@@ -14,7 +14,9 @@ crate-type = ["cdylib", "rlib"]
 [features]
 default = []
 # Compiles in the test vectors and `runVectors()`, for the browser tests.
-# Never in a build that's served to users.
+# Never in a build that's served to users: it enables irondrive-crypto's
+# `hazmat`, which an optimised build refuses unless RUSTFLAGS has
+# `--cfg irondrive_hazmat`.
 selftest = ["irondrive-crypto/hazmat"]
 
 [dependencies]
