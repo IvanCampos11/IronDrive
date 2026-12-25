@@ -85,7 +85,7 @@ jobs:
       - name: Verify feature only
         run: cargo test -p irondrive-crypto --no-default-features --features verify --locked
       - name: Native speed
-        run: cargo run -p irondrive-crypto --release --example speed --locked >> "$GITHUB_STEP_SUMMARY"
+        run: cargo run -p irondrive-crypto --release --example speed --locked | tee -a "$GITHUB_STEP_SUMMARY"
 
   audit:
     name: Crypto audit
