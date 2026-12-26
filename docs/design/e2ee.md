@@ -926,8 +926,13 @@ Members can't copy each other's links (§13.1), so other links weren't exposed.
   bundle's seeds are wrapped again under the new ARK in the same request, so
   anything sealed to older account keys stays readable, and the server
   refuses the rotation unless every device and recovery slot that stays gets
-  a new seal. There are no E2EE spaces before slice 5, so nothing is marked
-  `rotation_pending` yet.
+  a new seal. That set is checked again inside the transaction, after the
+  compare-and-swap, and every other change to slots (adding or replacing the
+  recovery key, the password slot, approving a device) starts its
+  transaction with a compare-and-swap on the ARK version, so nothing that
+  lands during a rotation is dropped or stored for the old ARK. There are
+  no E2EE spaces before slice 5, so nothing is marked `rotation_pending`
+  yet.
 
 ### 10.5 Re-encrypt everything
 

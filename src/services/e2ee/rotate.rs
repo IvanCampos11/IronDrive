@@ -7,7 +7,10 @@
 //! typed the password. Every bundle's private seeds are wrapped again under
 //! the new ARK, so whatever was sealed to older keys stays readable. One
 //! transaction swaps it all in, with a compare-and-swap on the ARK and key
-//! versions, and revokes the stolen device.
+//! versions, and revokes the stolen device. Which slots must be sealed again
+//! is checked once more inside that transaction, after the compare-and-swap
+//! took the write lock: a device approved or a recovery key changed while
+//! the request was being checked makes it `409`, instead of being dropped.
 //!
 //! Spaces the user can read would be marked `rotation_pending` here; there
 //! are no E2EE spaces before slice 5.
@@ -40,7 +43,7 @@ pub struct EncPrivateIn {
     pub data: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct RotateRequest {
     pub password: String,
     pub expected: Expected,
@@ -57,12 +60,15 @@ pub struct RotateRequest {
 }
 
 /// Slots of the old ARK that must be sealed again: `(kind, recipient)`.
-async fn expected_recipients(
-    pool: &DbPool,
+async fn expected_recipients<'c, E>(
+    db: E,
     account: &AccountRow,
     removed: Option<&str>,
-) -> Result<HashSet<(i64, String)>, AppError> {
-    Ok(records::slots(pool, &account.user_id)
+) -> Result<HashSet<(i64, String)>, AppError>
+where
+    E: sqlx::Executor<'c, Database = sqlx::Sqlite>,
+{
+    Ok(records::slots(db, &account.user_id)
         .await?
         .into_iter()
         .filter(|s| s.ark_version == account.ark_version)
@@ -72,7 +78,23 @@ async fn expected_recipients(
         .collect())
 }
 
+/// A rotation that passed its checks, for [`apply`].
+pub struct Checked {
+    account: AccountRow,
+    new_ark: u32,
+    new_kv: u32,
+    new_slots: Vec<(SlotRecord, Vec<u8>)>,
+    /// The device and recovery slots the request seals again.
+    resealed: HashSet<(i64, String)>,
+}
+
 pub async fn rotate(pool: &DbPool, user_id: &str, req: &RotateRequest) -> Result<(), AppError> {
+    let checked = check(pool, user_id, req).await?;
+    apply(pool, user_id, req, checked).await
+}
+
+/// Everything that can be checked before the transaction.
+pub async fn check(pool: &DbPool, user_id: &str, req: &RotateRequest) -> Result<Checked, AppError> {
     let account = account::find(pool, user_id)
         .await?
         .ok_or_else(super::not_set_up)?;
@@ -123,6 +145,7 @@ pub async fn rotate(pool: &DbPool, user_id: &str, req: &RotateRequest) -> Result
             .ok_or(AppError::NotFound)?;
     }
     let mut wanted = expected_recipients(pool, &account, req.remove_device.as_deref()).await?;
+    let resealed = wanted.clone();
     let mut new_slots: Vec<(SlotRecord, Vec<u8>)> = Vec::new();
     let mut password = false;
     for s in &req.slots {
@@ -149,7 +172,31 @@ pub async fn rotate(pool: &DbPool, user_id: &str, req: &RotateRequest) -> Result
     if new_slots.is_empty() {
         return Err(last_slot());
     }
+    Ok(Checked {
+        account,
+        new_ark,
+        new_kv,
+        new_slots,
+        resealed,
+    })
+}
 
+/// The transaction: the compare-and-swap, the same check of what's sealed
+/// again under the write lock, and the swap.
+pub async fn apply(
+    pool: &DbPool,
+    user_id: &str,
+    req: &RotateRequest,
+    checked: Checked,
+) -> Result<(), AppError> {
+    let Checked {
+        account,
+        new_ark,
+        new_kv,
+        new_slots,
+        resealed,
+    } = checked;
+    let (old_ark, old_kv) = (new_ark - 1, new_kv - 1);
     let mut tx = pool.begin().await?;
     let done = sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE e2ee_accounts SET ark_version = ?, key_version = ?, updated_at = {}
@@ -164,6 +211,9 @@ pub async fn rotate(pool: &DbPool, user_id: &str, req: &RotateRequest) -> Result
     .execute(&mut *tx)
     .await?;
     if done.rows_affected() != 1 {
+        return Err(changed_meanwhile());
+    }
+    if expected_recipients(&mut *tx, &account, req.remove_device.as_deref()).await? != resealed {
         return Err(changed_meanwhile());
     }
     for e in &req.enc_private {

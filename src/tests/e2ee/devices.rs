@@ -357,3 +357,69 @@ async fn recovery_signs_devices_out_and_drops_their_slots() {
     assert_eq!(kinds(&state), [2, 3]);
     assert_eq!(state["devices"], json!([]));
 }
+
+#[tokio::test]
+async fn a_rotation_rechecks_what_it_reseals_in_its_transaction() {
+    use crate::services::e2ee::rotate;
+    let tmp = tempfile::tempdir().unwrap();
+    let client = server(&tmp, true).await;
+    let pool = client.rocket().state::<crate::db::DbPool>().unwrap();
+    let (mut alice, _) = e2ee_user(&client, "alice").await;
+    let desktop = approved(&client, &alice, "Desktop", "app").await;
+    let recovery_slot = alice.recovery.as_ref().unwrap().slot_id.to_hyphenated();
+    let password = alice.login_secret();
+
+    // The rotation passes its checks...
+    let body = rotation(&mut alice, &[&desktop], None);
+    let req: rotate::RotateRequest = rocket::serde::json::serde_json::from_value(body).unwrap();
+    let checked = rotate::check(pool, &alice.user_id, &req).await.unwrap();
+    // ...then the recovery key goes, before the rotation's transaction.
+    let (s, v) = delete(
+        &client,
+        &alice.token,
+        &format!("/api/v1/e2ee/slots/{recovery_slot}"),
+        json!({ "password": password }),
+    )
+    .await;
+    assert_eq!(s, Status::Ok, "{v}");
+    let err = rotate::apply(pool, &alice.user_id, &req, checked)
+        .await
+        .unwrap_err();
+    assert_eq!(err.status(), Status::Conflict);
+    // Nothing moved: no recovery slot came back for a key that's gone.
+    let (_, state) = get(&client, &alice.token, "/api/v1/e2ee/account").await;
+    assert_eq!(state["ark_version"], 1);
+    assert_eq!(kinds(&state), [1, 2]);
+    assert_eq!(state["recovery_key"], Value::Null);
+}
+
+#[tokio::test]
+async fn slot_changes_check_the_ark_version_in_their_transaction() {
+    use crate::services::e2ee::{account, recovery::RecoveryKeyIn};
+    let tmp = tempfile::tempdir().unwrap();
+    let client = server(&tmp, true).await;
+    let pool = client.rocket().state::<crate::db::DbPool>().unwrap();
+    let (mut alice, _) = e2ee_user(&client, "alice").await;
+    let desktop = approved(&client, &alice, "Desktop", "app").await;
+    let before = account::find(pool, &alice.user_id).await.unwrap().unwrap();
+    let kept = alice.recovery.as_ref().unwrap().recovery_id.to_hyphenated();
+
+    // A new recovery key made for the first ARK...
+    let current = alice.recovery.take();
+    let stale = alice.new_recovery_key();
+    alice.recovery = current;
+    // ...while the account moves on to a second one.
+    let body = rotation(&mut alice, &[&desktop], None);
+    let (s, v) = post(&client, &alice.token, "/api/v1/e2ee/account/rotate", body).await;
+    assert_eq!(s, Status::Ok, "{v}");
+
+    // Checked against the old ARK, it can't land next to the new one.
+    let key: RecoveryKeyIn = rocket::serde::json::serde_json::from_value(stale).unwrap();
+    let err = crate::services::e2ee::slots::add_recovery_key(pool, &before, &key, None)
+        .await
+        .unwrap_err();
+    assert_eq!(err.status(), Status::Conflict);
+    let (_, state) = get(&client, &alice.token, "/api/v1/e2ee/account").await;
+    assert_eq!(state["recovery_key"]["recovery_id"], kept);
+    assert_eq!(kinds(&state), [1, 2, 3]);
+}

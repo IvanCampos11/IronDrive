@@ -397,14 +397,7 @@ pub async fn approve(
     )?;
 
     let mut tx = pool.begin().await?;
-    let current: Option<i64> =
-        sqlx::query_scalar("SELECT ark_version FROM e2ee_accounts WHERE user_id = ?")
-            .bind(user_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-    if current != Some(account.ark_version) {
-        return Err(changed_meanwhile());
-    }
+    slots::lock_ark(&mut tx, user_id, account.ark_version).await?;
     let upgraded = sqlx::query(
         "UPDATE devices SET state = 'active' WHERE id = ? AND user_id = ? AND name = ?",
     )

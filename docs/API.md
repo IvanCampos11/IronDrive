@@ -599,7 +599,9 @@ ARK, and the new ARK's slots: one for each device and recovery key that
 stays, and a password slot if wanted. In one transaction, with a
 compare-and-swap on both versions, the ARK and key versions go up, the old
 slots are replaced, and `remove_device` is revoked. A slot missing for a
-device or recovery key that stays is `409 conflict`. `200`: the account.
+device or recovery key that stays is `409 conflict`, also when that device
+or key arrived (or a key went) while the request was being checked: the
+set is checked again inside the transaction. `200`: the account.
 
 ### Signing in with a recovery key
 
