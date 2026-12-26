@@ -14,7 +14,7 @@ use rocket::{Route, State};
 use serde::Serialize;
 
 use crate::config::AppConfig;
-use crate::services::e2ee::E2eeSettings;
+use crate::services::e2ee::E2eeFlag;
 use crate::services::{change_feed, changes};
 
 /// The `/api/v1` in every route. Goes up only with a breaking API change.
@@ -144,14 +144,8 @@ pub fn capabilities(config: &AppConfig, e2ee: bool) -> Capabilities {
 
 /// GET /api/v1/capabilities — server version, API version and features.
 #[get("/api/v1/capabilities")]
-pub fn get_capabilities(
-    config: &State<AppConfig>,
-    e2ee: Option<&State<E2eeSettings>>,
-) -> Json<Capabilities> {
-    Json(capabilities(
-        config.inner(),
-        e2ee.is_some_and(|s| s.enabled),
-    ))
+pub fn get_capabilities(config: &State<AppConfig>, e2ee: E2eeFlag) -> Json<Capabilities> {
+    Json(capabilities(config.inner(), e2ee.0))
 }
 
 pub fn routes() -> Vec<Route> {

@@ -64,6 +64,20 @@ impl E2eeSettings {
     }
 }
 
+/// Whether E2EE is on, as a request guard (always succeeds). Reads the
+/// managed setting directly, so servers that don't manage one (older test
+/// setups) still launch: a `&State` parameter would stop them.
+pub struct E2eeFlag(pub bool);
+
+#[rocket::async_trait]
+impl<'r> FromRequest<'r> for E2eeFlag {
+    type Error = std::convert::Infallible;
+
+    async fn from_request(request: &'r Request<'_>) -> Outcome<Self, Self::Error> {
+        Outcome::Success(E2eeFlag(E2eeSettings::of(request)))
+    }
+}
+
 /// Request guard for the E2EE routes: `404` while E2EE is off. Put it first,
 /// so the answer doesn't depend on being signed in.
 pub struct E2eeOn;
