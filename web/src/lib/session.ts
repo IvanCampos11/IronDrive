@@ -155,8 +155,9 @@ export async function keepDevice(device: Omit<Remembered, "sigPub">, token: stri
   remembered = info;
   setSession({ token, userId: device.userId, username: device.username, deviceId: device.deviceId });
   // Ask the browser not to clear the device's storage (Safari can after a
-  // week without a visit; then the browser needs approving again).
-  await navigator.storage?.persist?.().catch(() => false);
+  // week without a visit; then the browser needs approving again). Not
+  // awaited: some browsers ask the user first.
+  void navigator.storage?.persist?.().catch(() => false);
 }
 
 /** On load: open a remembered browser's device slot, if there is one. */
@@ -177,6 +178,16 @@ export async function hasRemembered(): Promise<Remembered | null> {
   const crypto = await cryptoWorker();
   remembered = await crypto.call<Remembered | null>("rememberedInfo");
   return remembered;
+}
+
+/** Forget this browser's stored device and sign-in here, without asking
+ * the server (the device is already gone there). */
+export async function forgetLocally(): Promise<void> {
+  const crypto = await cryptoWorker();
+  await crypto.call("forgetRemembered").catch(() => {});
+  remembered = null;
+  setSession(null);
+  await lock();
 }
 
 /** Forget every key in memory. The sign-in (or the stored device) stays. */
