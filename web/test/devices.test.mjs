@@ -1,7 +1,7 @@
 // Device approval (§11.2, §18) and the recovery key (§11.1) in the app.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -107,7 +107,10 @@ for (const name of browserNames) {
       const dir = mkdtempSync(join(tmpdir(), "qr-"));
       try {
         const file = join(dir, "qr.png");
-        await q.page.locator("canvas.qr").screenshot({ path: file });
+        // The canvas's own pixels: a screenshot would inject a style, which
+        // the CSP rightly refuses in WebKit.
+        const png = await q.page.locator("canvas.qr").evaluate((c) => c.toDataURL("image/png"));
+        writeFileSync(file, Buffer.from(png.split(",")[1], "base64"));
         const decoded = execFileSync("zbarimg", ["--raw", "-q", file]).toString().trim();
         assert.equal(decoded, fresh.url);
       } finally {
