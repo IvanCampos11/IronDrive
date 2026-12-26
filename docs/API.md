@@ -90,15 +90,22 @@ Status codes follow these rules:
 | `unauthorized` | 401 | No session, or the session expired; or wrong username/password at login. | |
 | `token_revoked` | 401 | The device token was revoked (from another device, or by a password reset). Sign in again. | |
 | `bad_passphrase` | 403 | A password or passphrase in the request body is wrong (unlock, password change, reset code). | |
+| `e2ee_client_required` | 403 | The account signs in with a key derived on the client ([End-to-end encrypted accounts](#end-to-end-encrypted-accounts-beta)): the plain-password login and password change can't be used. | |
 | `precondition_failed` | 412 | `If-Match` / `If-None-Match` didn't hold: the entry changed since you saw it. See [Conditional writes](#conditional-writes). | `current_etag`, `current_id`?, `conflict_copy`? |
 | `forbidden` | 403 | Signed in, but not allowed to do this. | |
 | `registration_closed` | 403 | Registration is disabled on this server. | |
 | `not_found` | 404 | The resource doesn't exist or isn't visible to you. | |
-| `conflict` | 409 | The request conflicts with existing data (name taken, already a member...). | |
+| `conflict` | 409 | The request conflicts with existing data (name taken, already a member...). For E2EE keys and slots: the state the client expected changed meanwhile (compare-and-swap); reload and try again. | |
+| `last_slot` | 409 | The change would leave no way to open the account's files. | |
+| `recovery_path_required` | 409 | The change would leave the account without a recovery path, and "no recovery" isn't recorded. | |
+| `device_required` | 409 | The password slot can only be turned off once a device can open the files. | |
+| `e2ee_not_set_up` | 404 | End-to-end encryption isn't on for this account. | |
 | `cursor_expired` | 410 | A change-feed cursor can't be continued (too old, or from before a server restore). List everything again and take a new cursor. See [Change feed](#change-feed). | |
 | `payload_too_large` | 413 | The body is larger than the route accepts. Use chunked upload for large files. | |
 | `validation` | 422 | The request was understood but a value is not acceptable (bad name, password too short, unknown tier...). | |
 | `recovery_not_available` | 422 | Recovery isn't possible for this account's encryption tier. | |
+| `bad_signature`, `invalid_key`, `unsupported_kem`, `unsupported_sig_alg`, `unsupported_format`, `malformed` | 422 | An E2EE record in the request failed its check (the codes of `irondrive-crypto`). The message names the field. | |
+| `clock_skew` | 422 | A signed E2EE record's time is more than a day away from the server's clock. | |
 | `locked` | 423 | The account or space is locked; unlock it first. | |
 | `rate_limited` | 429 | Too many attempts; wait and retry. | |
 | `internal` | 500 | Server error. Details are only in the server log. | |
@@ -189,8 +196,16 @@ No authentication, so apps can check a server address before signing in.
 - `limits`: `max_upload_bytes` is the largest file (through chunked upload),
   `max_direct_upload_bytes` the largest single-request upload.
 
-End-to-end encryption will appear as `features.e2ee` (see
-`docs/design/e2ee.md` §17); until then it is absent.
+`e2ee`: end-to-end encrypted accounts, in beta (see
+[End-to-end encrypted accounts](#end-to-end-encrypted-accounts-beta)). Only
+listed while the server runs with `IRONDRIVE_E2EE_DEV=1`:
+
+```json
+"e2ee": {"version": 1, "beta": true, "formats": ["IDE1"], "kems": [25722], "sig_algs": [1]}
+```
+
+`kems` are HPKE KEM IDs (25722 = `0x647a`, X-Wing) and `sig_algs` the
+signature algorithms (1 = Ed25519) the server accepts.
 
 ## Auth
 
@@ -204,13 +219,18 @@ becomes `admin`. Errors: `registration_closed`, `validation`, `conflict`,
 
 ### `POST /api/v1/auth/login`
 
-Body: `{"username", "password", "device_name"?}`. No authentication.
+Body: `{"username", "password", "device_name"?}`, or `{"username",
+"auth_key", "device_name"?}` for accounts that sign in with a key derived on
+the client (see [`POST /api/v1/auth/prelogin`](#post-apiv1authprelogin)).
+No authentication.
 
 `200`: `{"token", "setup_complete", "user": {"id", "username", "email", "role"}}`.
 With `device_name`, `token` is a device token and the response also has
 `device` (as in [Devices](#devices)).
-Errors: `unauthorized` (wrong username or password), `rate_limited`,
-`validation` (bad device name).
+Errors: `unauthorized` (wrong username, password or auth key),
+`e2ee_client_required` (a password for an account that signs in with an auth
+key), `invalid_request` (both `password` and `auth_key`, or neither),
+`rate_limited`, `validation` (bad device name).
 
 ### `POST /api/v1/auth/logout`
 
@@ -372,6 +392,161 @@ Signs out everywhere else: ends every other session and revokes every device
 token, keeping only the session token making the request. Only with a session
 token (`403 forbidden` with a device token). `200`: `{"sessions", "devices"}`
 with how many were signed out.
+
+## End-to-end encrypted accounts (beta)
+
+Keys for end-to-end encryption are made on the client with
+`irondrive-crypto`; the server stores public keys, signed slot rows and
+ciphertext, and checks them without any key (`docs/design/e2ee.md` §4.1,
+§4.2, §11). Every route here answers `404` unless the server runs with
+`IRONDRIVE_E2EE_DEV=1` and lists `features.e2ee`.
+
+Binary fields are standard base64 with padding. IDs are hyphenated UUIDs;
+`null` stands for the nil ID in signed records. Times inside signed records
+are Unix seconds, other times RFC 3339 in UTC.
+
+**Logging in.** With `login: "client"` the account's login password goes
+through the client's KDF (KDF v1: Argon2id, 64 MiB, t = 3, over the NFC
+password and the account's salt). The first half gives the *auth key*, which
+the server checks like a password; the second half the password-slot key,
+which never leaves the client. Wherever this API asks for the login
+`password` (here and in [Devices](#devices)), these accounts send the auth
+key, base64. The plain-password login and `POST /api/v1/auth/password`
+answer `e2ee_client_required` for them. An admin password reset or a
+recovery with an older (#118) recovery key gives the account a plain login
+password again (`login: "server"`), and restores sign-in only. `login:
+"server"` keeps the login password server-side and uses a separate password
+for the password slot.
+
+**Passwords** must have at least 10 characters and a zxcvbn score of at
+least 3 (`irondrive_crypto::strength`). Clients check this; the server can't.
+
+A **bundle** is `{"key_version", "sig_alg", "sig_pub", "kem_id", "kem_pub",
+"created_at", "signature", "continuity_signature"?}`, signed by its own
+signing key over the bundle record. `enc_private` is the account's two
+private seeds wrapped under the ARK (wrap kinds 7 and 8, 152 bytes).
+
+A **slot** is `{"slot_id", "kind", "ark_version", "recipient_id",
+"recipient_key_version", "kem_id", "sealed_ark", "created_by_device",
+"signature"}`, signed by the account's current signing key over the slot
+record. `kind`: 1 device, 2 password, 3 recovery key. The server rebuilds the
+record with the account's own ID and current ARK version, so a slot signed
+for another account or version is refused. Responses add `created_at`.
+
+A **recovery key** in a request is `{"salt", "public_key",
+"signing_public_key", "slot"}`: the row salt (16 bytes), the X-Wing and
+Ed25519 public keys derived from the key, and its slot (kind 3,
+`recipient_id` = the recovery ID). The key itself never reaches the server.
+
+Every change is one transaction with a compare-and-swap on what the client
+expected (`409 conflict` otherwise), and goes in the account's security log.
+An account always keeps a slot (`409 last_slot`) and a recovery path, unless
+"no recovery" is recorded (`409 recovery_path_required`).
+
+### `POST /api/v1/auth/prelogin`
+
+Body: `{"username"}`. No authentication, rate limited per address. `200`:
+`{"kdf_version": 1, "salt"}`. Every username gets this shape: the real salt
+for accounts with `login: "client"`, and a stable made-up salt for unknown
+names and every other account, so the answer doesn't show which names exist.
+
+### `GET /api/v1/e2ee/account`
+
+`200`: `{"user_id", "login", "kdf": {"kdf_version", "salt"}, "ark_version",
+"key_version", "bundles": [...], "enc_private", "slots": [...],
+"recovery_key": {"recovery_id", "salt", "public_key", "signing_public_key",
+"created_at", "last_used_at"} | null, "no_recovery_at", "recovery_needed",
+"has_recovery_path", "created_at"}`. `404 e2ee_not_set_up` without E2EE.
+
+### `POST /api/v1/e2ee/account`
+
+Turns on E2EE. Body: `{"password", "login": "client" | "server", "kdf":
+{"version": 1, "salt"}, "auth_key"? (client login only), "ark_version": 1,
+"bundle" (key version 1), "enc_private", "password_slot"?, "recovery_key"?,
+"no_recovery"}`. `password` is the current login password, checked once more
+(rate limited). It needs a recovery key, or `no_recovery: true` after the
+user confirmed the warning (`409 recovery_path_required`), and a slot
+(`409 last_slot`). `login: "client"` is refused while the account's
+server-side keys are wrapped by the login password (`validation`). `200`: the
+account as in `GET`. `409 conflict` if it's already on.
+
+### `POST /api/v1/e2ee/slots`
+
+Body: `{"password", "slot"}` turns the password slot back on (under the
+current salt), or `{"password", "recovery_key", "replaces"?}` adds a recovery
+key, or replaces the one whose slot ID is `replaces`. Adding one clears "no
+recovery". `200`: the account. `409 conflict` if `replaces` isn't the current
+recovery slot, or if there is one and `replaces` is missing.
+
+### `DELETE /api/v1/e2ee/slots/<id>`
+
+Body: `{"password", "no_recovery"?}`. Removes the password slot ("open my
+files only with my devices or recovery key": `409 device_required` until a
+device slot exists) or the recovery key (with `no_recovery: true` if it's the
+last recovery path). Device slots go with their device. `200`: the account.
+
+### `POST /api/v1/e2ee/no-recovery`
+
+Body: `{"password", "confirmed": true}`. Records "no recovery". `200`: the
+account.
+
+### `POST /api/v1/e2ee/password`
+
+Body: `{"password", "kdf_salt", "auth_key"?, "password_slot"?, "expected":
+{"kdf_salt", "password_slot_id"}, "sign_out_others"?}`. A new salt, the new
+auth key (client login), and the new password slot (required if the account
+has one), swapped in only if the salt and password slot are still the ones in
+`expected` (`409 conflict` otherwise). With `sign_out_others`, every other
+session and device is signed out in the same transaction. `200`:
+`{"message", "signed_out": {"sessions", "devices"}}`.
+
+### `GET /api/v1/e2ee/security-log`
+
+`200`: `{"events": [{"id", "kind", "device_id", "created_at"}]}`, newest
+first. Kinds: `e2ee_enabled`, `password_changed`, `password_slot_on`,
+`password_slot_off`, `recovery_key_added`, `recovery_key_removed`,
+`no_recovery`, `recovered_with_recovery_key`.
+
+### `GET /api/v1/users/<id>/keys`
+
+Any signed-in user. `200`: `{"user_id", "key_version", "bundles": [...]}`,
+the account's public bundles (no `enc_private`). `404` without E2EE.
+
+### Signing in with a recovery key
+
+Signed out. `start` and `open` are rate limited per address together with
+[`POST /api/v1/auth/recover`](#post-apiv1authrecover); `finish` has its own
+budget per address. Anything wrong, including an unknown challenge, is
+`403 bad_passphrase`.
+
+### `POST /api/v1/e2ee/recover/start`
+
+Body: `{"username"}`. `200`: `{"challenge_id", "challenge", "user_id",
+"recovery_id", "salt"}`. The client derives the recovery key's keys from
+`user_id` and `salt`. Unknown names and accounts without a recovery key get
+made-up values in the same shape, and their challenge is stored too, so the
+answer takes as long; it never opens. A challenge lasts 10 minutes.
+
+### `POST /api/v1/e2ee/recover/open`
+
+Body: `{"challenge_id", "signature"}`, the recovery key's Ed25519 signature
+over the recovery-challenge record (`"irondrive/v1/recovery-challenge" ‖
+user_id ‖ recovery_id ‖ challenge`). `200`: `{"user_id", "login",
+"kdf_version", "ark_version", "key_version", "bundle", "enc_private",
+"slot"}`, where `slot` is the recovery slot.
+
+### `POST /api/v1/e2ee/recover/finish`
+
+Body: `{"challenge_id", "kdf_salt", "auth_key"?, "password_slot"?,
+"new_login_password"?}`: the new salt, the new auth key (client login), the
+new password slot signed by the account key, and, for `login: "server"`, a
+new login password if that's forgotten too. In one transaction the old
+password slot goes, the new one and the new verifier are stored, every
+session and device is signed out, and a security notice is recorded (as for
+[`POST /api/v1/auth/recover`](#post-apiv1authrecover)). The challenge is used
+up. If the recovery key that signed it was replaced or removed since `open`,
+it's `403 bad_passphrase` and nothing changes. `200`: `{"message",
+"signed_out": {"sessions", "devices"}}`.
 
 ## Personal library
 

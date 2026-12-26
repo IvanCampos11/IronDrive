@@ -5,6 +5,7 @@ pub mod deleted_spaces;
 pub mod device_pages;
 pub mod devices;
 pub mod download;
+pub mod e2ee;
 pub mod encryption;
 pub mod files;
 pub mod groups;
@@ -44,6 +45,7 @@ pub fn all_routes() -> Vec<Route> {
     routes.extend(recovery_keys::routes());
     routes.extend(recovery_pages::routes());
     routes.extend(device_pages::routes());
+    routes.extend(e2ee::routes());
     routes
 }
 

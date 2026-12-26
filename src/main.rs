@@ -139,6 +139,7 @@ fn rocket() -> rocket::Rocket<rocket::Build> {
     rocket::custom(rocket_figment(&app_config))
         .manage(app_config)
         .manage(backup_config)
+        .manage(services::e2ee::E2eeSettings::from_env())
         .manage(services::rate_limit::RateLimiter::new())
         .attach(AdHoc::on_ignite("Database Setup", setup_database))
         .attach(templates_fairing())

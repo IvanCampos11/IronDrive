@@ -5,16 +5,27 @@
 //! wrap (§4.6) of the ARK under the password-slot key (§11.3), with
 //! [`WrapKind::PasswordSlot`]: child = user ID and ARK version, parent = slot
 //! ID and KDF version. Every slot row is signed by the account key.
+//!
+//! With the `verify` feature alone, only the slot rows are here: their
+//! encoding, shape checks and signature checks.
 
 use alloc::vec::Vec;
 
 use crate::encode::{labels, Encoder, Id};
+#[cfg(feature = "client")]
 use crate::kdf::KDF_V1;
+#[cfg(feature = "client")]
 use crate::keys::Key;
 use crate::records::{contact_slot_info, device_slot_info, org_slot_info, recovery_slot_info};
-use crate::seal::{self, KemPublicKey, KemSecretKey, SealParts, KEM_XWING, KEY_SEAL_LEN};
-use crate::sign::{SigningKey, VerifyingKey, SIGNATURE_LEN};
-use crate::wrap::{self, WrapContext, WrapKind, WRAP_LEN};
+#[cfg(feature = "client")]
+use crate::seal::{self, KemPublicKey, KemSecretKey};
+use crate::seal::{SealParts, KEM_XWING, KEY_SEAL_LEN};
+use crate::sign::VerifyingKey;
+#[cfg(feature = "client")]
+use crate::sign::{SigningKey, SIGNATURE_LEN};
+use crate::wrap::WRAP_LEN;
+#[cfg(feature = "client")]
+use crate::wrap::{self, WrapContext, WrapKind};
 use crate::{Error, Result};
 
 /// The kinds of slot.
@@ -127,6 +138,7 @@ impl SlotRecipient {
 }
 
 /// Seal the ARK into a slot for `recipient`, whose public key is `to`.
+#[cfg(feature = "client")]
 pub fn seal_slot(
     to: &KemPublicKey,
     recipient: &SlotRecipient,
@@ -138,7 +150,7 @@ pub fn seal_slot(
 }
 
 /// [`seal_slot`] with fixed encapsulation randomness, for test vectors.
-#[cfg(any(test, feature = "hazmat"))]
+#[cfg(all(feature = "client", any(test, feature = "hazmat")))]
 pub fn seal_slot_derand(
     to: &KemPublicKey,
     recipient: &SlotRecipient,
@@ -151,6 +163,7 @@ pub fn seal_slot_derand(
 }
 
 /// Open a public-key slot with the recipient's private key.
+#[cfg(feature = "client")]
 pub fn open_slot(
     with: &KemSecretKey,
     recipient: &SlotRecipient,
@@ -162,6 +175,7 @@ pub fn open_slot(
 }
 
 /// The wrap context of a password slot.
+#[cfg(feature = "client")]
 pub fn password_slot_context(user_id: &Id, slot_id: &Id, ark_version: u32) -> WrapContext {
     WrapContext {
         kind: WrapKind::PasswordSlot,
@@ -173,6 +187,7 @@ pub fn password_slot_context(user_id: &Id, slot_id: &Id, ark_version: u32) -> Wr
 }
 
 /// Wrap the ARK under the password-slot key.
+#[cfg(feature = "client")]
 pub fn wrap_password_slot(
     slot_key: &Key,
     user_id: &Id,
@@ -188,6 +203,7 @@ pub fn wrap_password_slot(
 }
 
 /// Open a password slot. A wrong password gives [`Error::Decrypt`].
+#[cfg(feature = "client")]
 pub fn open_password_slot(
     slot_key: &Key,
     user_id: &Id,
@@ -274,6 +290,7 @@ impl SlotRecord {
     }
 
     /// Sign the row with the account key.
+    #[cfg(feature = "client")]
     pub fn sign(&self, account: &SigningKey) -> Result<[u8; SIGNATURE_LEN]> {
         self.check_shape()?;
         Ok(account.sign(&self.encode()?))
@@ -286,7 +303,7 @@ impl SlotRecord {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "client"))]
 mod tests {
     use super::*;
 

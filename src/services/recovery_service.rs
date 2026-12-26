@@ -219,6 +219,8 @@ pub async fn redeem_reset_code(
         .bind(&user.id)
         .execute(&mut *tx)
         .await?;
+    // A plain login password from now on (e2ee.md §11.6).
+    crate::services::e2ee::login::to_server_login_in(&mut tx, &user.id).await?;
     if let Some((wrapped, salt)) = &rewrap {
         sqlx::query(
             "UPDATE user_keys SET wrapped_private_key = ?, kdf_salt = ?, updated_at = datetime('now')

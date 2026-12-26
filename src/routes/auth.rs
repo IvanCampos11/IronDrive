@@ -9,8 +9,10 @@ use crate::errors::AppError;
 use crate::guards::auth_guard::{
     extract_bearer_token, hash_token, AuthenticatedUser, CurrentDevice,
 };
+use crate::services::auth_service::Credential;
 use crate::services::crypto_service::MasterKey;
 use crate::services::devices::{self, DeviceView};
+use crate::services::e2ee;
 use crate::services::library_service;
 use crate::services::rate_limit::{ClientIp, RateLimiter};
 use crate::services::unlock_state::UnlockState;
@@ -34,7 +36,12 @@ pub struct RegisterResponse {
 #[derive(Deserialize)]
 pub struct LoginRequest {
     pub username: String,
-    pub password: String,
+    #[serde(default)]
+    pub password: Option<String>,
+    /// Instead of `password`, for accounts with client-derived login
+    /// (e2ee.md §11.3): the auth key from KDF v1, base64.
+    #[serde(default)]
+    pub auth_key: Option<String>,
     /// Sign in as a device (#100): the token is a long-lived device token
     /// with this name instead of a session.
     #[serde(default)]
@@ -136,10 +143,23 @@ pub async fn login(
     if !rate_limiter.check(&format!("login:{}", client_ip.0), 10, 900) {
         return Err(AppError::RateLimited);
     }
+    let auth_key = match &body.auth_key {
+        Some(key) => Some(e2ee::login::auth_key_text("auth_key", key)?),
+        None => None,
+    };
+    let credential = match (body.password.as_deref(), auth_key.as_deref()) {
+        (Some(p), None) => Credential::Password(p),
+        (None, Some(k)) => Credential::AuthKey(k),
+        _ => {
+            return Err(AppError::BadRequest(
+                "Send either password or auth_key.".into(),
+            ))
+        }
+    };
 
     let (result, device) = match body.device_name.as_deref() {
         None => (
-            auth_service::login(pool.inner(), config.inner(), &body.username, &body.password)
+            auth_service::login_with(pool.inner(), config.inner(), &body.username, credential)
                 .await?,
             None,
         ),
@@ -147,8 +167,7 @@ pub async fn login(
             // Check the name before the password, so a bad name costs nothing.
             devices::valid_name(name)?;
             let user =
-                auth_service::check_credentials(pool.inner(), &body.username, &body.password)
-                    .await?;
+                auth_service::check_credentials(pool.inner(), &body.username, credential).await?;
             let (device, token) =
                 devices::create(pool.inner(), &user.id, name, devices::VIA_LOGIN).await?;
             let id = device.id.clone();
@@ -166,7 +185,7 @@ pub async fn login(
         master_key.inner(),
         unlock_state.inner(),
         &result.user.id,
-        &body.password,
+        credential.secret(),
     )
     .await;
 

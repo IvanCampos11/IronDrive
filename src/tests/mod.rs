@@ -8,6 +8,7 @@ mod conditional_writes;
 mod deleted_spaces;
 mod device_pages;
 mod devices;
+mod e2ee;
 mod encryption;
 mod entry_ids;
 mod fingerprints;

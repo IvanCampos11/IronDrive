@@ -7,6 +7,7 @@ pub mod conditions;
 pub mod crypto_service;
 pub mod deleted_spaces;
 pub mod devices;
+pub mod e2ee;
 pub mod entry_ids;
 pub mod fingerprints;
 pub mod fs_service;

@@ -3,9 +3,14 @@
 //! Every signature is stored as `sig_alg (1) ‖ signature`. `1` is Ed25519.
 //! `2` (ML-DSA-65) and `3` (Ed25519 + ML-DSA-65, both must verify) are
 //! reserved, and this version of the crate rejects them.
+//!
+//! With the `verify` feature alone, only [`VerifyingKey`] is here: the server
+//! checks signatures but never makes them.
 
+#[cfg(feature = "client")]
 use ed25519_dalek::Signer;
 
+#[cfg(feature = "client")]
 use crate::keys::Key;
 use crate::{Error, Result};
 
@@ -18,8 +23,10 @@ pub const SIGNATURE_LEN: usize = 1 + 64;
 
 /// An Ed25519 signing key, made from a 32-byte seed. The seed is wiped when
 /// the key is dropped.
+#[cfg(feature = "client")]
 pub struct SigningKey(ed25519_dalek::SigningKey);
 
+#[cfg(feature = "client")]
 impl SigningKey {
     /// The signing key for a seed.
     pub fn from_seed(seed: &Key) -> Self {
@@ -88,7 +95,7 @@ impl VerifyingKey {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "client"))]
 mod tests {
     use super::*;
 

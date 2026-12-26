@@ -244,8 +244,11 @@ aren't on every version row in v1.
 ### 3.4 Crates, WASM and test vectors
 
 `irondrive-crypto` is a new workspace crate (`no_std` with `alloc`,
-`#![forbid(unsafe_code)]`). Feature `verify` gives the server header parsing
-and checks only. Feature `client` gives everything else. The crate also holds
+`#![forbid(unsafe_code)]`). Feature `verify` gives the server what it checks
+without keys: header parsing and the commit checks, public keys, signature
+checks, record encoders, slot shapes and pairing commitments. Feature
+`client` gives everything else, and `strength` adds the password rule
+(§11.3) with `zxcvbn`. The crate also holds
 the I/O-free protocol logic both clients need: key tree resolution,
 freshness re-keying (§4.4), building requests and checking responses. That
 way the two clients differ only in UI, storage and networking. The crate and
@@ -262,7 +265,7 @@ can use the formats; the rest of IronDrive stays AGPL-3.0.
 | HKDF, HMAC, SHA-2 | `hkdf` 0.13.0, `hmac` 0.13.0, `sha2` 0.11.3 | Same versions as the server |
 | Argon2id | `argon2` 0.6.0 | Already a dependency |
 | NFC | `unicode-normalization` 0.1.25 | Names (§6.1) and passwords (§4.10) |
-| Password strength | `zxcvbn` | Clients only. Comes with slice 2, which adds the password slot UI |
+| Password strength | `zxcvbn` 3.1.2 | Clients only, behind the crate's `strength` feature (slice 2), so the WASM build only carries the dictionaries once the browser app uses them |
 | Constant time, wiping | `subtle` 2.6.1, `zeroize` 1.9.2 | |
 
 - Crypto dependencies are pinned to exact versions (`=`) in this crate. An
@@ -502,9 +505,14 @@ pin all of them.
   `auth_key = HKDF(out[0..32], "", "irondrive/v1/auth-key")` and
   `slot_key = HKDF(out[32..64], "", "irondrive/v1/password-slot")`.
 - **Wrap kinds** (§4.6): 1 version key, 2 node key, 3 rendition key, 4 link
-  key, 5 snapshot item, 6 password slot. The password slot is a kind 6 wrap
-  of the ARK with child = user ID and ARK version, parent = slot ID and KDF
-  version.
+  key, 5 snapshot item, 6 password slot, 7 account signing seed, 8 account
+  KEM seed. The password slot is a kind 6 wrap of the ARK with child = user
+  ID and ARK version, parent = slot ID and KDF version.
+- **Private bundle** (§4.2, added in slice 2): `enc_private = wrap(kind 7,
+  Ed25519 seed) ‖ wrap(kind 8, X-Wing seed)`, 152 bytes, both under the ARK
+  with child = user ID and the bundle's key version, parent = user ID and the
+  ARK version. When the ARK changes (§10.4), older bundles' seeds are wrapped
+  again under the new ARK, so old envelopes stay readable.
 - **Names** (§6.1): `enc_name = salt (16) ‖ nonce (12) ‖ ciphertext ‖ tag`. A
   name is 1 to 255 bytes of NFC UTF-8 without control characters or `/`, and
   isn't `.` or `..`. Padding is zero bytes up to the next multiple of 32, and
@@ -1028,6 +1036,20 @@ Every new device triggers a security notice on all the others.
   through the client.
 - SSO accounts (#54) have no password. They use devices, the recovery key and
   contacts, or a separate encryption password.
+- **As built in slice 2:** prelogin answers every name that doesn't use the
+  client-derived login (unknown names, accounts without E2EE, two-password
+  E2EE accounts) with the made-up salt, so the answers all look alike. The
+  auth key (base64) is the account's password as far as the server is
+  concerned: it's what login checks, and what clients send wherever the API
+  asks for the login password. The old login form answers
+  `e2ee_client_required` before it could tell a right password from a wrong
+  one, so it shows that an account uses E2EE; prelogin doesn't. The
+  client-derived login can't be chosen while the account's server-side keys
+  are wrapped by the login password (a password tier in single-password
+  mode), because the server would never see that password again. An admin
+  password reset, or a recovery with an older #118 key, sets a plain login
+  password, so the account moves to two-password mode: sign-in comes back,
+  and the password slot still opens only with the old password.
 
 ### 11.4 Trusted contacts
 
@@ -1905,7 +1927,10 @@ the Service Worker (§12.2.5), and copy reuses blobs (§7.3).
   (25722 = `0x647a`).
 - Account: `POST /api/v1/auth/prelogin`, `GET/POST /api/v1/e2ee/account`,
   `POST/DELETE /api/v1/e2ee/slots[/<id>]`, `POST /api/v1/e2ee/account/rotate`,
-  `GET /api/v1/users/<id>/keys` (bundles and continuity signatures).
+  `GET /api/v1/users/<id>/keys` (bundles and continuity signatures). Slice 2
+  adds `POST /api/v1/e2ee/password`, `POST /api/v1/e2ee/no-recovery`,
+  `GET /api/v1/e2ee/security-log` and the recovery key sign-in
+  `POST /api/v1/e2ee/recover/{start,open,finish}` (docs/API.md).
 - Devices (#100): `POST /api/v1/devices`, pairing
   `POST /api/v1/devices/<id>/{commit,nonce,reveal,approve}`,
   `DELETE /api/v1/devices/<id>`.
