@@ -61,7 +61,7 @@ mod tests {
     #[test]
     fn round_trips() {
         for len in 0..10 {
-            let bytes: Vec<u8> = (0..len).map(|i| i * 37 + 1).collect();
+            let bytes: Vec<u8> = (0..len).map(|i: u32| (i * 37 + 1) as u8).collect();
             assert_eq!(decode(&encode(&bytes)).unwrap(), bytes);
         }
         assert_eq!(encode(b"foobar"), "Zm9vYmFy");
