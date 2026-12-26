@@ -22,6 +22,7 @@ pub mod events;
 pub mod login;
 pub mod pairing;
 pub mod password;
+pub mod reauth;
 pub mod records;
 pub mod recovery;
 pub mod rotate;

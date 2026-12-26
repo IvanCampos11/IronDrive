@@ -11,6 +11,7 @@
 //! - `GET    /api/v1/e2ee/security-log`      the account's security log
 //! - `GET    /api/v1/users/<id>/keys`        anyone's public bundles
 //! - `POST   /api/v1/e2ee/recover/{start,open,finish}`  recovery key (no sign-in)
+//! - `POST   /api/v1/e2ee/reauth`            a challenge for the recovery key, to confirm removing a device
 //! - pairing, approving and "Secure my account": `devices.rs`
 
 mod devices;
@@ -31,6 +32,7 @@ use crate::services::e2ee::account::{self, AccountState, NoRecoveryRequest, Setu
 use crate::services::e2ee::events::{self, SecurityEvent};
 use crate::services::e2ee::login::{self, Prelogin};
 use crate::services::e2ee::password::{self, ChangeRequest};
+use crate::services::e2ee::reauth;
 use crate::services::e2ee::slots::{self, AddRequest, RemoveRequest};
 use crate::services::e2ee::E2eeOn;
 use crate::services::rate_limit::{ClientIp, RateLimiter};
@@ -181,6 +183,21 @@ pub async fn security_log(
     }))
 }
 
+/// POST /api/v1/e2ee/reauth — a challenge to sign with the recovery key
+/// instead of sending the password, when removing another device that can
+/// open the account's files (`services::e2ee::reauth`). `404` without a
+/// recovery key.
+#[post("/api/v1/e2ee/reauth")]
+pub async fn reauth_challenge(
+    _on: E2eeOn,
+    pool: &State<DbPool>,
+    rate_limiter: &State<RateLimiter>,
+    user: AuthenticatedUser,
+) -> Result<Json<reauth::Challenge>, AppError> {
+    password_attempt(rate_limiter.inner(), &user.0.id)?;
+    Ok(Json(reauth::start(pool.inner(), &user.0.id).await?))
+}
+
 /// GET /api/v1/users/<id>/keys — an account's public bundles, for sealing
 /// to it and showing its safety code. `404` for accounts without E2EE.
 #[get("/api/v1/users/<id>/keys")]
@@ -204,6 +221,7 @@ pub fn routes() -> Vec<Route> {
         change_password,
         security_log,
         user_keys,
+        reauth_challenge,
     ];
     all.extend(devices::routes());
     all.extend(recovery::routes());

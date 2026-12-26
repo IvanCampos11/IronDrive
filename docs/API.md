@@ -100,6 +100,7 @@ Status codes follow these rules:
 | `recovery_path_required` | 409 | The change would leave the account without a recovery path, and "no recovery" isn't recorded. | |
 | `device_required` | 409 | The password slot can only be turned off once a device can open the files. | |
 | `e2ee_not_set_up` | 404 | End-to-end encryption isn't on for this account. | |
+| `reauth_required` | 403 | Removing another device that can open the account's E2EE files needs the password or a recovery-key proof in the body. | |
 | `cursor_expired` | 410 | A change-feed cursor can't be continued (too old, or from before a server restore). List everything again and take a new cursor. See [Change feed](#change-feed). | |
 | `payload_too_large` | 413 | The body is larger than the route accepts. Use chunked upload for large files. | |
 | `validation` | 422 | The request was understood but a value is not acceptable (bad name, password too short, unknown tier...). | |
@@ -393,12 +394,22 @@ An E2EE device's keys and slot go with it (`409 last_slot` if it's the only
 way left to open the account's files). `200`: `{"message"}`. `404` if it
 isn't yours.
 
+Removing a *different* device that holds an E2EE slot needs the body
+`{"password"}` (the login password; the auth key for `login: "client"`
+accounts) or `{"recovery_proof": {"challenge_id", "signature"}}` (see
+[`POST /api/v1/e2ee/reauth`](#post-apiv1e2eereauth)), so a stolen device
+that's still signed in can't remove the others. Without it: `403
+reauth_required`; a wrong one: `403 bad_passphrase`; rate limited with the
+other password checks. A device removing itself needs no body.
+
 ### `POST /api/v1/devices/sign-out-others`
 
 Signs out everywhere else: ends every other session and revokes every device
 token, keeping only the session token making the request. Only with a session
 token (`403 forbidden` with a device token). `200`: `{"sessions", "devices"}`
-with how many were signed out.
+with how many were signed out. If any of those devices holds an E2EE slot,
+the body needs the password or a recovery-key proof, as for
+[`DELETE /api/v1/devices/<id>`](#delete-apiv1devicesid).
 
 ## End-to-end encrypted accounts (beta)
 
@@ -603,6 +614,18 @@ slots are replaced, and `remove_device` is revoked. A slot missing for a
 device or recovery key that stays is `409 conflict`, also when that device
 or key arrived (or a key went) while the request was being checked: the
 set is checked again inside the transaction. `200`: the account.
+
+### `POST /api/v1/e2ee/reauth`
+
+Signed in (any token). A challenge to sign with the recovery key instead of
+sending the password when removing another device that holds a slot. `200`:
+`{"challenge_id", "challenge", "user_id", "recovery_id", "salt"}`; the client
+derives the recovery key's keys from `user_id` and `salt` and signs the
+recovery-challenge record over `challenge` (as for
+[`recover/open`](#post-apiv1e2eerecoveropen)). It lasts 10 minutes and is
+used once, right or wrong; it's never accepted by the recovery sign-in, nor
+the other way round. `404` if the account has no recovery key. Rate limited
+with the other password checks.
 
 ### Signing in with a recovery key
 

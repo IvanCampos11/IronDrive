@@ -17,6 +17,7 @@ use crate::guards::caller_token::CallerToken;
 use crate::guards::csrf_guard::{ensure_csrf_token, validate_csrf};
 use crate::guards::SessionSetupComplete;
 use crate::routes::encryption::{UNLOCK_ATTEMPTS, UNLOCK_WINDOW_SECS};
+use crate::services::e2ee::reauth::{self, Reauth};
 use crate::services::rate_limit::RateLimiter;
 use crate::services::{auth_service, devices, sign_out};
 
@@ -49,9 +50,21 @@ pub struct NewDeviceForm {
     pub current_password: String,
 }
 
+/// Signing devices out. The password is needed when one of them can open
+/// the account's E2EE files (`services::e2ee::reauth`).
 #[derive(FromForm)]
-pub struct CsrfForm {
+pub struct SignOutForm {
     pub csrf_token: String,
+    pub current_password: Option<String>,
+}
+
+impl SignOutForm {
+    fn reauth(&self) -> Reauth {
+        Reauth {
+            password: self.current_password.clone().filter(|p| !p.is_empty()),
+            recovery_proof: None,
+        }
+    }
 }
 
 /// POST /settings/devices — make a device token; shows it once.
@@ -99,12 +112,21 @@ pub async fn create_device(
 #[post("/settings/devices/<id>/revoke", data = "<form>")]
 pub async fn revoke_device(
     pool: &State<DbPool>,
+    rate_limiter: &State<RateLimiter>,
     cookies: &CookieJar<'_>,
     user: SessionSetupComplete,
     id: &str,
-    form: Form<CsrfForm>,
+    form: Form<SignOutForm>,
 ) -> Result<Flash<Redirect>, Flash<Redirect>> {
     csrf(cookies, &form.csrf_token)?;
+    if reauth::holds_slot(pool.inner(), &user.0.id, id)
+        .await
+        .map_err(back)?
+    {
+        reauth::confirm(pool.inner(), rate_limiter, &user.0.id, Some(&form.reauth()))
+            .await
+            .map_err(back)?;
+    }
     devices::revoke(pool.inner(), &user.0.id, id)
         .await
         .map_err(back)?;
@@ -119,12 +141,21 @@ pub async fn revoke_device(
 #[post("/settings/devices/sign-out-others", data = "<form>")]
 pub async fn sign_out_others(
     pool: &State<DbPool>,
+    rate_limiter: &State<RateLimiter>,
     cookies: &CookieJar<'_>,
     user: SessionSetupComplete,
     caller: CallerToken,
-    form: Form<CsrfForm>,
+    form: Form<SignOutForm>,
 ) -> Result<Flash<Redirect>, Flash<Redirect>> {
     csrf(cookies, &form.csrf_token)?;
+    if reauth::others_hold_slots(pool.inner(), &user.0.id, caller.0.as_deref())
+        .await
+        .map_err(back)?
+    {
+        reauth::confirm(pool.inner(), rate_limiter, &user.0.id, Some(&form.reauth()))
+            .await
+            .map_err(back)?;
+    }
     let done = sign_out::others(pool.inner(), &user.0.id, caller.0.as_deref())
         .await
         .map_err(back)?;

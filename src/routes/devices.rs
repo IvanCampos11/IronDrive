@@ -11,6 +11,7 @@ use crate::guards::auth_guard::{AuthenticatedUser, CurrentDevice};
 use crate::guards::caller_token::CallerToken;
 use crate::routes::encryption::{UNLOCK_ATTEMPTS, UNLOCK_WINDOW_SECS};
 use crate::services::devices::{self, DeviceView};
+use crate::services::e2ee::reauth::{self, Reauth};
 use crate::services::rate_limit::RateLimiter;
 use crate::services::sign_out::{self, SignedOut};
 use crate::services::unlock_state::UnlockState;
@@ -104,14 +105,28 @@ pub async fn rename_device(
 }
 
 /// DELETE /api/v1/devices/<id> — revoke a device. Its token stops working
-/// at once and gets `401 token_revoked` from then on.
-#[delete("/api/v1/devices/<id>")]
+/// at once and gets `401 token_revoked` from then on. Removing another
+/// device that holds an E2EE slot needs the password or a recovery-key
+/// proof in the body (`services::e2ee::reauth`).
+#[delete("/api/v1/devices/<id>", data = "<body>")]
 pub async fn revoke_device(
     pool: &State<DbPool>,
     unlock_state: &State<UnlockState>,
+    rate_limiter: &State<RateLimiter>,
     user: AuthenticatedUser,
+    current: CurrentDevice,
     id: &str,
+    body: Option<Json<Reauth>>,
 ) -> Result<Json<RevokedResponse>, AppError> {
+    if current.0.as_deref() != Some(id) && reauth::holds_slot(pool.inner(), &user.0.id, id).await? {
+        reauth::confirm(
+            pool.inner(),
+            rate_limiter.inner(),
+            &user.0.id,
+            body.as_deref(),
+        )
+        .await?;
+    }
     devices::revoke(pool.inner(), &user.0.id, id).await?;
     key_service::lock_if_no_sessions(pool.inner(), unlock_state.inner(), &user.0.id).await?;
     Ok(Json(RevokedResponse {
@@ -121,16 +136,29 @@ pub async fn revoke_device(
 
 /// POST /api/v1/devices/sign-out-others — end every other session and
 /// revoke every device token except the one making the request. Needs a
-/// session: a device token can't sign out everything else.
-#[post("/api/v1/devices/sign-out-others")]
+/// session: a device token can't sign out everything else. If another
+/// device holds an E2EE slot, the body needs the password or a
+/// recovery-key proof.
+#[post("/api/v1/devices/sign-out-others", data = "<body>")]
 pub async fn sign_out_others(
     pool: &State<DbPool>,
+    rate_limiter: &State<RateLimiter>,
     user: AuthenticatedUser,
     current: CurrentDevice,
     caller: CallerToken,
+    body: Option<Json<Reauth>>,
 ) -> Result<Json<SignedOut>, AppError> {
     if current.0.is_some() {
         return Err(AppError::Forbidden);
+    }
+    if reauth::others_hold_slots(pool.inner(), &user.0.id, caller.0.as_deref()).await? {
+        reauth::confirm(
+            pool.inner(),
+            rate_limiter.inner(),
+            &user.0.id,
+            body.as_deref(),
+        )
+        .await?;
     }
     Ok(Json(
         sign_out::others(pool.inner(), &user.0.id, caller.0.as_deref()).await?,

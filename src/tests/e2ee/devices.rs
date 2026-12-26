@@ -15,7 +15,12 @@ use super::{anon, code, delete, e2ee_user, get, post, server, user, Account};
 
 /// A device signed in normally that opens the ARK with the password and
 /// approves itself (§11.2 step 4).
-async fn approved(client: &Client, alice: &Account, name: &str, kind: &str) -> NewDevice {
+pub(super) async fn approved(
+    client: &Client,
+    alice: &Account,
+    name: &str,
+    kind: &str,
+) -> NewDevice {
     let device = NewDevice::sign_in(client, alice, name, false).await;
     let ark = alice
         .open_with_password(client, &device.token, &alice.password)
@@ -58,12 +63,13 @@ async fn a_device_approves_itself_and_goes_with_its_slot() {
     .await;
     assert_eq!(s, Status::Conflict);
 
-    // Removing the device takes its token and its slot in one go.
+    // Removing the device takes its token and its slot in one go (with the
+    // password: it's another device that can open the files).
     let (s, _) = delete(
         &client,
         &alice.token,
         &format!("/api/v1/devices/{}", device.id),
-        json!({}),
+        json!({ "password": alice.login_secret() }),
     )
     .await;
     assert_eq!(s, Status::Ok);
@@ -116,7 +122,8 @@ async fn the_last_way_in_stays() {
     // Now the device is the only way in: it can't be removed, signed out or
     // signed out from elsewhere.
     let url = format!("/api/v1/devices/{}", device.id);
-    let (s, v) = delete(&client, &alice.token, &url, json!({})).await;
+    let password = json!({ "password": alice.login_secret() });
+    let (s, v) = delete(&client, &alice.token, &url, password.clone()).await;
     assert_eq!((s, code(&v)), (Status::Conflict, "last_slot"));
     let (s, v) = post(&client, &device.token, "/api/v1/auth/logout", json!({})).await;
     assert_eq!((s, code(&v)), (Status::Conflict, "last_slot"));
@@ -124,7 +131,7 @@ async fn the_last_way_in_stays() {
         &client,
         &alice.token,
         "/api/v1/devices/sign-out-others",
-        json!({}),
+        password,
     )
     .await;
     assert_eq!((s, code(&v)), (Status::Conflict, "last_slot"));

@@ -934,6 +934,18 @@ Members can't copy each other's links (§13.1), so other links weren't exposed.
   no E2EE spaces before slice 5, so nothing is marked `rotation_pending`
   yet.
 
+**Re-authentication (after slice 2):** removing a *different* device that
+holds a slot (`DELETE /api/v1/devices/<id>`, "Sign out everywhere else", and
+the same in Settings) needs the login password (the auth key for
+client-login accounts, which works whether or not the password slot is on)
+or the recovery key's signature over a fresh challenge from `POST
+/api/v1/e2ee/reauth`. Otherwise a stolen device that's still signed in could
+remove every other device and its slot. Those challenges have their own
+table, so one is never accepted by the recovery sign-in. Proving another
+device instead (a signature by that device's key) needs a new signed record,
+so it waits for a format change; the password covers every account until
+then. A device signing itself out needs nothing.
+
 ### 10.5 Re-encrypt everything
 
 For a suspected key leak, in space settings (and in account settings for the
