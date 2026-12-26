@@ -447,7 +447,7 @@ async fn mark_used(conn: &mut SqliteConnection, user_id: &str) -> Result<(), App
 }
 
 /// Step 3: the new way in.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct FinishRequest {
     pub challenge_id: String,
     /// Salt of the new password slot (and login, for client-login accounts).

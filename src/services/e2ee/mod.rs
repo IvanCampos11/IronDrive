@@ -8,6 +8,9 @@
 //! account and the current ARK version. Every change is one transaction with
 //! a compare-and-swap on the state the client expected.
 //!
+//! Request types that carry a password or an auth key don't derive `Debug`,
+//! so they can't end up in a log line by accident.
+//!
 //! Until slice 4 (e2ee.md §19.1) it's all off unless the server runs with
 //! `IRONDRIVE_E2EE_DEV=1`: the routes answer 404 and the capability isn't
 //! listed.

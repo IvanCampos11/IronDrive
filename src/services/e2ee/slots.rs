@@ -85,7 +85,7 @@ pub async fn check_rules(
     Ok(())
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct AddRequest {
     /// The login password (auth key for client-login accounts).
     pub password: String,
@@ -165,7 +165,7 @@ async fn add_recovery_key(
     Ok(())
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 pub struct RemoveRequest {
     pub password: String,
     /// Removing the last recovery path: record "no recovery" instead (the

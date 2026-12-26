@@ -60,7 +60,7 @@ pub struct KdfIn {
     pub salt: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct SetupRequest {
     /// The current login password, checked once more. For `login: "client"`
     /// it's the last time the server sees it.
@@ -277,7 +277,7 @@ pub async fn setup(
     state(pool, user_id).await
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct NoRecoveryRequest {
     pub password: String,
     /// The user ticked "I understand that if I lose my password and devices,

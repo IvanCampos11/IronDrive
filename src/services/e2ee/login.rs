@@ -27,13 +27,22 @@ use crate::config::AppConfig;
 use crate::db::DbPool;
 use crate::errors::AppError;
 
-/// What signs a user in.
-#[derive(Debug, Clone, Copy)]
+/// What signs a user in. Its `Debug` doesn't show the secret.
+#[derive(Clone, Copy)]
 pub enum Credential<'a> {
     /// A password typed into a form or sent by an older client.
     Password(&'a str),
     /// The client-derived auth key, base64 (from [`auth_key_text`]).
     AuthKey(&'a str),
+}
+
+impl std::fmt::Debug for Credential<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Credential::Password(_) => "Password(..)",
+            Credential::AuthKey(_) => "AuthKey(..)",
+        })
+    }
 }
 
 impl<'a> Credential<'a> {
@@ -148,6 +157,16 @@ pub async fn to_server_login_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn credentials_dont_show_their_secret() {
+        let shown = format!(
+            "{:?} {:?}",
+            Credential::Password("hunter2-hunter2"),
+            Credential::AuthKey("c2VjcmV0LWF1dGgta2V5")
+        );
+        assert_eq!(shown, "Password(..) AuthKey(..)");
+    }
 
     #[test]
     fn auth_keys_are_canonical() {

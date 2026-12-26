@@ -32,7 +32,7 @@ pub struct Expected {
     pub password_slot_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct ChangeRequest {
     /// The current login password: the auth key for client-login accounts.
     pub password: String,
