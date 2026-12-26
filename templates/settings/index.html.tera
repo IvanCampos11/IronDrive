@@ -227,8 +227,9 @@
           <span class="block truncate">{{ d.name }}</span>
           <span class="block text-xs text-subtle">{% if d.last_used_at %}Last used <time datetime="{{ d.last_used_at }}" data-full>{{ d.last_used_at }}</time>{% else %}Not used yet{% endif %}</span>
         </span>
-        <form method="post" action="/settings/devices/{{ d.id }}/revoke" data-confirm="The app on it has to sign in again." data-confirm-title="Sign out {{ d.name }}?" data-confirm-label="Sign out" data-confirm-danger>
+        <form method="post" action="/settings/devices/{{ d.id }}/revoke" class="flex items-center gap-2" data-confirm="The app on it has to sign in again." data-confirm-title="Sign out {{ d.name }}?" data-confirm-label="Sign out" data-confirm-danger>
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          {% if d.id in slot_devices %}<input type="password" name="current_password" class="field" required autocomplete="current-password" placeholder="Your password" aria-label="Your password, to sign out a device that can open your encrypted files">{% endif %}
           <button type="submit" class="btn-text btn-sm text-danger">Sign out</button>
         </form>
       </li>
@@ -239,6 +240,7 @@
     {% endif %}
     <form method="post" action="/settings/devices/sign-out-others" class="px-5 py-4 border-t border-outline" data-confirm="Every other browser and app signed in to your account has to sign in again. This browser stays signed in." data-confirm-title="Sign out everywhere else?" data-confirm-label="Sign out" data-confirm-danger>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {% if slot_devices | length > 0 %}<div class="sm:max-w-xs pb-3"><label for="others-pw" class="field-label">Your password</label><input type="password" id="others-pw" name="current_password" class="field" required autocomplete="current-password"><p class="text-xs text-subtle">Some of your devices can open your end-to-end encrypted files.</p></div>{% endif %}
       <button type="submit" class="btn-outline"><span class="ms">logout</span>Sign out everywhere else</button>
     </form>
     <details class="group border-t border-outline">
