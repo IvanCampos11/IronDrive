@@ -9,9 +9,10 @@
 //! - The password slot can only be turned off with a device slot and a
 //!   recovery path (or "no recovery") in place (§11.3).
 //!
-//! Recovery paths are the recovery key and, once devices have keys, the
-//! desktop app on another computer (slice 2b). Trusted contacts and the
-//! organisation come with their slices.
+//! Recovery paths are the recovery key, and the desktop app (a device of
+//! kind `app`) as long as the account has another slot besides it: losing
+//! either one leaves the other. A remembered browser doesn't count (§11).
+//! Trusted contacts and the organisation come with their slices.
 
 use rocket::http::Status;
 use serde::Deserialize;
@@ -42,7 +43,18 @@ pub async fn has_recovery_path(
     .bind(ark_version)
     .fetch_optional(&mut *conn)
     .await?;
-    Ok(found.is_some())
+    if found.is_some() {
+        return Ok(true);
+    }
+    let apps: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM e2ee_slots s JOIN device_keys d ON d.device_id = s.recipient_id
+         WHERE s.user_id = ? AND s.ark_version = ? AND s.kind = 1 AND d.kind = 'app'",
+    )
+    .bind(user_id)
+    .bind(ark_version)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(apps >= 1 && count(conn, user_id, ark_version, None).await? >= 2)
 }
 
 /// Slots that open the current ARK.

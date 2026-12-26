@@ -11,7 +11,9 @@
 //! - `GET    /api/v1/e2ee/security-log`      the account's security log
 //! - `GET    /api/v1/users/<id>/keys`        anyone's public bundles
 //! - `POST   /api/v1/e2ee/recover/{start,open,finish}`  recovery key (no sign-in)
+//! - pairing, approving and "Secure my account": `devices.rs`
 
+mod devices;
 mod recovery;
 
 use rocket::serde::json::Json;
@@ -21,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::AppConfig;
 use crate::db::DbPool;
 use crate::errors::AppError;
-use crate::guards::auth_guard::AuthenticatedUser;
+use crate::guards::auth_guard::{AuthenticatedUser, CurrentDevice};
 use crate::guards::caller_token::CallerToken;
 use crate::guards::setup_guard::SetupComplete;
 use crate::routes::encryption::{UNLOCK_ATTEMPTS, UNLOCK_WINDOW_SECS};
@@ -91,10 +93,13 @@ pub async fn setup_account(
     pool: &State<DbPool>,
     rate_limiter: &State<RateLimiter>,
     user: SetupComplete,
+    current: CurrentDevice,
     body: Json<SetupRequest>,
 ) -> Result<Json<AccountState>, AppError> {
     password_attempt(rate_limiter, &user.0.id)?;
-    Ok(Json(account::setup(pool.inner(), &user.0.id, &body).await?))
+    Ok(Json(
+        account::setup(pool.inner(), &user.0.id, current.0.as_deref(), &body).await?,
+    ))
 }
 
 #[post("/api/v1/e2ee/slots", format = "json", data = "<body>")]
@@ -200,6 +205,7 @@ pub fn routes() -> Vec<Route> {
         security_log,
         user_keys,
     ];
+    all.extend(devices::routes());
     all.extend(recovery::routes());
     all
 }

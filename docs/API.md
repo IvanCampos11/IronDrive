@@ -104,7 +104,7 @@ Status codes follow these rules:
 | `payload_too_large` | 413 | The body is larger than the route accepts. Use chunked upload for large files. | |
 | `validation` | 422 | The request was understood but a value is not acceptable (bad name, password too short, unknown tier...). | |
 | `recovery_not_available` | 422 | Recovery isn't possible for this account's encryption tier. | |
-| `bad_signature`, `invalid_key`, `unsupported_kem`, `unsupported_sig_alg`, `unsupported_format`, `malformed` | 422 | An E2EE record in the request failed its check (the codes of `irondrive-crypto`). The message names the field. | |
+| `bad_signature`, `bad_commitment`, `invalid_key`, `unsupported_kem`, `unsupported_sig_alg`, `unsupported_format`, `malformed` | 422 | An E2EE record in the request failed its check (the codes of `irondrive-crypto`). The message names the field. | |
 | `clock_skew` | 422 | A signed E2EE record's time is more than a day away from the server's clock. | |
 | `locked` | 423 | The account or space is locked; unlock it first. | |
 | `rate_limited` | 429 | Too many attempts; wait and retry. | |
@@ -231,6 +231,10 @@ Errors: `unauthorized` (wrong username, password or auth key),
 `e2ee_client_required` (a password for an account that signs in with an auth
 key), `invalid_request` (both `password` and `auth_key`, or neither),
 `rate_limited`, `validation` (bad device name).
+
+With `"pending": true` (and `device_name`), an E2EE account gets a *pending*
+device token that only pairs with another device ([E2EE
+devices](#e2ee-devices)); `validation` for accounts without E2EE.
 
 ### `POST /api/v1/auth/logout`
 
@@ -359,7 +363,8 @@ Per-device tokens. A device is `{"id", "name", "state", "created_via"
 ("login" or "settings"), "created_at", "last_used_at", "current"}`;
 `current` is `true` for the device whose token made the request. `state` is
 `"active"` (`"pending"` is reserved for approving new devices of end-to-end
-encrypted accounts). `last_used_at` is updated at most every few minutes.
+encrypted accounts, see [E2EE devices](#e2ee-devices)). `last_used_at` is
+updated at most every few minutes.
 
 A device used in the last 7 days keeps a password-protected account
 unlocked, like a session that hasn't expired.
@@ -384,7 +389,9 @@ yours.
 ### `DELETE /api/v1/devices/<id>`
 
 Revokes the device: its token stops working at once (`401 token_revoked`).
-`200`: `{"message"}`. `404` if it isn't yours.
+An E2EE device's keys and slot go with it (`409 last_slot` if it's the only
+way left to open the account's files). `200`: `{"message"}`. `404` if it
+isn't yours.
 
 ### `POST /api/v1/devices/sign-out-others`
 
@@ -454,7 +461,9 @@ names and every other account, so the answer doesn't show which names exist.
 
 `200`: `{"user_id", "login", "kdf": {"kdf_version", "salt"}, "ark_version",
 "key_version", "bundles": [...], "enc_private", "slots": [...],
-"recovery_key": {"recovery_id", "salt", "public_key", "signing_public_key",
+"devices": [{"device_id", "kind", "sig_alg", "sig_pub", "kem_id", "kem_pub",
+"cert_name", "cert_created_at", "cert_key_version", "cert_signature",
+"created_at"}], "recovery_key": {"recovery_id", "salt", "public_key", "signing_public_key",
 "created_at", "last_used_at"} | null, "no_recovery_at", "recovery_needed",
 "has_recovery_path", "created_at"}`. `404 e2ee_not_set_up` without E2EE.
 
@@ -463,7 +472,10 @@ names and every other account, so the answer doesn't show which names exist.
 Turns on E2EE. Body: `{"password", "login": "client" | "server", "kdf":
 {"version": 1, "salt"}, "auth_key"? (client login only), "ark_version": 1,
 "bundle" (key version 1), "enc_private", "password_slot"?, "recovery_key"?,
-"no_recovery"}`. `password` is the current login password, checked once more
+"no_recovery", "device"?}`. `device` is `{"kind", "keys", "certificate",
+"slot"}` for the device whose token makes the request (the desktop app's
+first run), as in [approve](#post-apiv1devicesidapprove); the desktop app
+plus the password slot is a recovery path. `password` is the current login password, checked once more
 (rate limited). It needs a recovery key, or `no_recovery: true` after the
 user confirmed the warning (`409 recovery_path_required`), and a slot
 (`409 last_slot`). `login: "client"` is refused while the account's
@@ -505,12 +517,89 @@ session and device is signed out in the same transaction. `200`:
 `200`: `{"events": [{"id", "kind", "device_id", "created_at"}]}`, newest
 first. Kinds: `e2ee_enabled`, `password_changed`, `password_slot_on`,
 `password_slot_off`, `recovery_key_added`, `recovery_key_removed`,
-`no_recovery`, `recovered_with_recovery_key`.
+`no_recovery`, `recovered_with_recovery_key`, `device_added`,
+`device_removed`, `account_secured`; `device_id` is set for the device
+ones.
 
 ### `GET /api/v1/users/<id>/keys`
 
 Any signed-in user. `200`: `{"user_id", "key_version", "bundles": [...]}`,
 the account's public bundles (no `enc_private`). `404` without E2EE.
+
+### E2EE devices
+
+An E2EE device is a [device token](#devices) plus the device's public keys
+(Ed25519 and X-Wing), a certificate signed by the account key, and a device
+slot (kind 1, `recipient_id` = the device ID). Kind `app` is the desktop
+app; `browser` is a remembered browser. The desktop app counts as a recovery
+path while the account has another slot besides it; a browser doesn't.
+
+A new device signs in with `"pending": true` (see
+[`POST /api/v1/auth/login`](#post-apiv1authlogin)) and pairs: commit, nonce,
+reveal, then both screens show six digits from
+`SHA-256("irondrive/v1/pairing-code" ‖ keys ‖ R ‖ N)` (or the approving
+client scans the QR code), and the approving client approves. A pending
+token is only accepted by the pairing routes (`401` elsewhere) and is
+removed after a day without approval. A pairing lasts 10 minutes; a new
+commit starts a new attempt, at most 10 per device per 15 minutes.
+
+`keys` is `{"sig_alg", "sig_pub", "kem_id", "kem_pub"}`. Wrong states are
+`409 conflict`.
+
+Removing a device ([`DELETE /api/v1/devices/<id>`](#delete-apiv1devicesid),
+signing out with its token, signing out everywhere, a recovery or a password
+reset) removes its keys and slot in the same transaction. If that would
+leave the account with no slot, it's refused with `409 last_slot`; if it
+leaves no recovery path, the account gets `recovery_needed`.
+
+### `POST /api/v1/devices/<id>/commit`
+
+The pending device, for itself. Body: `{"commitment", "kind"}`, the
+commitment `SHA-256("irondrive/v1/pairing-commit" ‖ keys ‖ R)` and `app` or
+`browser`. `200`: `{"pairing_id", "expires_at"}`.
+
+### `POST /api/v1/devices/<id>/nonce`
+
+One of the account's clients (session or device token). Body:
+`{"pairing_id", "nonce"}`, 32 random bytes. Once per pairing. Only the same
+token can approve the pairing later. `200`: `{"message"}`.
+
+### `POST /api/v1/devices/<id>/reveal`
+
+The pending device. Body: `{"pairing_id", "keys", "r"}`. The server checks
+them against the commitment (`422 bad_commitment`). `200`: `{"message"}`.
+
+### `GET /api/v1/devices/<id>/pairing`
+
+The pending device or the account's clients. `200`: `{"pairing_id",
+"device_id", "device_name", "kind", "state" ("committed", "nonce",
+"revealed"), "commitment", "nonce", "sig_alg", "sig_pub", "kem_id",
+"kem_pub", "r", "expires_at"}`; the nonce appears after step 2, the keys and
+`r` after step 3. `404` without an open pairing.
+
+### `POST /api/v1/devices/<id>/approve`
+
+Body: `{"pairing_id", "certificate": {"created_at", "signature"}, "slot"}`
+from the client that sent the nonce, after the reveal; or `{"keys", "kind",
+"certificate", "slot"}` from the device itself, once it opened the ARK with
+the password or the recovery key. The certificate is the account key's
+signature over the device-certificate record (user ID, device ID, keys, the
+device's name, `created_at`); the slot seals the ARK to the device. One
+transaction stores both and makes the token a full one, and the account's
+security log gets `device_added`. `200`: `{"message"}`.
+
+### `POST /api/v1/e2ee/account/rotate`
+
+"Remove and secure my account" (`docs/design/e2ee.md` §10.4). Body:
+`{"password", "expected": {"ark_version", "key_version"}, "bundle",
+"enc_private": [{"key_version", "data"}], "slots": [...], "remove_device"?}`:
+a bundle for the next key version with `continuity_signature` (the old key
+over the key-continuity record), every bundle's seeds wrapped under the new
+ARK, and the new ARK's slots: one for each device and recovery key that
+stays, and a password slot if wanted. In one transaction, with a
+compare-and-swap on both versions, the ARK and key versions go up, the old
+slots are replaced, and `remove_device` is revoked. A slot missing for a
+device or recovery key that stays is `409 conflict`. `200`: the account.
 
 ### Signing in with a recovery key
 

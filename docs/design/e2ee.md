@@ -922,6 +922,12 @@ Members can't copy each other's links (§13.1), so other links weren't exposed.
   their secrets, because these are all public-key seals. The password slot
   asks for the password in the same flow. Every space the user can read is
   marked `rotation_pending`.
+- As built in slice 2 (`POST /api/v1/e2ee/account/rotate`): every older
+  bundle's seeds are wrapped again under the new ARK in the same request, so
+  anything sealed to older account keys stays readable, and the server
+  refuses the rotation unless every device and recovery slot that stays gets
+  a new seal. There are no E2EE spaces before slice 5, so nothing is marked
+  `rotation_pending` yet.
 
 ### 10.5 Re-encrypt everything
 
@@ -1005,6 +1011,22 @@ sign-in, never file access.
    and certificate.
 
 Every new device triggers a security notice on all the others.
+
+**As built in slice 2:** a pending token is accepted only by the pairing
+routes and expires after a day. Each step is a compare-and-swap on the
+pairing's state: one nonce per commitment, and only the client that sent the
+nonce can approve, after a reveal that matched the commitment. A new
+commitment replaces the device's earlier pairing, at most 10 attempts per
+device per 15 minutes. The certificate names the device as it was called at
+approval; renaming it later doesn't change the certificate. Step 4 is the
+same approve call made by the device itself, which needs no pairing because
+the certificate and slot can only be signed with the account key. A device
+has a kind, `app` (the desktop app) or `browser` (§12.2.3); the desktop app
+counts as a recovery path while the account has another slot besides it, so
+that losing either one leaves the other. Removing a device by any route
+(removing it, signing out with it, signing out everywhere, recovery, an
+admin password reset) deletes its slot in the same transaction, and is
+refused with `409 last_slot` if no slot would be left.
 
 ### 11.3 Login and password
 

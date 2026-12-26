@@ -3,6 +3,7 @@ pub mod auth_guard;
 pub mod caller_token;
 pub mod conditions_guard;
 pub mod csrf_guard;
+pub mod device_token;
 pub mod session_guard;
 pub mod setup_guard;
 pub mod space_guard;

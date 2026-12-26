@@ -18,6 +18,9 @@ pub const RECOVERY_KEY_ADDED: &str = "recovery_key_added";
 pub const RECOVERY_KEY_REMOVED: &str = "recovery_key_removed";
 pub const NO_RECOVERY: &str = "no_recovery";
 pub const RECOVERED: &str = "recovered_with_recovery_key";
+pub const DEVICE_ADDED: &str = "device_added";
+pub const DEVICE_REMOVED: &str = "device_removed";
+pub const ACCOUNT_SECURED: &str = "account_secured";
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 pub struct SecurityEvent {
