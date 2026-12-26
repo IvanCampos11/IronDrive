@@ -31,6 +31,10 @@ use crate::services::rate_limit::RateLimiter;
 /// Pairing attempts per device per window: each one is a single guess for a
 /// server in the middle.
 pub const PAIRING_ATTEMPTS: u32 = 10;
+/// Pairing attempts per account per window, over all its pending devices,
+/// so signing in again as more devices doesn't buy more attempts (or more
+/// "Approve?" prompts on the account's other devices).
+pub const PAIRING_ACCOUNT_ATTEMPTS: u32 = 20;
 
 #[derive(Serialize)]
 pub struct Message {
@@ -60,6 +64,11 @@ pub async fn commit(
 ) -> Result<Json<Started>, AppError> {
     own_pending(&device, id)?;
     limited(rate_limiter, format!("pairing:{id}"), PAIRING_ATTEMPTS)?;
+    limited(
+        rate_limiter,
+        format!("pairing-user:{}", device.user_id),
+        PAIRING_ACCOUNT_ATTEMPTS,
+    )?;
     Ok(Json(
         pairing::commit(pool.inner(), &device.user_id, id, &body).await?,
     ))

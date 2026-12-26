@@ -276,3 +276,26 @@ fn fixed_device(seed: u8) -> NewDevice {
     d.r = [seed + 20; 32];
     d
 }
+
+#[tokio::test]
+async fn pairing_attempts_are_limited_per_account_too() {
+    let tmp = tempfile::tempdir().unwrap();
+    let client = server(&tmp, true).await;
+    let (alice, _) = e2ee_user(&client, "alice").await;
+    let commit = |d: &NewDevice| json!({ "commitment": b(&d.commitment()), "kind": "app" });
+    let mut devices = Vec::new();
+    for name in ["One", "Two", "Three"] {
+        devices.push(NewDevice::sign_in(&client, &alice, name, true).await);
+    }
+    // Ten attempts per device, but twenty for the account in all: signing in
+    // as another device doesn't buy more.
+    for d in &devices[..2] {
+        for _ in 0..10 {
+            let (s, v) = post(&client, &d.token, &d.url("commit"), commit(d)).await;
+            assert_eq!(s, Status::Ok, "{v}");
+        }
+    }
+    let third = &devices[2];
+    let (s, v) = post(&client, &third.token, &third.url("commit"), commit(third)).await;
+    assert_eq!((s, code(&v)), (Status::TooManyRequests, "rate_limited"));
+}

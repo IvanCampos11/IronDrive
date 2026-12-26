@@ -1022,7 +1022,7 @@ routes and expires after a day. Each step is a compare-and-swap on the
 pairing's state: one nonce per commitment, and only the client that sent the
 nonce can approve, after a reveal that matched the commitment. A new
 commitment replaces the device's earlier pairing, at most 10 attempts per
-device per 15 minutes. The certificate names the device as it was called at
+device and 20 per account per 15 minutes. The certificate names the device as it was called at
 approval; renaming it later doesn't change the certificate. Step 4 is the
 same approve call made by the device itself, which needs no pairing because
 the certificate and slot can only be signed with the account key. A device

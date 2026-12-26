@@ -541,7 +541,8 @@ reveal, then both screens show six digits from
 client scans the QR code), and the approving client approves. A pending
 token is only accepted by the pairing routes (`401` elsewhere) and is
 removed after a day without approval. A pairing lasts 10 minutes; a new
-commit starts a new attempt, at most 10 per device per 15 minutes.
+commit starts a new attempt, at most 10 per device and 20 per account
+per 15 minutes.
 
 `keys` is `{"sig_alg", "sig_pub", "kem_id", "kem_pub"}`. Wrong states are
 `409 conflict`.
