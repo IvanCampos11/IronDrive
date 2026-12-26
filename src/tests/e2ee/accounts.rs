@@ -286,10 +286,11 @@ async fn password_change_is_a_compare_and_swap() {
     assert_eq!((s, code(&v)), (Status::Forbidden, "bad_passphrase"), "{v}");
     alice.kdf_salt = salt;
     alice.password = NEW_PASSWORD.into();
-    // Replaying the first with the right credential: the expected state is
-    // gone.
+    // A change prepared from the old state, with the right credential and a
+    // fresh salt: the state it expects is gone.
     let mut replay = first;
     replay["password"] = json!(alice.login_secret());
+    replay["kdf_salt"] = json!(b(&salt16()));
     let (s, v) = post(&client, &alice.token, "/api/v1/e2ee/password", replay).await;
     assert_eq!((s, code(&v)), (Status::Conflict, "conflict"), "{v}");
 
