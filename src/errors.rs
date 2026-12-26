@@ -261,7 +261,7 @@ impl AppError {
             AppError::PreconditionFailed(_) => "precondition_failed",
             AppError::CursorExpired => "cursor_expired",
             AppError::PayloadTooLarge(_) => "payload_too_large",
-            AppError::Coded { code, .. } => *code,
+            AppError::Coded { code, .. } => code,
             AppError::Internal(_) | AppError::Sqlx(_) | AppError::Io(_) => "internal",
         }
     }
