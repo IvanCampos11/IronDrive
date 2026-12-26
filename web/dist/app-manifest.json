@@ -4,12 +4,12 @@
   "crypto": "0.1.0",
   "files": {
     "app.css": "sha384-STXlnJzh07M0bpWoODmCYpoNMxevAQRXoAbzvnmGfTNANBjhdDoLhGIgQktgjo+g",
-    "app.js": "sha384-SP3qEy3SoxPXo5jWPp+VJeM35Vb2jZ+HNXMk4QZfipe2RZIx7mWzT1bmnD4VOklR",
+    "app.js": "sha384-6R5uvPU3DKILYOn4jT34Zebp4RU++BD2NzAtrAAP5etmIbc4RiZm9m7Z05pvJBIB",
     "argon2-worker.js": "sha384-i3F7SbzKrKeiRkgUX/8aOaBiGPNR+sXj20xieLqJu1ZYeDQYV0pV8QG3lR1YCMZ8",
     "crypto-worker.js": "sha384-hjGImykM1blcVwxMKF1ZuBCcCDLzV2mM3PCgukY/7pgg8usVCr2q0yPf/Egzy5QD",
     "crypto.wasm": "sha384-1HIq2IQ8zWOiKhrYVmK1tuBL7/TmC5aKApi+5H/4fp3/maW1vrEI1/ZkX4uteXme",
     "icon.svg": "sha384-NDOdl6PMXpLcFvDIcV+tq4NVFp6P8I7u2rw3yZfYvNHs7hqnoXppCWtT8+ylL0mu",
-    "index.html": "sha384-sm7u0f45xOz6ZCuZYCZgwCjlhqTB74Bh1xu+sFxw9+klPm3+5i9b7SjX00Dz8Q6g",
+    "index.html": "sha384-Eo8MbdITZIkK9UDQ3BUqIhfM8MaQHnrRMBCCVvBVs2e4awIBDmLqbuxGyotvQPYR",
     "strength.wasm": "sha384-GTk1ke42UMF6M0Ow1AMjYTnREI+TU7Mvg27I2bsAxC9LyGGuM3cpWFtP3rqoxBDY"
   }
 }

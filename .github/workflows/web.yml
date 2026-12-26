@@ -75,6 +75,14 @@ jobs:
         with:
           name: web-dist
           path: web/dist
+      # The WASM build too (wasm-bindgen and wasm-opt output): with it in web/build/wasm,
+      # `node build.mjs --no-wasm` rebuilds TypeScript changes without cargo.
+      - name: Keep the WASM build
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-wasm
+          path: web/build/wasm
       # Every file byte for byte. The brotli and gzip copies were checked by
       # decoding them before the build (their bytes depend on Node's zlib
       # and brotli), so here only their names have to match.
