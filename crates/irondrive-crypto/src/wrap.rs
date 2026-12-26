@@ -5,16 +5,29 @@
 //! the associated data is
 //! `kind ‖ child_id ‖ child_key_version ‖ parent_id ‖ parent_key_version`, so
 //! the server can't move a wrap to another node or key version.
+//!
+//! With the `verify` feature alone, only the kinds, contexts and lengths are
+//! here.
 
+#[cfg(feature = "client")]
 use aes_gcm::aead::consts::U12;
+#[cfg(feature = "client")]
 use aes_gcm::aead::{Aead, Payload};
+#[cfg(feature = "client")]
 use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
+#[cfg(feature = "client")]
 use zeroize::Zeroizing;
 
-use crate::encode::{labels, Id, ID_LEN};
+#[cfg(feature = "client")]
+use crate::encode::labels;
+use crate::encode::{Id, ID_LEN};
+#[cfg(feature = "client")]
 use crate::kdf::hkdf;
+#[cfg(feature = "client")]
 use crate::keys::{Key, KEY_LEN};
-use crate::{rng, Error, Result};
+#[cfg(feature = "client")]
+use crate::rng;
+use crate::{Error, Result};
 
 /// Length of a wrap.
 pub const WRAP_LEN: usize = 76;
@@ -48,6 +61,12 @@ pub enum WrapKind {
     /// The account root key under the password-slot key. Child: the user ID
     /// and the ARK version. Parent: the slot ID and the KDF version (§4.1).
     PasswordSlot = 6,
+    /// The account's Ed25519 seed under the ARK. Child: the user ID and the
+    /// bundle's key version. Parent: the user ID and the ARK version (§4.2).
+    AccountSigningSeed = 7,
+    /// The account's X-Wing seed under the ARK, with the same IDs as
+    /// [`WrapKind::AccountSigningSeed`] (§4.2).
+    AccountKemSeed = 8,
 }
 
 impl WrapKind {
@@ -60,6 +79,8 @@ impl WrapKind {
             4 => WrapKind::LinkKey,
             5 => WrapKind::SnapshotItem,
             6 => WrapKind::PasswordSlot,
+            7 => WrapKind::AccountSigningSeed,
+            8 => WrapKind::AccountKemSeed,
             _ => return Err(Error::UnsupportedFormat),
         })
     }
@@ -94,6 +115,7 @@ impl WrapContext {
 }
 
 /// Wrap `child` under `parent` with a random salt and nonce.
+#[cfg(feature = "client")]
 pub fn wrap(parent: &Key, child: &Key, ctx: &WrapContext) -> Result<[u8; WRAP_LEN]> {
     let salt = rng::array::<WRAP_SALT_LEN>()?;
     let nonce = rng::array::<NONCE_LEN>()?;
@@ -101,7 +123,7 @@ pub fn wrap(parent: &Key, child: &Key, ctx: &WrapContext) -> Result<[u8; WRAP_LE
 }
 
 /// [`wrap`] with a fixed salt and nonce, for test vectors.
-#[cfg(any(test, feature = "hazmat"))]
+#[cfg(all(feature = "client", any(test, feature = "hazmat")))]
 pub fn wrap_derand(
     parent: &Key,
     child: &Key,
@@ -112,6 +134,7 @@ pub fn wrap_derand(
     wrap_with(parent, child, ctx, salt, nonce)
 }
 
+#[cfg(feature = "client")]
 fn wrap_with(
     parent: &Key,
     child: &Key,
@@ -130,6 +153,7 @@ fn wrap_with(
 
 /// Open a wrap. A wrong parent key, a changed wrap or a different context
 /// all give [`Error::Decrypt`].
+#[cfg(feature = "client")]
 pub fn unwrap(parent: &Key, wrapped: &[u8], ctx: &WrapContext) -> Result<Key> {
     if wrapped.len() != WRAP_LEN {
         return Err(Error::Malformed);
@@ -141,11 +165,13 @@ pub fn unwrap(parent: &Key, wrapped: &[u8], ctx: &WrapContext) -> Result<Key> {
     Key::from_slice(&plain)
 }
 
+#[cfg(feature = "client")]
 fn wrap_key(parent: &Key, salt: &[u8; WRAP_SALT_LEN]) -> Key {
     hkdf(parent.as_bytes(), salt, &[labels::WRAP.as_bytes()])
 }
 
 /// AES-256-GCM encryption, returning `ciphertext ‖ tag`.
+#[cfg(feature = "client")]
 pub(crate) fn aes_gcm_encrypt(
     key: &Key,
     nonce: &[u8; NONCE_LEN],
@@ -167,6 +193,7 @@ pub(crate) fn aes_gcm_encrypt(
 
 /// AES-256-GCM decryption of `ciphertext ‖ tag`. The plaintext is wiped when
 /// dropped.
+#[cfg(feature = "client")]
 pub(crate) fn aes_gcm_decrypt(
     key: &Key,
     nonce: &[u8; NONCE_LEN],
@@ -190,10 +217,11 @@ pub(crate) fn aes_gcm_decrypt(
         .map_err(|_| Error::Decrypt)
 }
 
+#[cfg(feature = "client")]
 const _: () = assert!(WRAP_LEN == WRAP_SALT_LEN + NONCE_LEN + KEY_LEN + TAG_LEN);
 const _: () = assert!(WRAP_LEN == crate::format::chain::CHAIN_WRAP_LEN);
 
-#[cfg(test)]
+#[cfg(all(test, feature = "client"))]
 mod tests {
     use super::*;
 
@@ -255,10 +283,10 @@ mod tests {
         assert_eq!(&ad[17..21], &[0, 0, 0, 2]);
         assert_eq!(&ad[21..37], &[3; 16]);
         assert_eq!(&ad[37..41], &[0, 0, 0, 4]);
-        for k in 1..=6 {
+        for k in 1..=8 {
             assert_eq!(WrapKind::from_u8(k).unwrap() as u8, k);
         }
         assert_eq!(WrapKind::from_u8(0), Err(Error::UnsupportedFormat));
-        assert_eq!(WrapKind::from_u8(7), Err(Error::UnsupportedFormat));
+        assert_eq!(WrapKind::from_u8(9), Err(Error::UnsupportedFormat));
     }
 }

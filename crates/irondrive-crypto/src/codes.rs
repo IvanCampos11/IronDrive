@@ -172,7 +172,7 @@ fn qr(id: &Id, hash: &[u8]) -> [u8; QR_PAYLOAD_LEN] {
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "client"))]
 mod tests {
     use super::*;
     use crate::keys::Key;

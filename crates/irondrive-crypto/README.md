@@ -11,8 +11,9 @@ Nothing in the server uses it yet. E2EE ships in later slices (§19.1).
 
 | Feature | For | Contents |
 |---|---|---|
-| `verify` | The server | IDs, encoders, keyless parsing and checks |
+| `verify` | The server | IDs, encoders, keyless parsing and checks: `IDE1` headers, public keys, signature checks, slot shapes, pairing commitments |
 | `client` (default) | Browser and desktop | Everything else |
+| `strength` | Browser and desktop | The password strength rule (§11.3) with `zxcvbn` |
 | `hazmat` | Tests and vectors only | Variants with fixed salts, nonces, seeds and encapsulation randomness |
 
 `hazmat` must never be enabled in a client build. An optimised build (no
@@ -32,6 +33,8 @@ Normal builds take every random byte from the operating system
 | `sign` | §3.3 | Ed25519 with a `sig_alg` byte |
 | `records` | §4.2, §4.8, §7.6, §8.1, §11.2, §11.4, §16.1 | Seal `info` strings and signed records |
 | `slots` | §4.1 | Device, password, recovery, contact and organisation slots, slot rows |
+| `account` | §4.2 | Account key pairs, the public bundle, `enc_private` (wrap kinds 7 and 8) |
+| `strength` | §11.3 | The password rule: 10 characters and a `zxcvbn` score of 3 |
 | `recovery` | §11.1 | Recovery key v2: the #118 paper format, X-Wing and Ed25519 keys derived from it |
 | `codes` | §9, §11.2 | Safety codes, escrow codes, pairing commitment, digits and QR payloads |
 | `names` | §6.1, §6.2 | Encrypted names with padding, name MACs |

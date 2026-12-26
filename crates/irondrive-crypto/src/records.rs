@@ -33,6 +33,15 @@ pub struct PublicKeys {
 }
 
 impl PublicKeys {
+    /// Public keys from their algorithm IDs and bytes, as stored. Unknown
+    /// algorithms, wrong lengths and unusable keys are refused.
+    pub fn from_parts(sig_alg: u8, sig_pub: &[u8], kem_id: u16, kem_pub: &[u8]) -> Result<Self> {
+        Ok(PublicKeys {
+            sig: VerifyingKey::from_bytes(sig_alg, sig_pub)?,
+            kem: KemPublicKey::from_bytes(kem_id, kem_pub)?,
+        })
+    }
+
     /// Append `sig_alg ‖ sig_pub ‖ kem_id ‖ kem_pub` to an encoder.
     pub fn encode_into(&self, enc: Encoder) -> Encoder {
         enc.u8(self.sig.sig_alg())
@@ -159,6 +168,25 @@ impl PublicBundle {
             .u32(self.key_version);
         self.keys.encode_into(enc).u64(self.created_at).finish()
     }
+
+    /// Check the bundle's signature by its own signing key.
+    pub fn verify(&self, signature: &[u8]) -> Result<()> {
+        self.keys.sig.verify(&self.encode(), signature)
+    }
+}
+
+/// Check a continuity signature (§4.2): the previous bundle's signing key
+/// signed [`key_continuity`] for the new bundle.
+pub fn verify_key_continuity(
+    previous: &VerifyingKey,
+    old_key_version: u32,
+    new_bundle: &PublicBundle,
+    signature: &[u8],
+) -> Result<()> {
+    previous.verify(
+        &key_continuity(&new_bundle.user_id, old_key_version, new_bundle)?,
+        signature,
+    )
 }
 
 /// What the previous signing key signs when an account gets a new bundle
@@ -204,6 +232,11 @@ impl DeviceCertificate {
             .var(self.name.as_bytes())?
             .u64(self.created_at)
             .finish())
+    }
+
+    /// Check the certificate's signature by the account key.
+    pub fn verify(&self, account: &VerifyingKey, signature: &[u8]) -> Result<()> {
+        account.verify(&self.encode()?, signature)
     }
 }
 
@@ -369,9 +402,15 @@ impl RecoveryChallenge {
             .fixed(&self.challenge)
             .finish()
     }
+
+    /// Check the recovery key's signature over this record. The server runs
+    /// this against the stored `signing_public_key`.
+    pub fn verify(&self, signing_public_key: &VerifyingKey, signature: &[u8]) -> Result<()> {
+        signing_public_key.verify(&self.encode(), signature)
+    }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "client"))]
 pub(crate) mod tests {
     use super::*;
     use crate::keys::Key;

@@ -130,6 +130,8 @@ def wraps_file():
         ("link key", 4, I["link"], 0, I["link"], 0),
         ("snapshot item", 5, I["version"], 0, I["link"], 1),
         ("password slot", 6, I["alice"], 1, I["slot"], 1),
+        ("account signing seed", 7, I["alice"], 1, I["alice"], 1),
+        ("account kem seed", 8, I["alice"], 1, I["alice"], 1),
     ]:
         parent_key, child_key = det("wrap/parent/" + name), det("wrap/child/" + name)
         salt, nonce = det("wrap/salt/" + name, 16), det("wrap/nonce/" + name, 12)

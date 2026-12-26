@@ -14,27 +14,34 @@ publish = false
 
 [features]
 default = ["client"]
-# Keyless parsing and checks. This is all the server needs.
-verify = ["dep:sha2"]
+# Keyless parsing and checks: `IDE1` headers and layouts, record encoders,
+# public keys, signature checks, slot shapes and pairing commitments. This is
+# all the server needs.
+verify = [
+    "dep:ed25519-dalek",
+    "dep:hpke",
+    "dep:ml-kem",
+    "dep:sha2",
+    "dep:subtle",
+    "dep:x-wing",
+]
 # Everything a client needs: keys, wraps, seals, slots, names, metadata.
 client = [
     "verify",
     "dep:aes-gcm",
     "dep:argon2",
-    "dep:ed25519-dalek",
     "dep:getrandom",
     "dep:hkdf",
     "dep:hmac",
-    "dep:hpke",
-    "dep:ml-kem",
     "dep:rand_core",
     "dep:serde",
     "dep:serde_json",
-    "dep:subtle",
     "dep:unicode-normalization",
-    "dep:x-wing",
     "dep:zeroize",
 ]
+# The password strength rule (§11.3), with zxcvbn. Separate from `client` so
+# the WASM build only pays for the dictionaries once the browser app uses it.
+strength = ["client", "dep:zxcvbn"]
 # Functions that take fixed salts, nonces, seeds and encapsulation randomness,
 # and the `conformance` module that runs the test vectors (ChaCha20-Poly1305 is
 # only for the upstream HPKE-PQ vectors). Only for tests and vectors. Never
@@ -62,6 +69,9 @@ sha2 = { version = "=0.11.3", default-features = false, optional = true }
 subtle = { version = "=2.6.1", default-features = false, optional = true }
 unicode-normalization = { version = "=0.1.25", default-features = false, optional = true }
 zeroize = { version = "=1.9.2", default-features = false, features = ["alloc"], optional = true }
+# Pinned like the rest, so the browser and the desktop app score passwords the
+# same way.
+zxcvbn = { version = "=3.1.2", default-features = false, optional = true }
 
 [dev-dependencies]
 # A second, independent HPKE and X-Wing implementation (libcrux) that has to

@@ -84,6 +84,34 @@
    "nonce": "b8c9471409a92711cba8be81",
    "associated_data": "065bd548e8e1fac4a8fe6050d88c83626300000001e91bf33d645b367d0b6926ac3f30509600000001",
    "wrap": "1c20e6762bec9cb7284ea99fa96ee0e3b8c9471409a92711cba8be81946a98eb9d25acaa82a02d54fe12b64edc1085fe1a8a0162849ee7a44b170f336a4a5288b5cd736d8828805599f272d4"
+  },
+  {
+   "name": "account signing seed",
+   "parent_key": "fc0c72e83b21996229c924972ffaf6239685e1c4fb177f2a3c7b8351d0c486dc",
+   "child_key": "e78ca0c47cca212f5c4b8b14dacbeceba9896f98df9c3fd4a0e61906f32cdcde",
+   "kind": 7,
+   "child_id": "5bd548e8e1fac4a8fe6050d88c836263",
+   "child_key_version": 1,
+   "parent_id": "5bd548e8e1fac4a8fe6050d88c836263",
+   "parent_key_version": 1,
+   "salt": "12fc18c9b3b3f8e16c08ce1003797628",
+   "nonce": "cf37cfb3e4135e7677f8a79e",
+   "associated_data": "075bd548e8e1fac4a8fe6050d88c836263000000015bd548e8e1fac4a8fe6050d88c83626300000001",
+   "wrap": "12fc18c9b3b3f8e16c08ce1003797628cf37cfb3e4135e7677f8a79eb6cabcf9308af5e4b34a772dfce1370e02066c7b3147cc26d1edbf1172a96a2b1b4d89cb4f8c376dbc035f4c0616baf2"
+  },
+  {
+   "name": "account kem seed",
+   "parent_key": "3a7450d60c9a9f78fe315e6a57709234c116e2ce2dd472efd212a22f18097c86",
+   "child_key": "aa1c7d1ffa13b457f1f40ff8d3d78a95cb5069568e04d2cc4efcd3d0afdc0031",
+   "kind": 8,
+   "child_id": "5bd548e8e1fac4a8fe6050d88c836263",
+   "child_key_version": 1,
+   "parent_id": "5bd548e8e1fac4a8fe6050d88c836263",
+   "parent_key_version": 1,
+   "salt": "1a0d1e232f721bbf377cae45ed8ac88a",
+   "nonce": "65d88c065ffdf2e690477656",
+   "associated_data": "085bd548e8e1fac4a8fe6050d88c836263000000015bd548e8e1fac4a8fe6050d88c83626300000001",
+   "wrap": "1a0d1e232f721bbf377cae45ed8ac88a65d88c065ffdf2e690477656cc66deea707497e43452b94c5ae1dca34b35659e67518b7bed8de823c9c88827eca01baa7e58545700b42c639a471930"
   }
  ]
 }

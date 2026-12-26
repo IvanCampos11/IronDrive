@@ -13,23 +13,37 @@
 //! HPKE's `DeriveKeyPair`). Decapsulation is the plain X-Wing one, which
 //! accepts an all-zero X25519 result, so the bytes match the specification
 //! and other implementations.
+//!
+//! With the `verify` feature alone, only the public parts are here: public
+//! keys, [`SealParts`] and seal signature checks.
 
 use alloc::vec::Vec;
 
+#[cfg(feature = "client")]
 use hpke::aead::AesGcm256;
+#[cfg(feature = "client")]
 use hpke::kdf::HkdfSha256;
 use hpke::kem::XWing;
-use hpke::{Deserializable, Kem as _, OpModeR, OpModeS, Serializable};
+use hpke::{Deserializable, Serializable};
+#[cfg(feature = "client")]
+use hpke::{Kem as _, OpModeR, OpModeS};
+#[cfg(feature = "client")]
 use zeroize::Zeroizing;
 
 use crate::encode::{labels, Encoder};
+#[cfg(feature = "client")]
 use crate::keys::Key;
+#[cfg(feature = "client")]
 use crate::rng::{self, FixedRng};
-use crate::sign::{SigningKey, VerifyingKey, SIGNATURE_LEN};
+use crate::sign::VerifyingKey;
+#[cfg(feature = "client")]
+use crate::sign::{SigningKey, SIGNATURE_LEN};
 use crate::{Error, Result};
 
+#[cfg(feature = "client")]
 type XWingPrivateKey = <XWing as hpke::Kem>::PrivateKey;
 type XWingPublicKey = <XWing as hpke::Kem>::PublicKey;
+#[cfg(feature = "client")]
 type XWingEncappedKey = <XWing as hpke::Kem>::EncappedKey;
 
 /// Leading byte of a seal.
@@ -56,12 +70,14 @@ pub const KEY_SEAL_LEN: usize = SEAL_OVERHEAD + 32;
 pub const MAX_INFO_LEN: usize = 1024;
 
 /// An X-Wing private key, kept as its 32-byte seed. Wiped when dropped.
+#[cfg(feature = "client")]
 pub struct KemSecretKey {
     seed: Key,
     sk: XWingPrivateKey,
     public: KemPublicKey,
 }
 
+#[cfg(feature = "client")]
 impl KemSecretKey {
     /// The key pair for a seed.
     pub fn from_seed(seed: Key) -> Result<Self> {
@@ -155,6 +171,7 @@ impl<'a> SealParts<'a> {
 }
 
 /// Seal `plaintext` to `recipient`, bound to `info` (§4.8).
+#[cfg(feature = "client")]
 pub fn seal(recipient: &KemPublicKey, info: &[u8], plaintext: &[u8]) -> Result<Vec<u8>> {
     let mut randomness = Zeroizing::new([0u8; ENCAP_RANDOMNESS_LEN]);
     rng::fill(randomness.as_mut())?;
@@ -162,7 +179,7 @@ pub fn seal(recipient: &KemPublicKey, info: &[u8], plaintext: &[u8]) -> Result<V
 }
 
 /// [`seal`] with fixed encapsulation randomness, for test vectors.
-#[cfg(any(test, feature = "hazmat"))]
+#[cfg(all(feature = "client", any(test, feature = "hazmat")))]
 pub fn seal_derand(
     recipient: &KemPublicKey,
     info: &[u8],
@@ -172,6 +189,7 @@ pub fn seal_derand(
     seal_with(recipient, info, plaintext, randomness)
 }
 
+#[cfg(feature = "client")]
 fn seal_with(
     recipient: &KemPublicKey,
     info: &[u8],
@@ -204,6 +222,7 @@ fn seal_with(
 
 /// Open a seal. A wrong key, a changed seal or a different `info` (another
 /// recipient, slot or epoch) all give [`Error::Decrypt`].
+#[cfg(feature = "client")]
 pub fn open(recipient: &KemSecretKey, info: &[u8], seal: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
     if info.len() > MAX_INFO_LEN {
         return Err(Error::Malformed);
@@ -224,7 +243,7 @@ pub fn open(recipient: &KemSecretKey, info: &[u8], seal: &[u8]) -> Result<Zeroiz
 
 /// Plain X-Wing encapsulation with fixed randomness, for the upstream X-Wing
 /// vectors. Returns the shared secret and the 1120-byte encapsulation.
-#[cfg(any(test, feature = "hazmat"))]
+#[cfg(all(feature = "client", any(test, feature = "hazmat")))]
 pub fn xwing_encapsulate_derand(
     recipient: &KemPublicKey,
     randomness: &[u8; ENCAP_RANDOMNESS_LEN],
@@ -239,7 +258,7 @@ pub fn xwing_encapsulate_derand(
 }
 
 /// Plain X-Wing decapsulation, for the upstream X-Wing vectors.
-#[cfg(any(test, feature = "hazmat"))]
+#[cfg(all(feature = "client", any(test, feature = "hazmat")))]
 pub fn xwing_decapsulate(recipient: &KemSecretKey, enc: &[u8]) -> Result<[u8; 32]> {
     let enc = XWingEncappedKey::from_bytes(enc).map_err(|_| Error::Malformed)?;
     let ss = XWing::decap(&recipient.sk, None, &enc).map_err(|_| Error::Decrypt)?;
@@ -249,12 +268,13 @@ pub fn xwing_decapsulate(recipient: &KemSecretKey, enc: &[u8]) -> Result<[u8; 32
 }
 
 /// Seal a 32-byte key. The result is [`KEY_SEAL_LEN`] (1175) bytes.
+#[cfg(feature = "client")]
 pub fn seal_key(recipient: &KemPublicKey, info: &[u8], key: &Key) -> Result<Vec<u8>> {
     seal(recipient, info, key.as_bytes())
 }
 
 /// [`seal_key`] with fixed encapsulation randomness, for test vectors.
-#[cfg(any(test, feature = "hazmat"))]
+#[cfg(all(feature = "client", any(test, feature = "hazmat")))]
 pub fn seal_key_derand(
     recipient: &KemPublicKey,
     info: &[u8],
@@ -265,6 +285,7 @@ pub fn seal_key_derand(
 }
 
 /// Open a seal of a 32-byte key.
+#[cfg(feature = "client")]
 pub fn open_key(recipient: &KemSecretKey, info: &[u8], seal: &[u8]) -> Result<Key> {
     if seal.len() != KEY_SEAL_LEN {
         // Check the format first, so unknown versions and KEMs say so.
@@ -285,6 +306,7 @@ pub fn seal_signature_message(info: &[u8], seal: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// Sign a seal (envelopes, group keys, link seals).
+#[cfg(feature = "client")]
 pub fn sign_seal(signer: &SigningKey, info: &[u8], seal: &[u8]) -> Result<[u8; SIGNATURE_LEN]> {
     Ok(signer.sign(&seal_signature_message(info, seal)?))
 }
@@ -300,7 +322,7 @@ pub fn verify_seal(
     sealer.verify(&seal_signature_message(info, seal)?, signature)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "client"))]
 mod tests {
     use super::*;
 
