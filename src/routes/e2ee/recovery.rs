@@ -1,5 +1,7 @@
-//! Signing in with a recovery key v2, signed out (e2ee.md §11.1). Rate
-//! limited per client address together with the #118 recovery.
+//! Signing in with a recovery key v2, signed out (e2ee.md §11.1). `start`
+//! and `open` are rate limited per client address together with the #118
+//! recovery; `finish` has its own budget, so a finished recovery costs two
+//! of the shared attempts.
 
 use rocket::serde::json::Json;
 use rocket::{Route, State};
@@ -74,8 +76,15 @@ pub async fn finish(
     _on: E2eeOn,
     pool: &State<DbPool>,
     unlock_state: &State<UnlockState>,
+    rate_limiter: &State<RateLimiter>,
+    client_ip: ClientIp,
     body: Json<FinishRequest>,
 ) -> Result<Json<Recovered>, AppError> {
+    limited(
+        rate_limiter,
+        format!("recover-finish:{}", client_ip.0),
+        RECOVER_ATTEMPTS,
+    )?;
     let done = recovery::finish(pool.inner(), &body).await?;
     key_service::lock_user(pool.inner(), unlock_state.inner(), &done.user_id).await?;
     Ok(Json(Recovered {

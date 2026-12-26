@@ -215,6 +215,10 @@ fn made_up_uuid(config: &AppConfig, what: &str, username: &str) -> String {
         .to_string()
 }
 
+/// Step 1. Every name costs the same: the made-up values are worked out
+/// each time, and every answer stores a challenge (a name without a
+/// recovery key gets one with no user, which never verifies), so neither
+/// the answer nor its timing tells which names have a recovery key.
 pub async fn start(
     pool: &DbPool,
     config: &AppConfig,
@@ -222,6 +226,13 @@ pub async fn start(
 ) -> Result<Challenge, AppError> {
     let challenge: [u8; 32] = crate::utils::rng::random_array();
     let id = Uuid::new_v4().to_string();
+    let made_up = Challenge {
+        challenge_id: id.clone(),
+        challenge: challenge.to_vec(),
+        user_id: made_up_uuid(config, "user", username),
+        recovery_id: made_up_uuid(config, "recovery", username),
+        salt: made_up(config, "salt", username).to_vec(),
+    };
     let row: Option<(String, String, Vec<u8>, i64)> = sqlx::query_as(
         "SELECT u.id, s.recipient_id, r.salt, a.ark_version
          FROM users u
@@ -234,14 +245,18 @@ pub async fn start(
     .bind(username.trim())
     .fetch_optional(pool)
     .await?;
-    let Some((user_id, recovery_id, salt, ark_version)) = row else {
-        return Ok(Challenge {
-            challenge_id: id,
-            challenge: challenge.to_vec(),
-            user_id: made_up_uuid(config, "user", username),
-            recovery_id: made_up_uuid(config, "recovery", username),
-            salt: made_up(config, "salt", username).to_vec(),
-        });
+    let (owner, ark_version, answer) = match row {
+        Some((user_id, recovery_id, salt, ark_version)) => (
+            Some(user_id.clone()),
+            ark_version,
+            Challenge {
+                user_id,
+                recovery_id,
+                salt,
+                ..made_up
+            },
+        ),
+        None => (None, 0, made_up),
     };
     let expires = (Utc::now() + Duration::minutes(CHALLENGE_MINUTES))
         .format("%Y-%m-%dT%H:%M:%SZ")
@@ -259,21 +274,15 @@ pub async fn start(
          VALUES (?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
-    .bind(&user_id)
-    .bind(&recovery_id)
+    .bind(&owner)
+    .bind(&answer.recovery_id)
     .bind(ark_version)
     .bind(&challenge[..])
     .bind(&expires)
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Challenge {
-        challenge_id: id,
-        challenge: challenge.to_vec(),
-        user_id,
-        recovery_id,
-        salt,
-    })
+    Ok(answer)
 }
 
 #[derive(sqlx::FromRow)]
@@ -281,20 +290,43 @@ struct ChallengeRow {
     user_id: String,
     recovery_id: String,
     ark_version: i64,
-    challenge: Vec<u8>,
 }
 
-async fn live_challenge(pool: &DbPool, id: &str, verified: bool) -> Result<ChallengeRow, AppError> {
+/// A verified challenge of a real account (step 3).
+async fn verified_challenge(pool: &DbPool, id: &str) -> Result<ChallengeRow, AppError> {
     sqlx::query_as::<_, ChallengeRow>(sqlx::AssertSqlSafe(format!(
-        "SELECT user_id, recovery_id, ark_version, challenge FROM e2ee_recovery_challenges
-         WHERE id = ? AND expires_at > {} AND verified_at IS {}",
+        "SELECT user_id, recovery_id, ark_version FROM e2ee_recovery_challenges
+         WHERE id = ? AND user_id IS NOT NULL AND expires_at > {} AND verified_at IS NOT NULL",
         super::NOW,
-        if verified { "NOT NULL" } else { "NULL" }
     )))
     .bind(id)
     .fetch_optional(pool)
     .await?
     .ok_or(AppError::BadPassphrase)
+}
+
+/// A challenge waiting for its signature, with the key to check it against
+/// (none for a name without a recovery key).
+#[derive(sqlx::FromRow)]
+struct OpenRow {
+    user_id: Option<String>,
+    recovery_id: String,
+    ark_version: i64,
+    challenge: Vec<u8>,
+    signing_public_key: Option<Vec<u8>>,
+}
+
+/// What a challenge without a recovery key is checked against, so that
+/// answer takes as long as a wrong signature on a real one: the Ed25519 base
+/// point, a valid key nobody signs challenges with.
+const STAND_IN_KEY: [u8; 32] = [
+    0x58, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
+    0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66,
+];
+
+fn stand_in_key() -> Result<VerifyingKey, AppError> {
+    VerifyingKey::from_bytes(SIG_ALG_ED25519, &STAND_IN_KEY)
+        .map_err(|_| AppError::Internal("Stand-in recovery key doesn't parse".into()))
 }
 
 /// Step 2: what the recovery key opens.
@@ -315,31 +347,55 @@ pub struct Opened {
 /// Check the recovery key's signature over the challenge. Anything wrong,
 /// including a challenge that doesn't exist, is `bad_passphrase`.
 pub async fn open(pool: &DbPool, challenge_id: &str, signature: &[u8]) -> Result<Opened, AppError> {
-    let ch = live_challenge(pool, challenge_id, false).await?;
-    let (signing_public_key,): (Option<Vec<u8>>,) = sqlx::query_as(
-        "SELECT signing_public_key FROM recovery_keys
-         WHERE owner_type = 'e2ee_account' AND owner_id = ? AND version = 2",
-    )
-    .bind(&ch.user_id)
+    let row = sqlx::query_as::<_, OpenRow>(sqlx::AssertSqlSafe(format!(
+        "SELECT c.user_id, c.recovery_id, c.ark_version, c.challenge, r.signing_public_key
+         FROM e2ee_recovery_challenges c
+         LEFT JOIN recovery_keys r ON r.owner_type = 'e2ee_account' AND r.owner_id = c.user_id
+              AND r.version = 2
+         WHERE c.id = ? AND c.expires_at > {} AND c.verified_at IS NULL",
+        super::NOW,
+    )))
+    .bind(challenge_id)
     .fetch_optional(pool)
     .await?
     .ok_or(AppError::BadPassphrase)?;
-    let key = signing_public_key
-        .and_then(|k| VerifyingKey::from_bytes(SIG_ALG_ED25519, &k).ok())
-        .ok_or(AppError::BadPassphrase)?;
+    let key = row
+        .signing_public_key
+        .as_deref()
+        .and_then(|k| VerifyingKey::from_bytes(SIG_ALG_ED25519, k).ok());
     let record = RecoveryChallenge {
-        user_id: stored_id(&ch.user_id)?,
-        recovery_id: stored_id(&ch.recovery_id)?,
-        challenge: ch
+        user_id: match &row.user_id {
+            Some(id) => stored_id(id)?,
+            None => Id::NIL,
+        },
+        recovery_id: stored_id(&row.recovery_id)?,
+        challenge: row
             .challenge
             .as_slice()
             .try_into()
             .map_err(|_| AppError::BadPassphrase)?,
     };
-    if record.verify(&key, signature).is_err() {
-        tracing::info!(user_id = %ch.user_id, "Recovery key signature didn't verify");
+    let verified = match &key {
+        Some(k) => record.verify(k, signature).is_ok(),
+        None => {
+            // No recovery key behind it: check anyway, so this answer
+            // takes as long as a wrong signature.
+            let _ = std::hint::black_box(record.verify(&stand_in_key()?, signature));
+            false
+        }
+    };
+    let Some(user_id) = row.user_id else {
+        return Err(AppError::BadPassphrase);
+    };
+    if !verified {
+        tracing::info!(user_id = %user_id, "Recovery key signature didn't verify");
         return Err(AppError::BadPassphrase);
     }
+    let ch = ChallengeRow {
+        user_id,
+        recovery_id: row.recovery_id,
+        ark_version: row.ark_version,
+    };
 
     let account = super::account::find(pool, &ch.user_id)
         .await?
@@ -417,7 +473,7 @@ pub struct Finished {
 }
 
 pub async fn finish(pool: &DbPool, req: &FinishRequest) -> Result<Finished, AppError> {
-    let ch = live_challenge(pool, &req.challenge_id, true).await?;
+    let ch = verified_challenge(pool, &req.challenge_id).await?;
     let account = super::account::find(pool, &ch.user_id)
         .await?
         .ok_or(AppError::BadPassphrase)?;
@@ -425,17 +481,18 @@ pub async fn finish(pool: &DbPool, req: &FinishRequest) -> Result<Finished, AppE
         return Err(super::changed_meanwhile());
     }
     let new_salt = super::password::check_salt(&req.kdf_salt)?;
+    let user_id = ch.user_id.clone();
+    // The cheap checks first: hashing the new verifier is the slow part.
+    let slot = match &req.password_slot {
+        Some(s) => Some(super::password::check_password_slot(pool, &account, s).await?),
+        None => None,
+    };
     let new_hash = super::password::new_login_hash(
         &account,
         req.auth_key.as_deref(),
         req.new_login_password.as_deref(),
     )
     .await?;
-    let user_id = ch.user_id.clone();
-    let slot = match &req.password_slot {
-        Some(s) => Some(super::password::check_password_slot(pool, &account, s).await?),
-        None => None,
-    };
 
     let mut tx = pool.begin().await?;
     let used = sqlx::query(
@@ -445,6 +502,20 @@ pub async fn finish(pool: &DbPool, req: &FinishRequest) -> Result<Finished, AppE
     .execute(&mut *tx)
     .await?;
     if used.rows_affected() != 1 {
+        return Err(AppError::BadPassphrase);
+    }
+    // The recovery key that signed the challenge must still be the
+    // account's: replacing or removing it after `open` ends this recovery.
+    let still_there: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM e2ee_slots
+         WHERE user_id = ? AND kind = 3 AND ark_version = ? AND recipient_id = ?",
+    )
+    .bind(&user_id)
+    .bind(ch.ark_version)
+    .bind(&ch.recovery_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if still_there.is_none() {
         return Err(AppError::BadPassphrase);
     }
     let done = sqlx::query(sqlx::AssertSqlSafe(format!(

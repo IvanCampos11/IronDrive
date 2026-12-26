@@ -514,16 +514,18 @@ the account's public bundles (no `enc_private`). `404` without E2EE.
 
 ### Signing in with a recovery key
 
-Signed out, rate limited per address together with
-[`POST /api/v1/auth/recover`](#post-apiv1authrecover). Anything wrong,
-including an unknown challenge, is `403 bad_passphrase`.
+Signed out. `start` and `open` are rate limited per address together with
+[`POST /api/v1/auth/recover`](#post-apiv1authrecover); `finish` has its own
+budget per address. Anything wrong, including an unknown challenge, is
+`403 bad_passphrase`.
 
 ### `POST /api/v1/e2ee/recover/start`
 
 Body: `{"username"}`. `200`: `{"challenge_id", "challenge", "user_id",
 "recovery_id", "salt"}`. The client derives the recovery key's keys from
 `user_id` and `salt`. Unknown names and accounts without a recovery key get
-made-up values in the same shape. A challenge lasts 10 minutes.
+made-up values in the same shape, and their challenge is stored too, so the
+answer takes as long; it never opens. A challenge lasts 10 minutes.
 
 ### `POST /api/v1/e2ee/recover/open`
 
@@ -542,7 +544,9 @@ new login password if that's forgotten too. In one transaction the old
 password slot goes, the new one and the new verifier are stored, every
 session and device is signed out, and a security notice is recorded (as for
 [`POST /api/v1/auth/recover`](#post-apiv1authrecover)). The challenge is used
-up. `200`: `{"message", "signed_out": {"sessions", "devices"}}`.
+up. If the recovery key that signed it was replaced or removed since `open`,
+it's `403 bad_passphrase` and nothing changes. `200`: `{"message",
+"signed_out": {"sessions", "devices"}}`.
 
 ## Personal library
 

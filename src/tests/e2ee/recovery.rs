@@ -319,3 +319,100 @@ async fn replacing_the_recovery_key_is_a_compare_and_swap() {
     let new = alice.recovery.take().unwrap();
     assert_eq!(open(&client, &alice, &new.key).await.0, Status::Ok);
 }
+
+async fn challenges(client: &Client) -> i64 {
+    let pool = client.rocket().state::<crate::db::DbPool>().unwrap();
+    sqlx::query_scalar("SELECT COUNT(*) FROM e2ee_recovery_challenges")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn every_name_costs_a_stored_challenge() {
+    let tmp = tempfile::tempdir().unwrap();
+    let client = server(&tmp, true).await;
+    let (alice, _) = e2ee_user(&client, "alice").await;
+
+    // A name without a recovery key writes a challenge like a real one does,
+    // so the answer takes as long.
+    let before = challenges(&client).await;
+    let unknown = start(&client, "nobody-here").await;
+    assert_eq!(challenges(&client).await, before + 1);
+    start(&client, &alice.username).await;
+    assert_eq!(challenges(&client).await, before + 2);
+
+    // That challenge never opens or finishes anything.
+    let (s, v) = anon(
+        &client,
+        "/api/v1/e2ee/recover/open",
+        json!({ "challenge_id": unknown["challenge_id"], "signature": b(&[1; 65]) }),
+    )
+    .await;
+    assert_eq!((s, code(&v)), (Status::Forbidden, "bad_passphrase"));
+    let pk = derive(NEW_PASSWORD, &salt16());
+    let (s, _) = anon(
+        &client,
+        "/api/v1/e2ee/recover/finish",
+        json!({ "challenge_id": unknown["challenge_id"], "kdf_salt": b(&salt16()), "auth_key": auth_text(&pk) }),
+    )
+    .await;
+    assert_eq!(s, Status::Forbidden);
+}
+
+#[tokio::test]
+async fn a_replaced_recovery_key_cant_finish() {
+    let tmp = tempfile::tempdir().unwrap();
+    let client = server(&tmp, true).await;
+    let (mut alice, _) = e2ee_user(&client, "alice").await;
+    let old = alice.recovery.take().unwrap();
+
+    // Opened with the old key...
+    let (s, v) = open(&client, &alice, &old.key).await;
+    assert_eq!(s, Status::Ok, "{v}");
+    let challenge_id = v["challenge"]["challenge_id"].clone();
+
+    // ...which the account then replaces.
+    let body = json!({
+        "password": alice.login_secret(),
+        "recovery_key": alice.new_recovery_key(),
+        "replaces": old.slot_id.to_hyphenated(),
+    });
+    let (s, state) = post(&client, &alice.token, "/api/v1/e2ee/slots", body).await;
+    assert_eq!(s, Status::Ok, "{state}");
+
+    let salt = salt16();
+    let pk = derive(NEW_PASSWORD, &salt);
+    let finish = json!({
+        "challenge_id": challenge_id,
+        "kdf_salt": b(&salt),
+        "auth_key": auth_text(&pk),
+        "password_slot": alice.password_slot(&pk.slot_key),
+    });
+    let (s, v) = anon(&client, "/api/v1/e2ee/recover/finish", finish).await;
+    assert_eq!((s, code(&v)), (Status::Forbidden, "bad_passphrase"), "{v}");
+    // Nothing changed: still signed in, the old password still works.
+    assert_eq!(
+        get(&client, &alice.token, "/api/v1/e2ee/account").await.0,
+        Status::Ok
+    );
+    assert_eq!(alice.login(&client, PASSWORD).await.0, 200);
+}
+
+#[tokio::test]
+async fn finishing_is_rate_limited() {
+    let tmp = tempfile::tempdir().unwrap();
+    let client = server(&tmp, true).await;
+    let body = json!({
+        "challenge_id": uuid::Uuid::new_v4().to_string(),
+        "kdf_salt": b(&salt16()),
+    });
+    for _ in 0..10 {
+        let (s, _) = anon(&client, "/api/v1/e2ee/recover/finish", body.clone()).await;
+        assert_eq!(s, Status::Forbidden);
+    }
+    let (s, v) = anon(&client, "/api/v1/e2ee/recover/finish", body).await;
+    assert_eq!((s, code(&v)), (Status::TooManyRequests, "rate_limited"));
+    // Its own budget: starting a recovery still works.
+    start(&client, "someone").await;
+}

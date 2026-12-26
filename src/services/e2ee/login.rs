@@ -61,12 +61,14 @@ pub fn fake_salt(config: &AppConfig, username: &str) -> Vec<u8> {
     mac.finalize().into_bytes()[..16].to_vec()
 }
 
-/// KDF version and salt for `username`, real or made up.
+/// KDF version and salt for `username`, real or made up. The made-up salt
+/// is worked out for every name, so both answers take as long.
 pub async fn prelogin(
     pool: &DbPool,
     config: &AppConfig,
     username: &str,
 ) -> Result<Prelogin, AppError> {
+    let made_up = fake_salt(config, username);
     let row: Option<(i64, Vec<u8>)> = sqlx::query_as(
         "SELECT a.kdf_version, a.kdf_salt FROM e2ee_accounts a JOIN users u ON u.id = a.user_id
          WHERE u.username = ? AND a.login = 'client' AND u.is_active = 1",
@@ -81,7 +83,7 @@ pub async fn prelogin(
         },
         None => Prelogin {
             kdf_version: KDF_V1,
-            salt: fake_salt(config, username),
+            salt: made_up,
         },
     })
 }

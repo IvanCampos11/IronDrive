@@ -82,9 +82,11 @@ END;
 -- Challenges for signing in with a recovery key, used once and only for a
 -- few minutes. verified_at is set once the recovery key's signature checked
 -- out; only then is the recovery slot handed out and recovery finished.
+-- Names without a recovery key get a row too, with user_id NULL, so both
+-- answers cost the same write; such a row never verifies.
 CREATE TABLE e2ee_recovery_challenges (
     id          TEXT PRIMARY KEY,
-    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_id     TEXT REFERENCES users(id) ON DELETE CASCADE,
     recovery_id TEXT NOT NULL,
     ark_version INTEGER NOT NULL,
     challenge   BLOB NOT NULL,
