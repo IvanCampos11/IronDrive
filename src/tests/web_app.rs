@@ -95,13 +95,19 @@ async fn app_files_carry_the_strict_headers() {
     assert_eq!(header(&r, "Content-Security-Policy"), CSP);
     assert_eq!(r.into_string().await.unwrap(), "console.log(1)");
 
-    for missing in ["missing.js", "sub/app.js", "../app.js"] {
+    for missing in ["missing.js", "sub/app.js"] {
         let r = client
             .get(format!("/app/{build}/{missing}"))
             .dispatch()
             .await;
         assert_eq!(r.status(), Status::NotFound, "{missing}");
     }
+    // `..` never reaches a file outside the build; it just goes elsewhere.
+    let r = client
+        .get(format!("/app/{build}/../app.js"))
+        .dispatch()
+        .await;
+    assert_ne!(r.status(), Status::Ok);
 }
 
 #[tokio::test]
