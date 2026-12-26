@@ -3,6 +3,8 @@ import { current, SLOT_PASSWORD, type AccountState } from "../lib/api";
 import { button, h, link, replace, status } from "../lib/dom";
 import { go } from "../lib/router";
 import { account, isUnlocked, lock, rememberedDevice, signOut, unlockWithPassword } from "../lib/session";
+import { resumeApproval } from "./approve";
+import { devicesSection } from "./devices";
 import { message } from "./signin";
 
 function row(label: string, value: Node | string, testId?: string): HTMLElement {
@@ -24,11 +26,15 @@ export async function homePage(params: URLSearchParams): Promise<Node> {
     go(current() ? "locked" : "");
     return h("p", { class: "loading" }, "…");
   }
+  if (resumeApproval()) return h("p", { class: "loading" }, "…");
   const s = current();
   const state = await account();
   const device = rememberedDevice();
   const msg = status();
   if (params.get("welcome")) msg.show("End-to-end encryption is on for your account.", "ok");
+  if (params.get("paired")) msg.show("This browser was approved and can open your files.", "ok");
+  if (params.get("recovered")) msg.show("Your password was changed and every other device was signed out. Check the devices below.", "ok");
+  const banner = h("div");
 
   const lockBtn = button("Lock", async () => {
     await lock();
@@ -66,9 +72,9 @@ export async function homePage(params: URLSearchParams): Promise<Node> {
     state.recovery_needed ? h("p", { class: "status status-error" }, "A device that was a way back in was removed. Add a recovery key.") : null,
     h("p", { class: "muted" }, "Encrypted files and folders come in a later version. In a browser you're trusting this server's code; for the strongest protection use the desktop app."),
     h("div", { class: "actions" }, lockBtn, out, link("#/check", "Check this app")),
+    devicesSection(state, banner),
   );
-  const root = h("div", null, body);
-  return root;
+  return h("div", null, banner, body);
 }
 
 /** After Lock: unlock again with the stored device or the password. */
