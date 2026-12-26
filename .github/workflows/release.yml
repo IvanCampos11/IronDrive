@@ -132,10 +132,34 @@ jobs:
           git fetch -q --tags --force
           python3 .github/scripts/release_notes.py --repo "${{ github.repository }}" --tag "${{ github.ref_name }}" > notes.md
           cat notes.md
+      # The E2EE browser app's manifest (docs/design/e2ee.md §12.2.8): every
+      # file under /app/ with its SHA-384. Its hash goes into the notes, so
+      # "Check this app" can be compared with them, and it's signed with the
+      # project's minisign key once APP_MANIFEST_SIGNING_KEY is set
+      # (.github/RELEASING.md).
+      - name: App manifest
+        env:
+          APP_MANIFEST_SIGNING_KEY: ${{ secrets.APP_MANIFEST_SIGNING_KEY }}
+        run: |
+          cp web/dist/app-manifest.json app-manifest.json
+          hash="sha384-$(openssl dgst -sha384 -binary app-manifest.json | base64 -w0)"
+          printf '\n**Web app manifest** (end-to-end encryption beta): `%s`\n' "$hash" >> notes.md
+          if [ -n "$APP_MANIFEST_SIGNING_KEY" ]; then
+            sudo apt-get install -y -qq minisign > /dev/null
+            umask 077
+            printf '%s\n' "$APP_MANIFEST_SIGNING_KEY" > "$RUNNER_TEMP/app.key"
+            minisign -S -s "$RUNNER_TEMP/app.key" -m app-manifest.json -t "IronDrive ${GITHUB_REF_NAME} web app"
+            rm -f "$RUNNER_TEMP/app.key"
+          else
+            echo "::warning::APP_MANIFEST_SIGNING_KEY isn't set: app-manifest.json is published without a signature."
+          fi
       - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           name: IronDrive ${{ github.ref_name }}
           body_path: notes.md
+          files: |
+            app-manifest.json
+            app-manifest.json.minisig
           prerelease: ${{ needs.meta.outputs.prerelease }}
           make_latest: ${{ needs.meta.outputs.prerelease == 'false' }}

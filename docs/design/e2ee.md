@@ -1017,6 +1017,18 @@ sign-in, never file access.
 
 Every new device triggers a security notice on all the others.
 
+**As built in slice 3 (browser):** a browser whose account can't open files
+with the password (the password slot is off) signs in again as a pending
+device and shows the six digits and a QR code. The QR code is a link,
+`/app/#/approve?d=<device>&p=<payload>` (the §11.2 payload in base64url):
+a phone's camera app opens it in the phone's browser, which unlocks and
+checks the revealed keys against it, so there's no camera code in the app.
+The approving side sees a "New sign-in" banner on its home page, sends the
+nonce, checks the reveal against the commitment and shows the digits
+before Approve; "Not me" removes the pending device. An approved browser is
+remembered if that was ticked at sign-in; otherwise it signs itself out
+when the tab goes (`pagehide`, best effort).
+
 **As built in slice 2:** a pending token is accepted only by the pairing
 routes and expires after a day. Each step is a compare-and-swap on the
 pairing's state: one nonce per commitment, and only the client that sent the
@@ -1368,6 +1380,16 @@ X-Content-Type-Options: nosniff
   lists the hashes of everything else.
 - `Cache-Control: immutable` on versioned files. `index.html` is `no-cache`,
   so a fixed release reaches people promptly.
+- **As built in slice 3:** `worker-src` also allows `blob:`. A `Worker` URL
+  can't carry an `integrity` attribute, so the page fetches each worker
+  script with its SHA-384 (listed in `app.js`, which `index.html` loads with
+  SRI) and starts the Worker from a `blob:` URL of exactly those bytes. The
+  `irondrive` Trusted Types policy only turns those blob URLs into script
+  URLs, so no other code in the page can start a Worker. The WASM modules
+  are fetched with `integrity`, compiled once in the page and posted to the
+  Workers as modules. A build lives at `/app/<build>/`, where `<build>` is
+  the first 16 hex digits of the SHA-256 of its `app-manifest.json`; `/app/`
+  redirects there, and so does any other build's path.
 
 #### 12.2.7 Untrusted content
 
@@ -1411,6 +1433,16 @@ the worker script from the server.
 6. **Plain words in the UI.** The setup screen and the security settings say:
    "In a browser you're trusting this server's code. For the strongest
    protection use the desktop app."
+
+**As built in slice 3:** the app (`web/`) is plain TypeScript bundled with
+esbuild rather than Svelte, to keep the code that handles keys small and
+without runtime dependencies; the desktop app can still share its
+TypeScript modules. `web/dist` is committed and compiled into the binary by
+`build.rs`, and CI rebuilds it with a pinned Rust (1.100.0, paths remapped)
+and fails if any byte differs, so anyone can reproduce the published
+manifest. Releases attach `app-manifest.json`, put its SHA-384 in the
+notes, and sign it with minisign once the project key is configured
+(`.github/RELEASING.md`). "Check this app" is `/app/#/check`.
 
 #### 12.2.9 Memory
 
