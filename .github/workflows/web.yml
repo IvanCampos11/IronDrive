@@ -55,6 +55,14 @@ jobs:
         with:
           name: web-dist
           path: web/dist
+      # The wasm-bindgen output too: with it in web/build/wasm,
+      # `node build.mjs --no-wasm` rebuilds TypeScript changes without cargo.
+      - name: Keep the WASM build
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-wasm
+          path: web/build/wasm
       - name: Compare with the committed web/dist
         run: |
           if [ -n "$(git status --porcelain -- web/dist)" ]; then
