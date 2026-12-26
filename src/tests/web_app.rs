@@ -1,0 +1,163 @@
+//! `/app/`, the E2EE browser app (e2ee.md §12.2): only with E2EE on, the
+//! strict headers of §12.2.6, build paths, and the embedded build matching
+//! its manifest.
+
+use base64::Engine;
+use rocket::http::Status;
+use rocket::local::asynchronous::{Client, LocalResponse};
+use rocket::serde::json::serde_json::{self, Value};
+use sha2::{Digest, Sha384};
+
+use crate::services::e2ee::E2eeSettings;
+use crate::services::web_app::{build_id, WebApp, CSP};
+
+const MANIFEST: &[u8] = br#"{"files":{}}"#;
+const FILES: &[(&str, &[u8])] = &[
+    ("app-manifest.json", MANIFEST),
+    ("index.html", b"<!doctype html><title>IronDrive</title>"),
+    ("app.js", b"console.log(1)"),
+];
+
+async fn server(e2ee: bool) -> Client {
+    let app: &'static WebApp = Box::leak(Box::new(WebApp::from_files(FILES)));
+    let rocket = rocket::build()
+        .manage(E2eeSettings { enabled: e2ee })
+        .manage(app)
+        .mount("/", crate::routes::app::routes())
+        .mount("/", crate::routes::health::routes())
+        .attach(crate::security_headers_fairing())
+        .attach(crate::cache_control_fairing());
+    Client::tracked(rocket).await.unwrap()
+}
+
+fn header<'a>(r: &'a LocalResponse<'_>, name: &str) -> &'a str {
+    r.headers().get_one(name).unwrap_or("")
+}
+
+#[tokio::test]
+async fn the_app_is_only_there_with_e2ee_on() {
+    let client = server(false).await;
+    let build = build_id(MANIFEST);
+    for url in [
+        "/app/".to_string(),
+        format!("/app/{build}/"),
+        format!("/app/{build}/app.js"),
+    ] {
+        assert_eq!(
+            client.get(url.clone()).dispatch().await.status(),
+            Status::NotFound,
+            "{url}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn app_paths_lead_to_the_current_build() {
+    let client = server(true).await;
+    let build = build_id(MANIFEST);
+    let target = format!("/app/{build}/");
+    for url in ["/app/", "/app/0123456789abcdef/", "/app/old/app.js"] {
+        let r = client.get(url).dispatch().await;
+        assert_eq!(r.status(), Status::SeeOther, "{url}");
+        assert_eq!(header(&r, "Location"), target, "{url}");
+        assert_eq!(header(&r, "Cache-Control"), "no-cache", "{url}");
+        assert_eq!(header(&r, "Content-Security-Policy"), CSP, "{url}");
+    }
+    // Without the slash, relative paths in the page would go wrong.
+    let r = client.get(format!("/app/{build}")).dispatch().await;
+    assert_eq!(header(&r, "Location"), target);
+}
+
+#[tokio::test]
+async fn app_files_carry_the_strict_headers() {
+    let client = server(true).await;
+    let build = build_id(MANIFEST);
+
+    let r = client.get(format!("/app/{build}/")).dispatch().await;
+    assert_eq!(r.status(), Status::Ok);
+    assert_eq!(header(&r, "Content-Type"), "text/html; charset=utf-8");
+    assert_eq!(header(&r, "Content-Security-Policy"), CSP);
+    assert_eq!(header(&r, "Cross-Origin-Opener-Policy"), "same-origin");
+    assert_eq!(header(&r, "Cross-Origin-Resource-Policy"), "same-origin");
+    assert_eq!(header(&r, "Referrer-Policy"), "no-referrer");
+    assert_eq!(header(&r, "X-Content-Type-Options"), "nosniff");
+    assert_eq!(header(&r, "Cache-Control"), "no-cache");
+    assert!(CSP.contains("require-trusted-types-for 'script'"));
+    assert!(!CSP.contains("unsafe-inline") && !CSP.contains("'unsafe-eval'"));
+
+    let r = client.get(format!("/app/{build}/app.js")).dispatch().await;
+    assert_eq!(r.status(), Status::Ok);
+    assert_eq!(header(&r, "Content-Type"), "text/javascript; charset=utf-8");
+    assert_eq!(
+        header(&r, "Cache-Control"),
+        "public, max-age=31536000, immutable"
+    );
+    assert_eq!(header(&r, "Content-Security-Policy"), CSP);
+    assert_eq!(r.into_string().await.unwrap(), "console.log(1)");
+
+    for missing in ["missing.js", "sub/app.js", "../app.js"] {
+        let r = client
+            .get(format!("/app/{build}/{missing}"))
+            .dispatch()
+            .await;
+        assert_eq!(r.status(), Status::NotFound, "{missing}");
+    }
+}
+
+#[tokio::test]
+async fn other_pages_keep_the_site_headers() {
+    let client = server(true).await;
+    let r = client.get("/health").dispatch().await;
+    assert_eq!(r.status(), Status::Ok);
+    let csp = header(&r, "Content-Security-Policy");
+    assert!(
+        csp.starts_with("default-src 'self'; script-src 'self';"),
+        "{csp}"
+    );
+    assert_eq!(
+        header(&r, "Referrer-Policy"),
+        "strict-origin-when-cross-origin"
+    );
+    assert_eq!(
+        header(&r, "Cache-Control"),
+        "no-cache, no-store, must-revalidate"
+    );
+    assert!(r.headers().get_one("Cross-Origin-Opener-Policy").is_none());
+}
+
+/// The build compiled into the binary (`web/dist`) has a manifest that
+/// names every file with its SHA-384, and the page loads its script and
+/// styles with those hashes.
+#[test]
+fn the_embedded_build_matches_its_manifest() {
+    let app = WebApp::embedded();
+    let Some(_) = app.build() else {
+        panic!("web/dist is missing: the server should embed the app");
+    };
+    let manifest: Value = serde_json::from_slice(app.file("app-manifest.json").unwrap()).unwrap();
+    let files = manifest["files"].as_object().expect("files");
+    assert!(files.contains_key("index.html"));
+    for (name, sri) in files {
+        let bytes = app
+            .file(name)
+            .unwrap_or_else(|| panic!("{name} is listed but missing"));
+        let hash = base64::engine::general_purpose::STANDARD.encode(Sha384::digest(bytes));
+        assert_eq!(
+            sri.as_str(),
+            Some(format!("sha384-{hash}").as_str()),
+            "{name}"
+        );
+    }
+    let index = std::str::from_utf8(app.file("index.html").unwrap()).unwrap();
+    for name in ["app.js", "app.css"] {
+        let sri = files[name].as_str().unwrap();
+        assert!(
+            index.contains(&format!("integrity=\"{sri}\"")),
+            "{name} in index.html"
+        );
+    }
+    assert!(
+        !index.contains("<script>") && !index.contains("style="),
+        "nothing inline"
+    );
+}

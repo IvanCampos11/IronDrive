@@ -1,0 +1,8 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["es2023", "webworker"]
+  },
+  "include": ["./**/*.ts", "../lib/rpc.ts", "../lib/bytes.ts", "../types/*.d.ts"],
+  "exclude": []
+}

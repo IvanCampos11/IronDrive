@@ -1,3 +1,4 @@
+pub mod app;
 pub mod auth;
 pub mod capabilities;
 pub mod changes;
@@ -46,6 +47,7 @@ pub fn all_routes() -> Vec<Route> {
     routes.extend(recovery_pages::routes());
     routes.extend(device_pages::routes());
     routes.extend(e2ee::routes());
+    routes.extend(app::routes());
     routes
 }
 

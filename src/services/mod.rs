@@ -27,3 +27,4 @@ pub mod trash_ids;
 pub mod trash_service;
 pub mod unlock_state;
 pub mod upload_progress;
+pub mod web_app;
