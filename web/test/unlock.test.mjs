@@ -104,7 +104,7 @@ for (const name of browserNames) {
     });
 
     withServer("a weak login password needs a separate encryption password", async (p, page) => {
-      const user = await makeUser(server, "erin", "erin2026erin");
+      const user = await makeUser(server, "erin", "password1234");
       await page.goto(`${server.url}/app/#/setup`);
       await page.getByTestId("setup-username").fill(user.name);
       await page.getByTestId("setup-password").fill(user.password);
