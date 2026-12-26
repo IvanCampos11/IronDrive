@@ -31,6 +31,8 @@ use serde_json::Value;
 use wasm_bindgen::prelude::*;
 
 #[cfg(feature = "crypto")]
+mod b64;
+#[cfg(feature = "crypto")]
 mod files;
 #[cfg(feature = "selftest")]
 mod selftest;
@@ -38,6 +40,8 @@ mod selftest;
 mod strength;
 #[cfg(feature = "crypto")]
 mod text;
+#[cfg(feature = "crypto")]
+mod vault;
 
 #[cfg(feature = "crypto")]
 pub(crate) fn js(e: Error) -> JsError {

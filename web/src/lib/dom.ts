@@ -72,9 +72,11 @@ export function input(attrs: Record<string, string | boolean | undefined>): HTML
 }
 
 /** A message area that can show an error or a note. */
-export function status(): HTMLParagraphElement & { show(text: string, kind?: "error" | "note"): void; clear(): void } {
+type StatusKind = "error" | "note" | "ok";
+
+export function status(): HTMLParagraphElement & { show(text: string, kind?: StatusKind): void; clear(): void } {
   const p = h("p", { class: "status", attrs: { role: "status", hidden: true } }) as HTMLParagraphElement & {
-    show(text: string, kind?: "error" | "note"): void;
+    show(text: string, kind?: StatusKind): void;
     clear(): void;
   };
   p.show = (text, kind = "error") => {

@@ -84,7 +84,7 @@ for (const name of browserNames) {
       const p = await openPage(browser);
       try {
         await p.page.goto(`${server.url}/app/`);
-        await p.page.getByText("End-to-end encryption (beta)").waitFor();
+        await p.page.getByText("Open your encrypted files").waitFor();
         await p.assertClean();
 
         const html = await p.page.evaluate(() => {

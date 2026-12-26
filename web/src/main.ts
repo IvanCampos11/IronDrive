@@ -2,16 +2,24 @@
 // The page holds what's on screen and no keys; keys live in the crypto
 // Worker (src/workers/crypto.ts).
 import { h, link, replace } from "./lib/dom";
-import { current, onRoute } from "./lib/router";
+import { current, go, onRoute } from "./lib/router";
 import { missingFeatures } from "./lib/support";
 import { checkPage } from "./pages/check";
+import { homePage, lockedPage } from "./pages/home";
+import { setupPage } from "./pages/setup";
+import { signInPage } from "./pages/signin";
 import { startPage } from "./pages/start";
+import { watchIdle } from "./lib/session";
 
 type Page = (params: URLSearchParams) => Node | Promise<Node>;
 
 const routes: Record<string, Page> = {
   "": startPage,
   check: checkPage,
+  signin: signInPage,
+  setup: setupPage,
+  home: homePage,
+  locked: lockedPage,
 };
 
 // Any CSP or Trusted Types violation shows up in the console (and fails
@@ -55,6 +63,7 @@ function start(): void {
     return;
   }
   onRoute(() => void render());
+  watchIdle(() => go("locked"));
   void render();
 }
 

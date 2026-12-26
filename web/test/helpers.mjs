@@ -109,35 +109,48 @@ export async function launch(name) {
   return engines[name].launch();
 }
 
-/** A new browser context with a page that records violations and errors. */
+/** A new browser context whose pages record CSP/Trusted Types violations,
+ * console errors and page errors. `page` is its first page. */
 export async function openPage(browser) {
   const context = await browser.newContext();
-  const page = await context.newPage();
-  await page.addInitScript(() => {
+  await context.addInitScript(() => {
     window.__violations = [];
     document.addEventListener("securitypolicyviolation", (e) => {
       window.__violations.push(`${e.violatedDirective} ${e.blockedURI || "inline"}`);
     });
   });
   const problems = [];
-  page.on("console", (m) => {
-    if (m.type() === "error") problems.push(`console: ${m.text()}`);
-  });
-  page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
+  const pages = new Set();
+  const watch = (page) => {
+    pages.add(page);
+    page.on("close", () => pages.delete(page));
+    page.on("console", (m) => {
+      // Browsers log API answers like 401 or 404 as failed loads; the app
+      // expects those.
+      if (m.type() === "error" && !/Failed to load resource/.test(m.text())) problems.push(`console: ${m.text()}`);
+    });
+    page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
+  };
+  context.on("page", watch);
+  const page = await context.newPage();
   const aboutPolicy = /Content.Security.Policy|Trusted ?(Types|HTML|Script)|Refused to|violates/i;
+  const violations = async () => {
+    const all = [];
+    for (const pg of pages) all.push(...(await pg.evaluate(() => (window.__violations || []).splice(0)).catch(() => [])));
+    return all;
+  };
   return {
     context,
     page,
     /** Violations so far, for tests that cause one on purpose. The console
      * messages about them go too. */
     async takeViolations() {
-      const v = await page.evaluate(() => window.__violations.splice(0));
+      const v = await violations();
       for (let i = problems.length - 1; i >= 0; i--) if (aboutPolicy.test(problems[i])) problems.splice(i, 1);
       return v;
     },
     async assertClean() {
-      const violations = await page.evaluate(() => window.__violations.splice(0)).catch(() => []);
-      const all = [...violations.map((v) => `violation: ${v}`), ...problems.splice(0)];
+      const all = [...(await violations()).map((v) => `violation: ${v}`), ...problems.splice(0)];
       assert.deepEqual(all, [], `unexpected CSP violations or errors:\n${all.join("\n")}`);
     },
     async close() {

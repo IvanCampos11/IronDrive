@@ -1,13 +1,35 @@
-// The first page of the app.
-import { h, link } from "../lib/dom";
+// `#/`: where the app goes on load. Unlocked → home. A locked tab → the
+// lock screen. A remembered browser → open its device slot. Otherwise →
+// sign in.
+import { current } from "../lib/api";
+import { h } from "../lib/dom";
+import { go } from "../lib/router";
+import { hasRemembered, isUnlocked, signOut, unlockRemembered } from "../lib/session";
+import { cryptoWorker } from "../lib/client";
 
-export function startPage(): Node {
-  return h(
-    "section",
-    { class: "card" },
-    h("h1", null, "End-to-end encryption (beta)"),
-    h("p", null, "Files in an end-to-end encrypted library can only be read on your devices. The server can't read them, and if you lose every way in, nobody can."),
-    h("p", { class: "muted" }, "In a browser you're trusting this server's code. For the strongest protection use the desktop app."),
-    h("p", null, link("#/check", "Check this app")),
-  );
+export async function startPage(): Promise<Node> {
+  if (isUnlocked()) {
+    go("home");
+  } else if (current()) {
+    go("locked");
+  } else if (await hasRemembered()) {
+    try {
+      await unlockRemembered();
+      go("home");
+    } catch (err) {
+      const code = (err as { code?: string }).code ?? "internal";
+      if (code === "token_revoked" || code === "unauthorized" || code === "account_key_changed" || code === "no_slot") {
+        // The device is gone (removed elsewhere, or the account was
+        // recovered): forget it here too.
+        await (await cryptoWorker()).call("forgetRemembered").catch(() => {});
+        await signOut().catch(() => {});
+        go("signin", { notice: code === "no_slot" ? "token_revoked" : code });
+      } else {
+        throw err;
+      }
+    }
+  } else {
+    go("signin");
+  }
+  return h("p", { class: "loading" }, "Opening…");
 }

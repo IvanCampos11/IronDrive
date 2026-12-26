@@ -39,6 +39,8 @@ jobs:
         run: |
           curl -sSfL https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz | tar xz -C /tmp
           echo /tmp/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl >> "$GITHUB_PATH"
+      - name: Vault round trips (native)
+        run: cargo test -p irondrive-crypto-wasm --locked
       - name: Type check
         working-directory: web
         run: |
