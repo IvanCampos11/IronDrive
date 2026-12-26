@@ -15,6 +15,8 @@ export function message(code: string | undefined, fallback?: string): string {
       return "This browser was signed out. Sign in again.";
     case "account_key_changed":
       return "Your account's keys changed since this browser was remembered. Sign in again to check.";
+    case "recovered":
+      return "Your password was changed and every device was signed out. Sign in with the new password.";
     case "integrity":
       return "Part of the app didn't match this build. Reload the page; if it keeps happening, don't use this server's app.";
     default:
@@ -59,20 +61,16 @@ export function signInPage(params: URLSearchParams): Node {
           msg.show("Opening your files…", "note");
           submit.disabled = true;
           try {
-            await signIn({
+            const result = await signIn({
               username: user.value.trim(),
               password: pass.value,
               encryptionPassword: encField.hidden || !encPass.value ? undefined : encPass.value,
               remember: remember.checked && !shared.checked,
             });
-            go("home");
+            go(result === "pairing" ? "pair" : "home");
           } catch (err) {
             const e2 = err as { code?: string; message?: string };
-            if (e2.code === "no_slot") {
-              msg.show("This account opens files only with your devices or recovery key.", "note");
-            } else {
-              msg.show(message(e2.code, e2.message));
-            }
+            msg.show(message(e2.code, e2.message));
           } finally {
             submit.disabled = false;
           }
@@ -97,7 +95,8 @@ export function signInPage(params: URLSearchParams): Node {
     h(
       "p",
       { class: "muted" },
-      "Not using end-to-end encryption yet? ",
+      link("#/recover", "Use recovery key instead"),
+      ". Not using end-to-end encryption yet? ",
       link("#/setup", "Turn it on"),
       ". ",
       link("#/check", "Check this app"),

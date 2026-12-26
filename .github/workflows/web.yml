@@ -90,6 +90,8 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npx playwright install --with-deps chromium firefox webkit
+          # zbarimg decodes the pairing QR code the app draws.
+          sudo apt-get install -y -qq zbar-tools > /dev/null
       - name: Setup, unlock, devices and recovery in Chromium, Firefox and WebKit
         working-directory: web
         run: npm test

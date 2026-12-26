@@ -4,8 +4,11 @@
 import { h, link, replace } from "./lib/dom";
 import { current, go, onRoute } from "./lib/router";
 import { missingFeatures } from "./lib/support";
+import { approvePage } from "./pages/approve";
 import { checkPage } from "./pages/check";
 import { homePage, lockedPage } from "./pages/home";
+import { pairPage } from "./pages/pair";
+import { recoverPage } from "./pages/recover";
 import { setupPage } from "./pages/setup";
 import { signInPage } from "./pages/signin";
 import { startPage } from "./pages/start";
@@ -20,6 +23,9 @@ const routes: Record<string, Page> = {
   setup: setupPage,
   home: homePage,
   locked: lockedPage,
+  pair: pairPage,
+  approve: approvePage,
+  recover: recoverPage,
 };
 
 // Any CSP or Trusted Types violation shows up in the console (and fails

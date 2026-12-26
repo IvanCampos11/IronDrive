@@ -17,6 +17,8 @@ dependencies: the only code that runs is in `src/` and the WASM build of
 | Crypto Worker | `src/workers/crypto.ts` | The account root key and keys, inside WASM |
 | Argon2id Worker | `src/workers/argon2.ts` | A password for one derivation, then terminated |
 
+The keys themselves sit in a WASM `Vault` (`crates/irondrive-crypto-wasm/src/vault/`) inside the crypto Worker; its API returns records and signatures, never the account root key or the account keys. Pages: sign in (`#/signin`), setup (`#/setup`), the unlocked home with devices (`#/home`), lock (`#/locked`), pairing a new browser (`#/pair`), approving one (`#/approve`), the recovery key (`#/recover`) and "Check this app" (`#/check`).
+
 `index.html` loads `app.js` and `app.css` with Subresource Integrity, and
 `app.js` carries the SHA-384 of the Workers and WASM modules. A `Worker` URL
 can't carry an integrity attribute, so the page fetches each worker script

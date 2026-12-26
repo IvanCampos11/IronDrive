@@ -1017,6 +1017,18 @@ sign-in, never file access.
 
 Every new device triggers a security notice on all the others.
 
+**As built in slice 3 (browser):** a browser whose account can't open files
+with the password (the password slot is off) signs in again as a pending
+device and shows the six digits and a QR code. The QR code is a link,
+`/app/#/approve?d=<device>&p=<payload>` (the §11.2 payload in base64url):
+a phone's camera app opens it in the phone's browser, which unlocks and
+checks the revealed keys against it, so there's no camera code in the app.
+The approving side sees a "New sign-in" banner on its home page, sends the
+nonce, checks the reveal against the commitment and shows the digits
+before Approve; "Not me" removes the pending device. An approved browser is
+remembered if that was ticked at sign-in; otherwise it signs itself out
+when the tab goes (`pagehide`, best effort).
+
 **As built in slice 2:** a pending token is accepted only by the pairing
 routes and expires after a day. Each step is a compare-and-swap on the
 pairing's state: one nonce per commitment, and only the client that sent the
