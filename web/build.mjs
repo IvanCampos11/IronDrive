@@ -127,9 +127,10 @@ async function main() {
   mkdirSync(dist, { recursive: true });
   for (const [name, bytes] of files) writeFileSync(join(dist, name), bytes);
 
-  const gzip = (await import("node:zlib")).gzipSync;
-  const rows = [...files].sort().map(([n, b]) => `| ${n} | ${(b.length / 1024).toFixed(1)} KiB | ${(gzip(b, { level: 9 }).length / 1024).toFixed(1)} KiB |`);
-  console.log(`| File | Size | gzip |\n|---|---|---|\n${rows.join("\n")}`);
+  const { gzipSync, brotliCompressSync } = await import("node:zlib");
+  const kib = (n) => `${(n / 1024).toFixed(1)} KiB`;
+  const rows = [...files].sort().map(([n, b]) => `| ${n} | ${kib(b.length)} | ${kib(gzipSync(b, { level: 9 }).length)} | ${kib(brotliCompressSync(b).length)} |`);
+  console.log(`| File | Size | gzip | brotli |\n|---|---|---|---|\n${rows.join("\n")}`);
   console.log(`\nManifest ${sri(files.get("app-manifest.json"))}, ${readdirSync(dist).length} files in web/dist`);
 }
 

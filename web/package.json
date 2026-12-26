@@ -8,7 +8,7 @@
   "scripts": {
     "build": "node build.mjs",
     "check": "tsc --noEmit -p . && tsc --noEmit -p src/workers",
-    "test": "node --test --test-concurrency=1 --test-timeout=900000 test/"
+    "test": "node --test --test-concurrency=1 --test-timeout=900000 test/*.test.mjs"
   },
   "devDependencies": {
     "esbuild": "0.28.2",
