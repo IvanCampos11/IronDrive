@@ -319,6 +319,8 @@ pub async fn recover_account(
         .bind(&user.id)
         .execute(&mut *tx)
         .await?;
+    // A plain login password from now on (e2ee.md §11.6).
+    crate::services::e2ee::login::to_server_login_in(&mut tx, &user.id).await?;
     mark_used(&mut tx, OWNER_USER, &user.id).await?;
     sqlx::query(
         "INSERT INTO recovery_audit_log (id, target_type, target_id, target_user_id, recovered_by)

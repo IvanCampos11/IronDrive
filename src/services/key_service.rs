@@ -965,6 +965,8 @@ pub async fn change_login_password(
     new_password: &str,
     sign_out_others: Option<sign_out::Except<'_>>,
 ) -> Result<SignedOut, AppError> {
+    // Client-derived login: the E2EE client changes it (e2ee.md §11.3).
+    crate::services::e2ee::login::refuse_client_login(pool, user_id).await?;
     crate::services::auth_service::verify_user_password(pool, user_id, current).await?;
     let new_hash = crate::services::auth_service::hash_new_password(new_password).await?;
 
@@ -1099,6 +1101,8 @@ pub async fn key_password_for(
     }
     crate::services::auth_service::verify_user_password(pool, user_id, login_password).await?;
     if validate_password_mode(password_mode)? == MODE_SINGLE {
+        // The server never sees a client-derived login password (e2ee.md §11.3).
+        crate::services::e2ee::login::refuse_client_login(pool, user_id).await?;
         return Ok(Some(login_password.to_owned()));
     }
     let p = encryption_password

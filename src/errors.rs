@@ -66,6 +66,15 @@ pub enum AppError {
     #[error("payload too large: {0}")]
     PayloadTooLarge(String),
 
+    /// A refusal with its own stable code, e.g. the end-to-end encryption
+    /// rules (`last_slot`, `e2ee_client_required`, `bad_signature`).
+    #[error("{code}: {message}")]
+    Coded {
+        status: Status,
+        code: &'static str,
+        message: String,
+    },
+
     #[error("internal error: {0}")]
     Internal(String),
 
@@ -225,6 +234,7 @@ impl AppError {
             AppError::PreconditionFailed(_) => Status::PreconditionFailed,
             AppError::CursorExpired => Status::Gone,
             AppError::PayloadTooLarge(_) => Status::PayloadTooLarge,
+            AppError::Coded { status, .. } => *status,
             AppError::Internal(_) => Status::InternalServerError,
             AppError::Sqlx(_) => Status::InternalServerError,
             AppError::Io(_) => Status::InternalServerError,
@@ -251,6 +261,7 @@ impl AppError {
             AppError::PreconditionFailed(_) => "precondition_failed",
             AppError::CursorExpired => "cursor_expired",
             AppError::PayloadTooLarge(_) => "payload_too_large",
+            AppError::Coded { code, .. } => *code,
             AppError::Internal(_) | AppError::Sqlx(_) | AppError::Io(_) => "internal",
         }
     }
@@ -308,7 +319,7 @@ impl AppError {
                 "This cursor can't be continued. List everything again and start from a new cursor."
                     .into()
             }
-            AppError::PayloadTooLarge(msg) => msg.clone(),
+            AppError::PayloadTooLarge(msg) | AppError::Coded { message: msg, .. } => msg.clone(),
 
             AppError::Internal(_) | AppError::Sqlx(_) | AppError::Io(_) => {
                 "An internal server error occurred.".into()

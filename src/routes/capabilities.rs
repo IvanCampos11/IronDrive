@@ -5,14 +5,16 @@
 //! A feature is listed only when the server has it; clients must ignore
 //! features they don't know. Each feature is an object with a `version`
 //! (bumped when its behaviour grows in a way clients may want to check) and
-//! any limits a client needs. End-to-end encryption will be announced as
-//! `features.e2ee` (e2ee.md §17).
+//! any limits a client needs. End-to-end encryption is `features.e2ee`
+//! (e2ee.md §17), listed only while it's switched on (`IRONDRIVE_E2EE_DEV=1`
+//! until slice 4).
 
 use rocket::serde::json::Json;
 use rocket::{Route, State};
 use serde::Serialize;
 
 use crate::config::AppConfig;
+use crate::services::e2ee::E2eeSettings;
 use crate::services::{change_feed, changes};
 
 /// The `/api/v1` in every route. Goes up only with a breaking API change.
@@ -41,7 +43,31 @@ pub struct Features {
     pub chunked_uploads: ChunkedUploads,
     /// Deleted spaces stay restorable from the trash for a while.
     pub deleted_spaces: Retention,
+    /// End-to-end encrypted accounts (beta).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub e2ee: Option<E2ee>,
 }
+
+/// What the E2EE clients need to know before they write anything: the
+/// formats, KEMs and signature algorithms this server accepts.
+#[derive(Debug, Serialize)]
+pub struct E2ee {
+    pub version: u32,
+    pub beta: bool,
+    pub formats: [&'static str; 1],
+    /// HPKE KEM IDs: X-Wing (`0x647a`).
+    pub kems: [u16; 1],
+    /// `sig_alg` values: Ed25519.
+    pub sig_algs: [u8; 1],
+}
+
+const E2EE_V1: E2ee = E2ee {
+    version: 1,
+    beta: true,
+    formats: ["IDE1"],
+    kems: [0x647a],
+    sig_algs: [1],
+};
 
 #[derive(Debug, Serialize)]
 pub struct Feature {
@@ -81,7 +107,7 @@ pub struct Limits {
     pub max_direct_upload_bytes: u64,
 }
 
-pub fn capabilities(config: &AppConfig) -> Capabilities {
+pub fn capabilities(config: &AppConfig, e2ee: bool) -> Capabilities {
     Capabilities {
         server: "IronDrive",
         version: env!("CARGO_PKG_VERSION"),
@@ -107,6 +133,7 @@ pub fn capabilities(config: &AppConfig) -> Capabilities {
                 version: 1,
                 retention_days: config.trash_retention_days,
             },
+            e2ee: e2ee.then_some(E2EE_V1),
         },
         limits: Limits {
             max_upload_bytes: config.max_upload_bytes,
@@ -117,8 +144,14 @@ pub fn capabilities(config: &AppConfig) -> Capabilities {
 
 /// GET /api/v1/capabilities — server version, API version and features.
 #[get("/api/v1/capabilities")]
-pub fn get_capabilities(config: &State<AppConfig>) -> Json<Capabilities> {
-    Json(capabilities(config.inner()))
+pub fn get_capabilities(
+    config: &State<AppConfig>,
+    e2ee: Option<&State<E2eeSettings>>,
+) -> Json<Capabilities> {
+    Json(capabilities(
+        config.inner(),
+        e2ee.is_some_and(|s| s.enabled),
+    ))
 }
 
 pub fn routes() -> Vec<Route> {

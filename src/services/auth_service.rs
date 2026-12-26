@@ -5,6 +5,8 @@ use crate::db::DbPool;
 use crate::errors::AppError;
 use crate::models::session::Session;
 use crate::models::user::{CreateUserParams, User};
+use crate::services::e2ee;
+pub use crate::services::e2ee::login::Credential;
 use crate::utils::crypto;
 
 const USERNAME_MIN_LEN: usize = 3;
@@ -98,7 +100,17 @@ pub async fn login(
     username: &str,
     password: &str,
 ) -> Result<LoginResult, AppError> {
-    let user = check_credentials(pool, username, password).await?;
+    login_with(pool, config, username, Credential::Password(password)).await
+}
+
+/// [`login`] with a password or a client-derived auth key (e2ee.md §11.3).
+pub async fn login_with(
+    pool: &DbPool,
+    config: &AppConfig,
+    username: &str,
+    credential: Credential<'_>,
+) -> Result<LoginResult, AppError> {
+    let user = check_credentials(pool, username, credential).await?;
 
     let raw_token = generate_session_token();
     let token_hash = crate::guards::auth_guard::hash_token(&raw_token);
@@ -122,11 +134,16 @@ pub async fn login(
 
 /// The active user with this username and password, or `Unauthorized`.
 /// Timing-safe: sleeps on unknown username to prevent enumeration.
+///
+/// Accounts with client-derived login (e2ee.md §11.3) store a hash of the
+/// auth key: a password that doesn't match gets `e2ee_client_required`, and
+/// an auth key only signs in to those accounts.
 pub(crate) async fn check_credentials(
     pool: &DbPool,
     username: &str,
-    password: &str,
+    credential: Credential<'_>,
 ) -> Result<User, AppError> {
+    let password = credential.secret();
     let username = normalize_username(username)?;
     let lookup = User::get_password_hash(pool, &username).await?;
 
@@ -149,8 +166,15 @@ pub(crate) async fn check_credentials(
             .map_err(|e| AppError::Internal(format!("Password verify task failed: {e}")))?
             .map_err(AppError::Internal)?;
 
+    let client_login = e2ee::login::uses_client_login(pool, &user_id).await?;
     if !is_valid {
         tracing::info!(username = %username, "Failed login attempt — wrong password");
+        if client_login && matches!(credential, Credential::Password(_)) {
+            return Err(e2ee::client_required());
+        }
+        return Err(AppError::Unauthorized);
+    }
+    if !client_login && matches!(credential, Credential::AuthKey(_)) {
         return Err(AppError::Unauthorized);
     }
 

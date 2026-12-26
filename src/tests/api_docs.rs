@@ -71,6 +71,13 @@ fn api_doc_lists_every_error_code() {
         "client_error",
         "cursor_expired",
         "token_revoked",
+        "e2ee_client_required",
+        "e2ee_not_set_up",
+        "last_slot",
+        "recovery_path_required",
+        "device_required",
+        "bad_signature",
+        "clock_skew",
     ] {
         assert!(
             API_DOC.contains(&format!("`{code}`")),

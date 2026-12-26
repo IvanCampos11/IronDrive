@@ -22,6 +22,9 @@ x25519-dalek = { version = "3", features = ["static_secrets", "zeroize"] }  # Pe
 hex = "0.4"                      # Hex encoding for token hashes
 rand = "0.10"                    # Secure random generation
 base64 = "0.22"                  # Base64 encoding for key material
+# End-to-end encryption formats. The server only parses and checks: public
+# keys, signatures and record shapes, never anything that needs a key.
+irondrive-crypto = { path = "crates/irondrive-crypto", default-features = false, features = ["verify"] }
 
 # Serialization
 serde = { version = "1", features = ["derive"] }
@@ -47,6 +50,9 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 
 [dev-dependencies]
 tempfile = "3"
+# The native test client (src/tests/e2ee) makes keys, seals and signs like a
+# real client. Test builds only.
+irondrive-crypto = { path = "crates/irondrive-crypto", features = ["client", "strength"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 
 [workspace]
@@ -62,3 +68,12 @@ inherits = "release"
 lto = true
 codegen-units = 1
 panic = "abort"
+
+# Argon2id runs on every sign-in, and the E2EE test client runs KDF v1
+# (64 MiB) like a real client, so it's optimised in debug and test builds
+# too. Release builds are unchanged.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
