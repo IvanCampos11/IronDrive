@@ -1368,6 +1368,16 @@ X-Content-Type-Options: nosniff
   lists the hashes of everything else.
 - `Cache-Control: immutable` on versioned files. `index.html` is `no-cache`,
   so a fixed release reaches people promptly.
+- **As built in slice 3:** `worker-src` also allows `blob:`. A `Worker` URL
+  can't carry an `integrity` attribute, so the page fetches each worker
+  script with its SHA-384 (listed in `app.js`, which `index.html` loads with
+  SRI) and starts the Worker from a `blob:` URL of exactly those bytes. The
+  `irondrive` Trusted Types policy only turns those blob URLs into script
+  URLs, so no other code in the page can start a Worker. The WASM modules
+  are fetched with `integrity`, compiled once in the page and posted to the
+  Workers as modules. A build lives at `/app/<build>/`, where `<build>` is
+  the first 16 hex digits of the SHA-256 of its `app-manifest.json`; `/app/`
+  redirects there, and so does any other build's path.
 
 #### 12.2.7 Untrusted content
 
@@ -1411,6 +1421,16 @@ the worker script from the server.
 6. **Plain words in the UI.** The setup screen and the security settings say:
    "In a browser you're trusting this server's code. For the strongest
    protection use the desktop app."
+
+**As built in slice 3:** the app (`web/`) is plain TypeScript bundled with
+esbuild rather than Svelte, to keep the code that handles keys small and
+without runtime dependencies; the desktop app can still share its
+TypeScript modules. `web/dist` is committed and compiled into the binary by
+`build.rs`, and CI rebuilds it with a pinned Rust (1.100.0, paths remapped)
+and fails if any byte differs, so anyone can reproduce the published
+manifest. Releases attach `app-manifest.json`, put its SHA-384 in the
+notes, and sign it with minisign once the project key is configured
+(`.github/RELEASING.md`). "Check this app" is `/app/#/check`.
 
 #### 12.2.9 Memory
 

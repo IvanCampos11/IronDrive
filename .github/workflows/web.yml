@@ -1,0 +1,95 @@
+name: Web app
+
+# The browser app for end-to-end encrypted accounts (web/, docs/design/e2ee.md
+# §12.2). Runs on every PR: the app talks to the whole server.
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Web app build is reproducible
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Pinned, so the WASM is the same byte for byte on any machine
+      # (web/README.md). Update together with the committed web/dist.
+      - uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: web-wasm
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install wasm-bindgen 0.2.130 (same version as the crate)
+        run: |
+          curl -sSfL https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz | tar xz -C /tmp
+          echo /tmp/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl >> "$GITHUB_PATH"
+      - name: Vault round trips (native)
+        run: cargo test -p irondrive-crypto-wasm --locked
+      - name: Type check
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run check
+      - name: Build
+        working-directory: web
+        run: node build.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep the build
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: web/dist
+      # The wasm-bindgen output too: with it in web/build/wasm,
+      # `node build.mjs --no-wasm` rebuilds TypeScript changes without cargo.
+      - name: Keep the WASM build
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-wasm
+          path: web/build/wasm
+      - name: Compare with the committed web/dist
+        run: |
+          if [ -n "$(git status --porcelain -- web/dist)" ]; then
+            git status --short -- web/dist
+            echo "::error::web/dist doesn't match a fresh build. Commit the web-dist artifact of this run (or run 'node build.mjs' with the pinned toolchain)."
+            exit 1
+          fi
+
+  browsers:
+    name: Web app in browsers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: web-server
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Build the server (embeds the committed web/dist)
+        run: cargo build --locked
+      - name: Install browsers
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium firefox webkit
+      - name: Setup, unlock, devices and recovery in Chromium, Firefox and WebKit
+        working-directory: web
+        run: npm test

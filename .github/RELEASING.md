@@ -46,7 +46,9 @@ Anything in a PR's **Upgrade notes** section is collected under
 
 - A `ghcr.io/<owner>/irondrive` image for linux/amd64, with SBOM and build
   provenance (`gh attestation verify oci://ghcr.io/<owner>/irondrive:<tag> --repo <owner>/IronDrive`).
-- A GitHub release with the generated notes. No standalone binaries are
+- A GitHub release with the generated notes, plus `app-manifest.json` (the
+  E2EE web app's files and hashes, its hash in the notes) and, once the key
+  is set up, `app-manifest.json.minisig`. No standalone binaries are
   published; run the image, or build from source with `cargo build --release`.
 
 arm64 images were dropped because they were built under emulation and took
@@ -69,6 +71,13 @@ in `Cargo.toml` is only used for local builds.
   No review approval is required, so you can merge your own PRs. Admins can
   bypass in an emergency.
 - Branches are deleted automatically after their PR is merged.
+- Secret `APP_MANIFEST_SIGNING_KEY` (optional until the E2EE beta): the
+  minisign secret key that signs the web app's `app-manifest.json`
+  (docs/design/e2ee.md §12.2.8). Make it with `minisign -G -W -p
+  app-manifest.pub -s app-manifest.key` (`-W`: no password, CI can't type
+  one), store the contents of `app-manifest.key` as the secret, and commit
+  `app-manifest.pub` to `web/` and the README. Without it, releases attach
+  the manifest unsigned.
 
 ## Dependency updates
 
