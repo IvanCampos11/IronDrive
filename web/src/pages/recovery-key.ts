@@ -9,12 +9,11 @@ function normalise(group: string): string {
   return group.trim().toUpperCase().replace(/O/g, "0").replace(/[IL]/g, "1");
 }
 
-/** A uniform integer in [0, n), without modulo bias. */
+/** A uniform integer in [0, n) for n ≤ 16: four random bits, tried again
+ * when they're n or more, so every value is equally likely. */
 function below(n: number): number {
-  const bucket = Math.floor(0x100000000 / n);
   for (;;) {
-    const v = crypto.getRandomValues(new Uint32Array(1))[0];
-    const k = Math.floor(v / bucket);
+    const k = crypto.getRandomValues(new Uint8Array(1))[0] & 0x0f;
     if (k < n) return k;
   }
 }
