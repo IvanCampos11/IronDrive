@@ -9,10 +9,20 @@ function normalise(group: string): string {
   return group.trim().toUpperCase().replace(/O/g, "0").replace(/[IL]/g, "1");
 }
 
+/** A uniform integer in [0, n), without modulo bias. */
+function below(n: number): number {
+  const bucket = Math.floor(0x100000000 / n);
+  for (;;) {
+    const v = crypto.getRandomValues(new Uint32Array(1))[0];
+    const k = Math.floor(v / bucket);
+    if (k < n) return k;
+  }
+}
+
+/** Two different groups of the twelve, in order. */
 function pickTwo(): [number, number] {
-  const a = crypto.getRandomValues(new Uint32Array(2));
-  const first = a[0] % 12;
-  let second = a[1] % 11;
+  const first = below(12);
+  let second = below(11);
   if (second >= first) second++;
   return first < second ? [first, second] : [second, first];
 }
