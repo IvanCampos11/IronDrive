@@ -78,6 +78,7 @@ fn api_doc_lists_every_error_code() {
         "device_required",
         "bad_signature",
         "clock_skew",
+        "bad_commitment",
     ] {
         assert!(
             API_DOC.contains(&format!("`{code}`")),

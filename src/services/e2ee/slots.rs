@@ -2,6 +2,9 @@
 //!
 //! Rules, checked inside the transaction that makes the change:
 //!
+//! - The change was built for the account's current ARK version: every
+//!   transaction that touches slots starts with [`lock_ark`], so a rotation
+//!   (`rotate.rs`) can't land between the check and the write.
 //! - An account always keeps at least one slot for its current ARK
 //!   (storage-safety rule 5): `409 last_slot`.
 //! - Removing the last recovery path on purpose needs a new one, or the
@@ -9,9 +12,10 @@
 //! - The password slot can only be turned off with a device slot and a
 //!   recovery path (or "no recovery") in place (§11.3).
 //!
-//! Recovery paths are the recovery key and, once devices have keys, the
-//! desktop app on another computer (slice 2b). Trusted contacts and the
-//! organisation come with their slices.
+//! Recovery paths are the recovery key, and the desktop app (a device of
+//! kind `app`) as long as the account has another slot besides it: losing
+//! either one leaves the other. A remembered browser doesn't count (§11).
+//! Trusted contacts and the organisation come with their slices.
 
 use rocket::http::Status;
 use serde::Deserialize;
@@ -42,7 +46,40 @@ pub async fn has_recovery_path(
     .bind(ark_version)
     .fetch_optional(&mut *conn)
     .await?;
-    Ok(found.is_some())
+    if found.is_some() {
+        return Ok(true);
+    }
+    let apps: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM e2ee_slots s JOIN device_keys d ON d.device_id = s.recipient_id
+         WHERE s.user_id = ? AND s.ark_version = ? AND s.kind = 1 AND d.kind = 'app'",
+    )
+    .bind(user_id)
+    .bind(ark_version)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(apps >= 1 && count(conn, user_id, ark_version, None).await? >= 2)
+}
+
+/// The first statement of a transaction that changes slots: takes the
+/// write lock and checks that the ARK is still at `ark_version` (the one the
+/// change was checked against), or `409` (changed meanwhile).
+pub async fn lock_ark(
+    conn: &mut SqliteConnection,
+    user_id: &str,
+    ark_version: i64,
+) -> Result<(), AppError> {
+    let done = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE e2ee_accounts SET updated_at = {} WHERE user_id = ? AND ark_version = ?",
+        super::NOW
+    )))
+    .bind(user_id)
+    .bind(ark_version)
+    .execute(&mut *conn)
+    .await?;
+    if done.rows_affected() != 1 {
+        return Err(changed_meanwhile());
+    }
+    Ok(())
 }
 
 /// Slots that open the current ARK.
@@ -121,6 +158,7 @@ async fn add_password_slot(
     let (record, signature) = super::password::check_password_slot(pool, account, slot).await?;
     let user_id = account.user_id.as_str();
     let mut tx = pool.begin().await?;
+    lock_ark(&mut tx, user_id, account.ark_version).await?;
     // The unique index allows one password slot per ARK version.
     records::insert_slot(&mut tx, user_id, &record, &signature).await?;
     events::record(&mut tx, user_id, events::PASSWORD_SLOT_ON, None).await?;
@@ -128,7 +166,7 @@ async fn add_password_slot(
     Ok(())
 }
 
-async fn add_recovery_key(
+pub(crate) async fn add_recovery_key(
     pool: &DbPool,
     account: &AccountRow,
     key: &RecoveryKeyIn,
@@ -142,6 +180,7 @@ async fn add_recovery_key(
         &bundle.signing_key()?,
     )?;
     let mut tx = pool.begin().await?;
+    lock_ark(&mut tx, user_id, account.ark_version).await?;
     let removed = sqlx::query(
         "DELETE FROM e2ee_slots WHERE user_id = ? AND kind = 3 AND ark_version = ?
          AND slot_id = ?",
@@ -190,6 +229,7 @@ pub async fn remove(
         .ok_or(AppError::NotFound)?;
 
     let mut tx = pool.begin().await?;
+    lock_ark(&mut tx, user_id, account.ark_version).await?;
     let event = match slot.kind {
         KIND_PASSWORD => {
             // §11.3: with the password slot off, files open only on devices

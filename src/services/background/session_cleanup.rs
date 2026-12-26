@@ -33,6 +33,10 @@ pub async fn session_cleanup_loop(pool: SqlitePool, unlock_state: UnlockState) {
             tracing::error!(error = %e, "Session cleanup: failed to prune revoked device tokens");
         }
 
+        if let Err(e) = crate::services::e2ee::pairing::prune(&pool).await {
+            tracing::error!(error = %e, "Session cleanup: failed to prune unapproved devices");
+        }
+
         if let Err(e) = key_service::lock_users_without_sessions(&pool, &unlock_state).await {
             tracing::error!(error = %e, "Session cleanup: failed to lock idle accounts");
         }

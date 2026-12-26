@@ -46,6 +46,10 @@ pub struct LoginRequest {
     /// with this name instead of a session.
     #[serde(default)]
     pub device_name: Option<String>,
+    /// With `device_name`, for E2EE accounts: a *pending* device token that
+    /// can only pair with another device (e2ee.md §11.2).
+    #[serde(default)]
+    pub pending: bool,
 }
 
 #[derive(Serialize)]
@@ -157,6 +161,11 @@ pub async fn login(
         }
     };
 
+    if body.pending && body.device_name.is_none() {
+        return Err(AppError::BadRequest(
+            "A pending sign-in needs a device_name.".into(),
+        ));
+    }
     let (result, device) = match body.device_name.as_deref() {
         None => (
             auth_service::login_with(pool.inner(), config.inner(), &body.username, credential)
@@ -168,8 +177,21 @@ pub async fn login(
             devices::valid_name(name)?;
             let user =
                 auth_service::check_credentials(pool.inner(), &body.username, credential).await?;
+            let state = if body.pending {
+                e2ee::account::find(pool.inner(), &user.id)
+                    .await?
+                    .ok_or_else(|| {
+                        AppError::Validation(
+                            "Only end-to-end encrypted accounts approve new devices.".into(),
+                        )
+                    })?;
+                devices::STATE_PENDING
+            } else {
+                devices::STATE_ACTIVE
+            };
             let (device, token) =
-                devices::create(pool.inner(), &user.id, name, devices::VIA_LOGIN).await?;
+                devices::create_in_state(pool.inner(), &user.id, name, devices::VIA_LOGIN, state)
+                    .await?;
             let id = device.id.clone();
             let view = device.view(Some(&id));
             let result = auth_service::LoginResult {
@@ -180,14 +202,16 @@ pub async fn login(
             (result, Some(view))
         }
     };
-    key_service::unlock_after_login(
-        pool.inner(),
-        master_key.inner(),
-        unlock_state.inner(),
-        &result.user.id,
-        credential.secret(),
-    )
-    .await;
+    if !body.pending {
+        key_service::unlock_after_login(
+            pool.inner(),
+            master_key.inner(),
+            unlock_state.inner(),
+            &result.user.id,
+            credential.secret(),
+        )
+        .await;
+    }
 
     Ok(Json(LoginResponse {
         token: result.token,

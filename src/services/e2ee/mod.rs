@@ -17,11 +17,14 @@
 
 pub mod account;
 pub mod b64;
+pub mod devices;
 pub mod events;
 pub mod login;
+pub mod pairing;
 pub mod password;
 pub mod records;
 pub mod recovery;
+pub mod rotate;
 pub mod slots;
 
 use irondrive_crypto::Id;

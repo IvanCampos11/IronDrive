@@ -9,6 +9,7 @@
 use irondrive_crypto::slots::SlotKind;
 use serde::{Deserialize, Serialize};
 
+use super::devices::{self, DeviceIn, DeviceKeysOut, Signer, KIND_APP};
 use super::login::{auth_key_text, Prelogin, KDF_V1};
 use super::password::check_salt;
 use super::records::{self, BundleIn, BundleOut, SlotIn, SlotRow};
@@ -85,6 +86,10 @@ pub struct SetupRequest {
     /// "No recovery", confirmed by the user after the warning (§18).
     #[serde(default)]
     pub no_recovery: bool,
+    /// The device making the request adds itself: its keys, certificate and
+    /// slot (only with a device token).
+    #[serde(default)]
+    pub device: Option<DeviceIn>,
 }
 
 /// The account as its owner's clients see it.
@@ -100,6 +105,8 @@ pub struct AccountState {
     #[serde(with = "b64")]
     pub enc_private: Vec<u8>,
     pub slots: Vec<SlotRow>,
+    /// Devices with keys: their public keys and certificates.
+    pub devices: Vec<DeviceKeysOut>,
     pub recovery_key: Option<RecoveryKeyOut>,
     pub no_recovery_at: Option<String>,
     /// A recovery path went away on its own; clients ask for a new one.
@@ -134,6 +141,7 @@ pub async fn state(pool: &DbPool, user_id: &str) -> Result<AccountState, AppErro
         bundles: bundles.iter().map(|b| b.public(user_id)).collect(),
         enc_private,
         slots: records::slots(pool, user_id).await?,
+        devices: devices::list(pool, user_id).await?,
         recovery_key: recovery::status(pool, user_id).await?,
         no_recovery_at: account.no_recovery_at,
         recovery_needed: account.recovery_needed,
@@ -164,10 +172,12 @@ pub async fn public_keys(pool: &DbPool, user_id: &str) -> Result<PublicKeysOut, 
     })
 }
 
-/// Turn on E2EE. Returns the new state.
+/// Turn on E2EE. `current_device` is the device whose token made the
+/// request, if any. Returns the new state.
 pub async fn setup(
     pool: &DbPool,
     user_id: &str,
+    current_device: Option<&str>,
     req: &SetupRequest,
 ) -> Result<AccountState, AppError> {
     if find(pool, user_id).await?.is_some() {
@@ -220,11 +230,42 @@ pub async fn setup(
         Some(r) => Some(r.check(&uid, 1, &signer)?),
         None => None,
     };
-    if recovery.is_none() && !req.no_recovery {
+    let device = match (&req.device, current_device) {
+        (Some(d), Some(device_id)) => {
+            let (name,): (String,) =
+                sqlx::query_as("SELECT name FROM devices WHERE id = ? AND user_id = ?")
+                    .bind(device_id)
+                    .bind(user_id)
+                    .fetch_one(pool)
+                    .await?;
+            let signer = Signer {
+                user_id: uid,
+                ark_version: 1,
+                key: &signer,
+                key_version: 1,
+            };
+            let kind = devices::valid_kind(&d.kind)?;
+            let checked = devices::check_device(
+                &signer,
+                device_id,
+                &name,
+                kind,
+                d.keys.check()?,
+                &d.certificate,
+                &d.slot,
+            )?;
+            Some((device_id, checked))
+        }
+        (Some(_), None) => return Err(malformed("device")),
+        (None, _) => None,
+    };
+    // The desktop app counts once there's another way in (slots.rs).
+    let app_path = password_slot.is_some() && matches!(&device, Some((_, d)) if d.kind == KIND_APP);
+    let has_path = recovery.is_some() || app_path;
+    if !has_path && !req.no_recovery {
         return Err(recovery_path_required());
     }
-    if password_slot.is_none() && recovery.is_none() {
-        // Nothing but a device could open the ARK, and devices come later.
+    if password_slot.is_none() && recovery.is_none() && device.is_none() {
         return Err(super::last_slot());
     }
     let auth_hash = match &auth_text {
@@ -243,7 +284,7 @@ pub async fn setup(
     .bind(login)
     .bind(i64::from(KDF_V1))
     .bind(&salt)
-    .bind(recovery.is_none())
+    .bind(!has_path)
     .execute(&mut *tx)
     .await?;
     if created.rows_affected() != 1 {
@@ -255,12 +296,16 @@ pub async fn setup(
     if let Some((record, signature)) = &password_slot {
         records::insert_slot(&mut tx, user_id, record, signature).await?;
     }
+    if let Some((device_id, checked)) = &device {
+        devices::store_in(&mut tx, user_id, device_id, checked).await?;
+    }
     match &recovery {
         Some(key) => {
             recovery::store_in(&mut tx, user_id, key).await?;
             events::record(&mut tx, user_id, events::RECOVERY_KEY_ADDED, None).await?;
         }
-        None => events::record(&mut tx, user_id, events::NO_RECOVERY, None).await?,
+        None if !has_path => events::record(&mut tx, user_id, events::NO_RECOVERY, None).await?,
+        None => {}
     }
     if let Some(hash) = &auth_hash {
         sqlx::query(

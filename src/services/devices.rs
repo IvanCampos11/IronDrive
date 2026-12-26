@@ -21,6 +21,8 @@ use crate::services::auth_service;
 
 pub const TOKEN_PREFIX: &str = "idv1_";
 pub const STATE_ACTIVE: &str = "active";
+/// Signed in, waiting for approval from another device (e2ee.md §11.2).
+pub const STATE_PENDING: &str = "pending";
 pub const VIA_LOGIN: &str = "login";
 pub const VIA_SETTINGS: &str = "settings";
 
@@ -114,17 +116,30 @@ pub async fn create(
     name: &str,
     via: &str,
 ) -> Result<(Device, String), AppError> {
+    create_in_state(pool, user_id, name, via, STATE_ACTIVE).await
+}
+
+/// [`create`] in a given state: [`STATE_PENDING`] for a new device of an
+/// E2EE account that another device will approve.
+pub async fn create_in_state(
+    pool: &DbPool,
+    user_id: &str,
+    name: &str,
+    via: &str,
+    state: &str,
+) -> Result<(Device, String), AppError> {
     let name = valid_name(name)?;
     let token = new_token();
     let device = sqlx::query_as::<_, Device>(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO devices (id, user_id, name, token_hash, created_via, last_used_at)
-         VALUES (?, ?, ?, ?, ?, {NOW})
+        "INSERT INTO devices (id, user_id, name, token_hash, state, created_via, last_used_at)
+         VALUES (?, ?, ?, ?, ?, ?, {NOW})
          RETURNING {COLUMNS}"
     )))
     .bind(Uuid::new_v4().to_string())
     .bind(user_id)
     .bind(&name)
     .bind(hash_token(&token))
+    .bind(state)
     .bind(via)
     .fetch_one(pool)
     .await?;
@@ -164,25 +179,36 @@ pub async fn rename(
 /// Revoke one of the user's devices. `NotFound` if it isn't theirs.
 pub async fn revoke(pool: &DbPool, user_id: &str, device_id: &str) -> Result<(), AppError> {
     let mut tx = pool.begin().await?;
+    if !revoke_in(&mut tx, user_id, device_id).await? {
+        return Err(AppError::NotFound);
+    }
+    tx.commit().await?;
+    tracing::info!(user_id, device_id, "Device token revoked");
+    Ok(())
+}
+
+/// [`revoke`] on an open transaction. An E2EE device's keys and slot go
+/// with it (e2ee.md §7.5). `false` if the device isn't the user's.
+pub async fn revoke_in(
+    conn: &mut sqlx::SqliteConnection,
+    user_id: &str,
+    device_id: &str,
+) -> Result<bool, AppError> {
+    crate::services::e2ee::devices::forget_in(conn, user_id, &[device_id.to_string()]).await?;
     sqlx::query(
         "INSERT OR IGNORE INTO revoked_device_tokens (token_hash, user_id)
          SELECT token_hash, user_id FROM devices WHERE id = ? AND user_id = ?",
     )
     .bind(device_id)
     .bind(user_id)
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await?;
     let deleted = sqlx::query("DELETE FROM devices WHERE id = ? AND user_id = ?")
         .bind(device_id)
         .bind(user_id)
-        .execute(&mut *tx)
+        .execute(&mut *conn)
         .await?;
-    if deleted.rows_affected() == 0 {
-        return Err(AppError::NotFound);
-    }
-    tx.commit().await?;
-    tracing::info!(user_id, device_id, "Device token revoked");
-    Ok(())
+    Ok(deleted.rows_affected() == 1)
 }
 
 /// Revoke every device of `user_id` inside a transaction that also drops
@@ -191,6 +217,7 @@ pub async fn revoke_all_in(
     conn: &mut sqlx::SqliteConnection,
     user_id: &str,
 ) -> Result<u64, AppError> {
+    crate::services::e2ee::devices::forget_all_in(conn, user_id, None).await?;
     sqlx::query(
         "INSERT OR IGNORE INTO revoked_device_tokens (token_hash, user_id)
          SELECT token_hash, user_id FROM devices WHERE user_id = ?",

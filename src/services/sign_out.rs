@@ -50,6 +50,8 @@ pub(crate) async fn others_in(
     user_id: &str,
     keep: Option<&str>,
 ) -> Result<SignedOut, AppError> {
+    // E2EE devices lose their slots with their tokens.
+    crate::services::e2ee::devices::forget_all_in(conn, user_id, keep).await?;
     let sessions = sqlx::query("DELETE FROM sessions WHERE user_id = ? AND token_hash IS NOT ?")
         .bind(user_id)
         .bind(keep)

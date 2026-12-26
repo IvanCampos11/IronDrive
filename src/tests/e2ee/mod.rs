@@ -3,6 +3,9 @@
 
 mod accounts;
 mod client;
+mod devices;
+mod new_device;
+mod pairing;
 mod recovery;
 
 use rocket::http::{ContentType, Status};
