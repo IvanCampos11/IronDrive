@@ -181,7 +181,11 @@ async fn the_desktop_app_sets_up_with_its_own_slot() {
 
 /// The rotation request for `alice` to a new ARK and new keys, keeping
 /// `keep` and removing `remove`. Moves `alice` to the new ARK and keys.
-fn rotation(alice: &mut Account, keep: &[&NewDevice], remove: Option<&NewDevice>) -> Value {
+pub(super) fn rotation(
+    alice: &mut Account,
+    keep: &[&NewDevice],
+    remove: Option<&NewDevice>,
+) -> Value {
     let old_keys = std::mem::replace(&mut alice.keys, AccountKeys::generate().unwrap());
     alice.ark = Key::generate().unwrap();
     alice.ark_version = 2;

@@ -127,12 +127,13 @@ pub async fn create_folder(
     sqlx::query(
         "INSERT INTO e2ee_entries (id, container_type, container_id, parent_id, kind, enc_name,
              name_key_version, name_mac, created_by)
-         VALUES (?, ?, ?, ?, 'folder', ?, ?, ?, ?)",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&id)
     .bind(CONTAINER)
     .bind(&container.id)
     .bind(parent)
+    .bind(tree::FOLDER)
     .bind(&req.name.enc_name)
     .bind(i64::from(req.name.name_key_version))
     .bind(&req.name.name_mac)

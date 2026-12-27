@@ -333,6 +333,11 @@ pub async fn commit(
         .filter(|l| l.user_id == ctx.user_id)
         .ok_or(AppError::NotFound)?;
     let container = Container::library(&lib);
+    // A new version of an existing file needs If-Match: refuse before
+    // anything is assembled.
+    if tree::entry(pool, &row.entry_id).await?.is_some() {
+        require_if_match(ctx.precondition)?;
+    }
     let (entry_id, version_id) = (
         parse_id("entry_id", &row.entry_id)?,
         parse_id("version_id", &row.version_id)?,
@@ -446,12 +451,13 @@ pub async fn commit(
             sqlx::query(
                 "INSERT INTO e2ee_entries (id, container_type, container_id, parent_id, kind,
                      enc_name, name_key_version, name_mac, created_by)
-                 VALUES (?, ?, ?, ?, 'file', ?, ?, ?, ?)",
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(&entry_id)
             .bind(CONTAINER)
             .bind(&container.id)
             .bind(&parent)
+            .bind(tree::FILE)
             .bind(&new.name.enc_name)
             .bind(i64::from(new.name.name_key_version))
             .bind(&new.name.name_mac)

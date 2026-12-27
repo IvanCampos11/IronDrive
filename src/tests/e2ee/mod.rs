@@ -4,10 +4,14 @@
 mod accounts;
 mod client;
 mod devices;
+mod drive;
+mod files;
 mod new_device;
 mod pairing;
 mod reauth;
 mod recovery;
+mod safety;
+mod uploads;
 
 use rocket::http::{ContentType, Status};
 use rocket::local::asynchronous::Client;
@@ -26,12 +30,44 @@ pub const NEW_PASSWORD: &str = "copper meadow violin 4711 glacier tram";
 
 /// A server like the one in `library_fs`, with E2EE on or off.
 pub async fn server(tmp: &tempfile::TempDir, e2ee: bool) -> Client {
-    let data_dir = tmp.path().join("data");
+    server_with(tmp, e2ee, Setup::default()).await
+}
+
+/// How [`server_with`] differs from [`server`].
+pub struct Setup {
+    pub chunk_size_bytes: u64,
+    /// Another server's data folder (its blob store), instead of one in `tmp`.
+    pub data_dir: Option<std::path::PathBuf>,
+    /// A database file to start from (e.g. an older copy).
+    pub db_file: Option<std::path::PathBuf>,
+}
+
+impl Default for Setup {
+    fn default() -> Self {
+        Setup {
+            chunk_size_bytes: 8_388_608,
+            data_dir: None,
+            db_file: None,
+        }
+    }
+}
+
+pub async fn server_with(tmp: &tempfile::TempDir, e2ee: bool, setup: Setup) -> Client {
+    let data_dir = setup
+        .data_dir
+        .clone()
+        .unwrap_or_else(|| tmp.path().join("data"));
     let db_dir = tmp.path().join("db");
+    let chunk_size_bytes = setup.chunk_size_bytes;
     for dir in ["libraries", "spaces", ".chunks"] {
         tokio::fs::create_dir_all(data_dir.join(dir)).await.unwrap();
     }
     tokio::fs::create_dir_all(&db_dir).await.unwrap();
+    if let Some(file) = &setup.db_file {
+        tokio::fs::copy(file, db_dir.join("irondrive.db"))
+            .await
+            .unwrap();
+    }
     let secret_key = {
         use base64::Engine;
         base64::engine::general_purpose::STANDARD.encode([0xCDu8; 32])
@@ -43,7 +79,7 @@ pub async fn server(tmp: &tempfile::TempDir, e2ee: bool) -> Client {
         default_quota_bytes: 5_368_709_120,
         max_upload_bytes: 1_048_576,
         session_expiry_hours: 168,
-        chunk_size_bytes: 8_388_608,
+        chunk_size_bytes,
         chunk_upload_expiry_hours: 24,
         max_parallel_chunks: 4,
         integrity_scan_enabled: false,
@@ -62,7 +98,13 @@ pub async fn server(tmp: &tempfile::TempDir, e2ee: bool) -> Client {
     services::library_service::load_server_mode_keys(&pool, &master_key, &unlock_state)
         .await
         .unwrap();
+    let blobs = crate::services::blobs::Blobs::local(&config);
+    crate::services::blobs::check_identity(&pool, blobs.store())
+        .await
+        .unwrap()
+        .unwrap();
     let rocket = rocket::build()
+        .manage(blobs)
         .manage(crate::backup::BackupConfig::for_tests(
             db_dir.join("backups"),
         ))

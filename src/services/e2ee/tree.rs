@@ -20,7 +20,7 @@ use irondrive_crypto::error::Field;
 use irondrive_crypto::format::chain::{ChainKind, ChainRecord};
 use irondrive_crypto::Error as CryptoError;
 use rocket::http::Status;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use sqlx::SqliteConnection;
 
 use super::library::{LibraryRow, CONTAINER};
@@ -121,7 +121,6 @@ pub async fn entry_in(
 
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct NodeKeyRow {
-    pub node_id: String,
     pub key_version: i64,
     pub parent_id: String,
     pub parent_key_version: i64,
@@ -134,7 +133,7 @@ where
     E: sqlx::Executor<'c, Database = sqlx::Sqlite>,
 {
     Ok(sqlx::query_as::<_, NodeKeyRow>(
-        "SELECT node_id, key_version, parent_id, parent_key_version, epoch, record
+        "SELECT key_version, parent_id, parent_key_version, epoch, record
          FROM e2ee_node_keys WHERE node_id = ? ORDER BY key_version",
     )
     .bind(node_id)
@@ -148,7 +147,7 @@ async fn node_key(
     version: u32,
 ) -> Result<Option<NodeKeyRow>, AppError> {
     Ok(sqlx::query_as::<_, NodeKeyRow>(
-        "SELECT node_id, key_version, parent_id, parent_key_version, epoch, record
+        "SELECT key_version, parent_id, parent_key_version, epoch, record
          FROM e2ee_node_keys WHERE node_id = ? AND key_version = ?",
     )
     .bind(node_id)
