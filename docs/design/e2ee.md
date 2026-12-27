@@ -941,7 +941,9 @@ client-login accounts, which works whether or not the password slot is on)
 or the recovery key's signature over a fresh challenge from `POST
 /api/v1/e2ee/reauth`. Otherwise a stolen device that's still signed in could
 remove every other device and its slot. Those challenges have their own
-table, so one is never accepted by the recovery sign-in. Proving another
+table, so one is never accepted by the recovery sign-in, and each is made
+for one action (removing one device, or signing out everywhere else) and
+used up by the first attempt. Proving another
 device instead (a signature by that device's key) needs a new signed record,
 so it waits for a format change; the password covers every account until
 then. A device signing itself out needs nothing.

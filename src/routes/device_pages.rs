@@ -17,7 +17,7 @@ use crate::guards::caller_token::CallerToken;
 use crate::guards::csrf_guard::{ensure_csrf_token, validate_csrf};
 use crate::guards::SessionSetupComplete;
 use crate::routes::encryption::{UNLOCK_ATTEMPTS, UNLOCK_WINDOW_SECS};
-use crate::services::e2ee::reauth::{self, Reauth};
+use crate::services::e2ee::reauth::{self, Action, Reauth};
 use crate::services::rate_limit::RateLimiter;
 use crate::services::{auth_service, devices, sign_out};
 
@@ -123,9 +123,15 @@ pub async fn revoke_device(
         .await
         .map_err(back)?
     {
-        reauth::confirm(pool.inner(), rate_limiter, &user.0.id, Some(&form.reauth()))
-            .await
-            .map_err(back)?;
+        reauth::confirm(
+            pool.inner(),
+            rate_limiter,
+            &user.0.id,
+            Some(&form.reauth()),
+            &Action::RemoveDevice(id.to_string()),
+        )
+        .await
+        .map_err(back)?;
     }
     devices::revoke(pool.inner(), &user.0.id, id)
         .await
@@ -152,9 +158,15 @@ pub async fn sign_out_others(
         .await
         .map_err(back)?
     {
-        reauth::confirm(pool.inner(), rate_limiter, &user.0.id, Some(&form.reauth()))
-            .await
-            .map_err(back)?;
+        reauth::confirm(
+            pool.inner(),
+            rate_limiter,
+            &user.0.id,
+            Some(&form.reauth()),
+            &Action::SignOutOthers,
+        )
+        .await
+        .map_err(back)?;
     }
     let done = sign_out::others(pool.inner(), &user.0.id, caller.0.as_deref())
         .await

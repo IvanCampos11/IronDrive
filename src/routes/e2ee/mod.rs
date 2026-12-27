@@ -185,17 +185,21 @@ pub async fn security_log(
 
 /// POST /api/v1/e2ee/reauth — a challenge to sign with the recovery key
 /// instead of sending the password, when removing another device that can
-/// open the account's files (`services::e2ee::reauth`). `404` without a
-/// recovery key.
-#[post("/api/v1/e2ee/reauth")]
+/// open the account's files (`services::e2ee::reauth`). It confirms only
+/// the action in the body. `404` without a recovery key.
+#[post("/api/v1/e2ee/reauth", format = "json", data = "<body>")]
 pub async fn reauth_challenge(
     _on: E2eeOn,
     pool: &State<DbPool>,
     rate_limiter: &State<RateLimiter>,
     user: AuthenticatedUser,
+    body: Json<reauth::ChallengeRequest>,
 ) -> Result<Json<reauth::Challenge>, AppError> {
+    let action = body.action()?;
     password_attempt(rate_limiter.inner(), &user.0.id)?;
-    Ok(Json(reauth::start(pool.inner(), &user.0.id).await?))
+    Ok(Json(
+        reauth::start(pool.inner(), &user.0.id, &action).await?,
+    ))
 }
 
 /// GET /api/v1/users/<id>/keys — an account's public bundles, for sealing

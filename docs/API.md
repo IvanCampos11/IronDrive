@@ -618,14 +618,17 @@ set is checked again inside the transaction. `200`: the account.
 ### `POST /api/v1/e2ee/reauth`
 
 Signed in (any token). A challenge to sign with the recovery key instead of
-sending the password when removing another device that holds a slot. `200`:
-`{"challenge_id", "challenge", "user_id", "recovery_id", "salt"}`; the client
-derives the recovery key's keys from `user_id` and `salt` and signs the
-recovery-challenge record over `challenge` (as for
-[`recover/open`](#post-apiv1e2eerecoveropen)). It lasts 10 minutes and is
-used once, right or wrong; it's never accepted by the recovery sign-in, nor
-the other way round. `404` if the account has no recovery key. Rate limited
-with the other password checks.
+sending the password when removing another device that holds a slot. Body:
+what it's for, `{"action": "remove_device", "device_id"}` or `{"action":
+"sign_out_others"}` (anything else: `422 validation`). `200`:
+`{"challenge_id", "challenge", "user_id", "recovery_id", "salt", "action"}`;
+the client derives the recovery key's keys from `user_id` and `salt` and
+signs the recovery-challenge record over `challenge` (as for
+[`recover/open`](#post-apiv1e2eerecoveropen)). It confirms only that
+action (removing that device, or signing out everywhere else), lasts 10
+minutes and is used once, right or wrong; it's never accepted by the
+recovery sign-in, nor the other way round. `404` if the account has no
+recovery key. Rate limited with the other password checks.
 
 ### Signing in with a recovery key
 

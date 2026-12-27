@@ -11,7 +11,7 @@ use crate::guards::auth_guard::{AuthenticatedUser, CurrentDevice};
 use crate::guards::caller_token::CallerToken;
 use crate::routes::encryption::{UNLOCK_ATTEMPTS, UNLOCK_WINDOW_SECS};
 use crate::services::devices::{self, DeviceView};
-use crate::services::e2ee::reauth::{self, Reauth};
+use crate::services::e2ee::reauth::{self, Action, Reauth};
 use crate::services::rate_limit::RateLimiter;
 use crate::services::sign_out::{self, SignedOut};
 use crate::services::unlock_state::UnlockState;
@@ -124,6 +124,7 @@ pub async fn revoke_device(
             rate_limiter.inner(),
             &user.0.id,
             body.as_deref(),
+            &Action::RemoveDevice(id.to_string()),
         )
         .await?;
     }
@@ -157,6 +158,7 @@ pub async fn sign_out_others(
             rate_limiter.inner(),
             &user.0.id,
             body.as_deref(),
+            &Action::SignOutOthers,
         )
         .await?;
     }

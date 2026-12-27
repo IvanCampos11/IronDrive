@@ -14,6 +14,11 @@ fn url(device: &NewDevice) -> String {
     format!("/api/v1/devices/{}", device.id)
 }
 
+/// The body asking for a challenge to remove `device`.
+fn remove(device: &NewDevice) -> Value {
+    json!({ "action": "remove_device", "device_id": device.id })
+}
+
 /// `DELETE` without any body.
 async fn bare_delete(client: &Client, token: &str, url: &str) -> (Status, Value) {
     let r = client
@@ -141,8 +146,15 @@ async fn the_recovery_key_can_confirm_instead() {
     let tablet = approved(&client, &alice, "Tablet", "browser").await;
     let phone = approved(&client, &alice, "Phone", "browser").await;
 
-    let (s, ch) = post(&client, &phone.token, "/api/v1/e2ee/reauth", json!({})).await;
+    let (s, ch) = post(
+        &client,
+        &phone.token,
+        "/api/v1/e2ee/reauth",
+        remove(&laptop),
+    )
+    .await;
     assert_eq!(s, Status::Ok, "{ch}");
+    assert_eq!(ch["action"], json!(format!("remove_device:{}", laptop.id)));
     assert_eq!(
         ch["recovery_id"],
         json!(recovery.recovery_id.to_hyphenated())
@@ -158,7 +170,13 @@ async fn the_recovery_key_can_confirm_instead() {
     assert_eq!((s, code(&v)), (Status::Forbidden, "bad_passphrase"));
 
     // A signature by another key doesn't do.
-    let (_, ch) = post(&client, &phone.token, "/api/v1/e2ee/reauth", json!({})).await;
+    let (_, ch) = post(
+        &client,
+        &phone.token,
+        "/api/v1/e2ee/reauth",
+        remove(&tablet),
+    )
+    .await;
     let other = super::client::Recovery {
         key: irondrive_crypto::recovery::RecoveryKey::generate().unwrap(),
         recovery_id: recovery.recovery_id,
@@ -173,7 +191,13 @@ async fn the_recovery_key_can_confirm_instead() {
     assert_eq!((s, code(&v)), (Status::Forbidden, "bad_passphrase"));
 
     // These challenges aren't recovery sign-in challenges.
-    let (_, ch) = post(&client, &phone.token, "/api/v1/e2ee/reauth", json!({})).await;
+    let (_, ch) = post(
+        &client,
+        &phone.token,
+        "/api/v1/e2ee/reauth",
+        remove(&tablet),
+    )
+    .await;
     let (s, _) = anon(
         &client,
         "/api/v1/e2ee/recover/open",
@@ -185,6 +209,129 @@ async fn the_recovery_key_can_confirm_instead() {
         get(&client, &tablet.token, "/api/v1/devices").await.0,
         Status::Ok
     );
+}
+
+#[tokio::test]
+async fn a_recovery_proof_only_confirms_what_it_was_made_for() {
+    let tmp = tempfile::tempdir().unwrap();
+    let client = server(&tmp, true).await;
+    let (alice, _) = e2ee_user(&client, "alice").await;
+    let keys = alice.recovery.as_ref().unwrap().keys(&alice.uid);
+    let laptop = approved(&client, &alice, "Laptop", "app").await;
+    let tablet = approved(&client, &alice, "Tablet", "browser").await;
+    let phone = approved(&client, &alice, "Phone", "browser").await;
+    let reauth = |body: Value| {
+        let client = &client;
+        let token = phone.token.clone();
+        async move { post(client, &token, "/api/v1/e2ee/reauth", body).await }
+    };
+
+    // Asking needs a known action.
+    for body in [
+        json!({}),
+        json!({ "action": "remove_device" }),
+        json!({ "action": "sign_out_others", "device_id": laptop.id }),
+        json!({ "action": "recover" }),
+    ] {
+        let (s, v) = reauth(body.clone()).await;
+        assert_eq!(
+            (s, code(&v)),
+            (Status::UnprocessableEntity, "validation"),
+            "{body}"
+        );
+    }
+
+    // Made for the laptop: it doesn't remove the tablet, and that try
+    // used it up, so it can't remove the laptop afterwards either.
+    let (_, ch) = reauth(remove(&laptop)).await;
+    let proof = json!({ "recovery_proof": {
+        "challenge_id": ch["challenge_id"],
+        "signature": alice.sign_challenge(&keys, &ch),
+    }});
+    let (s, v) = delete(&client, &phone.token, &url(&tablet), proof.clone()).await;
+    assert_eq!((s, code(&v)), (Status::Forbidden, "bad_passphrase"), "{v}");
+    let (s, v) = delete(&client, &phone.token, &url(&laptop), proof).await;
+    assert_eq!((s, code(&v)), (Status::Forbidden, "bad_passphrase"), "{v}");
+    for d in [&laptop, &tablet] {
+        assert_eq!(
+            get(&client, &d.token, "/api/v1/devices").await.0,
+            Status::Ok
+        );
+    }
+
+    // Made for removing one device, it doesn't sign everyone else out.
+    let (_, ch) = reauth(remove(&laptop)).await;
+    let proof = json!({ "recovery_proof": {
+        "challenge_id": ch["challenge_id"],
+        "signature": alice.sign_challenge(&keys, &ch),
+    }});
+    let (s, v) = post(
+        &client,
+        &alice.token,
+        "/api/v1/devices/sign-out-others",
+        proof,
+    )
+    .await;
+    assert_eq!((s, code(&v)), (Status::Forbidden, "bad_passphrase"), "{v}");
+}
+
+/// Its own test, so the attempts above don't use up the password budget.
+#[tokio::test]
+async fn a_recovery_proof_only_confirms_for_its_own_account() {
+    let tmp = tempfile::tempdir().unwrap();
+    let client = server(&tmp, true).await;
+    let (alice, _) = e2ee_user(&client, "alice").await;
+    let keys = alice.recovery.as_ref().unwrap().keys(&alice.uid);
+    for name in ["Laptop", "Tablet", "Phone"] {
+        approved(&client, &alice, name, "browser").await;
+    }
+
+    // Another account's challenge isn't this one's.
+    let (bob, _) = e2ee_user(&client, "bob").await;
+    let bob_keys = bob.recovery.as_ref().unwrap().keys(&bob.uid);
+    let (_, ch) = post(
+        &client,
+        &bob.token,
+        "/api/v1/e2ee/reauth",
+        json!({ "action": "sign_out_others" }),
+    )
+    .await;
+    let proof = json!({ "recovery_proof": {
+        "challenge_id": ch["challenge_id"],
+        "signature": bob.sign_challenge(&bob_keys, &ch),
+    }});
+    let (s, v) = post(
+        &client,
+        &alice.token,
+        "/api/v1/devices/sign-out-others",
+        proof,
+    )
+    .await;
+    assert_eq!((s, code(&v)), (Status::Forbidden, "bad_passphrase"), "{v}");
+
+    // The right one works, for what it was made for.
+    let (s, ch) = post(
+        &client,
+        &alice.token,
+        "/api/v1/e2ee/reauth",
+        json!({ "action": "sign_out_others" }),
+    )
+    .await;
+    assert_eq!(ch["action"], "sign_out_others", "{ch}");
+    assert_eq!(s, Status::Ok);
+    let proof = json!({ "recovery_proof": {
+        "challenge_id": ch["challenge_id"],
+        "signature": alice.sign_challenge(&keys, &ch),
+    }});
+    let (s, v) = post(
+        &client,
+        &alice.token,
+        "/api/v1/devices/sign-out-others",
+        proof,
+    )
+    .await;
+    assert_eq!(s, Status::Ok, "{v}");
+    assert_eq!(v["devices"], 3);
 }
 
 #[tokio::test]
