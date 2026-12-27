@@ -55,7 +55,10 @@ impl Encoded {
         let accept = accept?;
         [("br", self.br), ("gzip", self.gzip)]
             .into_iter()
-            .find_map(|(coding, bytes)| Some((coding, bytes?)).filter(|_| accepts(accept, coding)))
+            .find_map(|(coding, bytes)| match bytes {
+                Some(bytes) if accepts(accept, coding) => Some((coding, bytes)),
+                _ => None,
+            })
     }
 }
 
@@ -140,6 +143,7 @@ impl WebApp {
     }
 
     /// The names of the files that have copies.
+    #[cfg(test)]
     pub fn encoded_names(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.encoded.keys().copied()
     }
