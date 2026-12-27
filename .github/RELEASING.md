@@ -71,22 +71,14 @@ in `Cargo.toml` is only used for local builds.
   No review approval is required, so you can merge your own PRs. Admins can
   bypass in an emergency.
 - Branches are deleted automatically after their PR is merged.
-- Secret `APP_MANIFEST_SIGNING_KEY` (optional until the E2EE beta): the
-  minisign secret key that signs the web app's `app-manifest.json`
-  (docs/design/e2ee.md §12.2.8). Without it, releases attach the manifest
-  unsigned, with a warning. Setting it up, once:
-  1. On a machine you trust: `minisign -G -W -p app-manifest.pub -s
-     app-manifest.key` (`-W`: no password, CI can't type one). Keep an
-     offline copy of `app-manifest.key`; losing it means a new key that
-     users have to learn about.
-  2. Store the whole contents of `app-manifest.key` as the repository
-     secret `APP_MANIFEST_SIGNING_KEY` (Settings → Secrets and variables →
-     Actions).
-  3. In a PR, replace `web/app-manifest.pub` (a placeholder until then)
-     with the new `app-manifest.pub`, and add its second line (`RW…`) to
-     the README next to the web app.
-  4. Remove `app-manifest.key` from that machine, apart from the offline
-     copy.
+- Secret `APP_MANIFEST_SIGNING_KEY`: the minisign secret key that signs the
+  web app's `app-manifest.json` (docs/design/e2ee.md §12.2.8). Its public
+  key is `web/app-manifest.pub` (key ID `1C5DCD43A469CDF9`). The secret key
+  exists only as this repository secret; there is no other copy. If it's
+  ever lost or exposed, make a new pair (`minisign -G -W`), store the new
+  secret here, and replace `web/app-manifest.pub` and the key in
+  web/README.md in a PR. Releases signed with the old key stay checkable
+  with the old public key from git history.
 
   The release job signs, then checks the signature with
   `web/app-manifest.pub` (`node web/verify.mjs`). If the secret is set but
