@@ -1455,6 +1455,10 @@ pub async fn settings_page(
     let devices = crate::services::devices::list(pool.inner(), &user.0.id)
         .await
         .unwrap_or_default();
+    // Devices that can open E2EE files: signing them out asks for the password.
+    let slot_devices = crate::services::e2ee::reauth::slot_devices(pool.inner(), &user.0.id)
+        .await
+        .unwrap_or_default();
 
     Ok(Template::render(
         "settings/index",
@@ -1475,6 +1479,7 @@ pub async fn settings_page(
             recovery: recovery,
             notices: notices,
             devices: devices,
+            slot_devices: slot_devices,
             flash_kind: flash.as_ref().map(|f| f.kind().to_string()),
             flash_msg: flash.as_ref().map(|f| f.message().to_string()),
         },

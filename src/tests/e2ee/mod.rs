@@ -6,6 +6,7 @@ mod client;
 mod devices;
 mod new_device;
 mod pairing;
+mod reauth;
 mod recovery;
 
 use rocket::http::{ContentType, Status};
