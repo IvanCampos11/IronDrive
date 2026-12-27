@@ -6,48 +6,70 @@
 //! crate. IDs are hyphenated UUID strings, keys and seeds 32-byte arrays.
 //! Errors are `Error`s whose message is the crate's error code
 //! (`decrypt_failed`, `unsupported_kem`, …).
+//!
+//! Features: `crypto` (default) has everything above. `strength` adds the
+//! password rule of §11.3 (`checkPassword`), with zxcvbn's dictionaries. The
+//! app builds it on its own (`--no-default-features --features strength`)
+//! so only password screens download the dictionaries.
 
 // `deny`, not `forbid`: the code `#[wasm_bindgen]` generates may allow
 // unsafe for its glue. This crate itself has none; the crypto crate forbids it.
 #![deny(unsafe_code)]
 
+#[cfg(feature = "crypto")]
 use irondrive_crypto::records::{self, Principal, PublicKeys};
+#[cfg(feature = "crypto")]
 use irondrive_crypto::seal::{self as hpke_seal, KemPublicKey, KemSecretKey, KEM_XWING};
+#[cfg(feature = "crypto")]
 use irondrive_crypto::sign::{SigningKey, VerifyingKey, SIG_ALG_ED25519};
+#[cfg(feature = "crypto")]
 use irondrive_crypto::wrap::{self as key_wrap, WrapContext, WrapKind};
+#[cfg(feature = "crypto")]
 use irondrive_crypto::{kdf, Error, Id, Key};
+#[cfg(feature = "crypto")]
 use serde_json::Value;
 use wasm_bindgen::prelude::*;
 
+#[cfg(feature = "crypto")]
 mod files;
 #[cfg(feature = "selftest")]
 mod selftest;
+#[cfg(feature = "strength")]
+mod strength;
+#[cfg(feature = "crypto")]
 mod text;
 
+#[cfg(feature = "crypto")]
 pub(crate) fn js(e: Error) -> JsError {
     JsError::new(e.code())
 }
 
+#[cfg(feature = "crypto")]
 pub(crate) fn id(text: &str) -> Result<Id, JsError> {
     Id::parse(text).map_err(js)
 }
 
+#[cfg(feature = "crypto")]
 pub(crate) fn key(bytes: &[u8]) -> Result<Key, JsError> {
     Key::from_slice(bytes).map_err(js)
 }
 
+#[cfg(feature = "crypto")]
 fn kem_secret(seed: &[u8]) -> Result<KemSecretKey, JsError> {
     KemSecretKey::from_seed(key(seed)?).map_err(js)
 }
 
+#[cfg(feature = "crypto")]
 fn kem_public(bytes: &[u8]) -> Result<KemPublicKey, JsError> {
     KemPublicKey::from_bytes(KEM_XWING, bytes).map_err(js)
 }
 
+#[cfg(feature = "crypto")]
 fn verifying(bytes: &[u8]) -> Result<VerifyingKey, JsError> {
     VerifyingKey::from_bytes(SIG_ALG_ED25519, bytes).map_err(js)
 }
 
+#[cfg(feature = "crypto")]
 pub(crate) fn public_keys(sig_pub: &[u8], kem_pub: &[u8]) -> Result<PublicKeys, JsError> {
     Ok(PublicKeys {
         sig: verifying(sig_pub)?,
@@ -62,24 +84,28 @@ pub fn version() -> String {
 }
 
 /// 32 random bytes from `crypto.getRandomValues`: a key or a seed.
+#[cfg(feature = "crypto")]
 #[wasm_bindgen(js_name = randomKey)]
 pub fn random_key() -> Result<Vec<u8>, JsError> {
     Ok(Key::generate().map_err(js)?.as_bytes().to_vec())
 }
 
 /// The X-Wing public key (1216 bytes) of a 32-byte seed.
+#[cfg(feature = "crypto")]
 #[wasm_bindgen(js_name = kemPublicKey)]
 pub fn kem_public_key(seed: &[u8]) -> Result<Vec<u8>, JsError> {
     Ok(kem_secret(seed)?.public_key().to_bytes())
 }
 
 /// Seal v2 (§4.7) to an X-Wing public key.
+#[cfg(feature = "crypto")]
 #[wasm_bindgen]
 pub fn seal(public_key: &[u8], info: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, JsError> {
     hpke_seal::seal(&kem_public(public_key)?, info, plaintext).map_err(js)
 }
 
 /// Open a seal with the recipient's 32-byte seed.
+#[cfg(feature = "crypto")]
 #[wasm_bindgen(js_name = openSeal)]
 pub fn open_seal(seed: &[u8], info: &[u8], sealed: &[u8]) -> Result<Vec<u8>, JsError> {
     Ok(hpke_seal::open(&kem_secret(seed)?, info, sealed)
@@ -88,6 +114,7 @@ pub fn open_seal(seed: &[u8], info: &[u8], sealed: &[u8]) -> Result<Vec<u8>, JsE
 }
 
 /// The Ed25519 public key of a 32-byte seed.
+#[cfg(feature = "crypto")]
 #[wasm_bindgen(js_name = signingPublicKey)]
 pub fn signing_public_key(seed: &[u8]) -> Result<Vec<u8>, JsError> {
     Ok(SigningKey::from_seed(&key(seed)?)
@@ -97,12 +124,14 @@ pub fn signing_public_key(seed: &[u8]) -> Result<Vec<u8>, JsError> {
 }
 
 /// `sig_alg ‖ Ed25519 signature` (65 bytes).
+#[cfg(feature = "crypto")]
 #[wasm_bindgen]
 pub fn sign(seed: &[u8], message: &[u8]) -> Result<Vec<u8>, JsError> {
     Ok(SigningKey::from_seed(&key(seed)?).sign(message).to_vec())
 }
 
 /// Check a signature; throws `bad_signature` or `unsupported_sig_alg`.
+#[cfg(feature = "crypto")]
 #[wasm_bindgen]
 pub fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> Result<(), JsError> {
     verifying(public_key)?
@@ -111,6 +140,7 @@ pub fn verify(public_key: &[u8], message: &[u8], signature: &[u8]) -> Result<(),
 }
 
 /// Sign a seal and its info (§4.7).
+#[cfg(feature = "crypto")]
 #[wasm_bindgen(js_name = signSeal)]
 pub fn sign_seal(seed: &[u8], info: &[u8], sealed: &[u8]) -> Result<Vec<u8>, JsError> {
     let signer = SigningKey::from_seed(&key(seed)?);
@@ -120,6 +150,7 @@ pub fn sign_seal(seed: &[u8], info: &[u8], sealed: &[u8]) -> Result<Vec<u8>, JsE
 }
 
 /// Check a seal's signature.
+#[cfg(feature = "crypto")]
 #[wasm_bindgen(js_name = verifySeal)]
 pub fn verify_seal(
     public_key: &[u8],
@@ -134,6 +165,7 @@ pub fn verify_seal(
 /// `group_key`, `device_slot`, `recovery_slot`, `contact_slot`, `org_slot` or
 /// `link`; `fields` is a JSON object with the fields of that entry (IDs as
 /// UUID strings, numbers as numbers).
+#[cfg(feature = "crypto")]
 #[wasm_bindgen(js_name = sealInfo)]
 pub fn seal_info(purpose: &str, fields: &str) -> Result<Vec<u8>, JsError> {
     let f: Value = serde_json::from_str(fields).map_err(|_| JsError::new("malformed"))?;
@@ -191,6 +223,7 @@ pub fn seal_info(purpose: &str, fields: &str) -> Result<Vec<u8>, JsError> {
     })
 }
 
+#[cfg(feature = "crypto")]
 fn wrap_context(
     kind: u8,
     child_id: &str,
@@ -208,6 +241,7 @@ fn wrap_context(
 }
 
 /// Wrap a 32-byte key (§4.6).
+#[cfg(feature = "crypto")]
 #[wasm_bindgen]
 pub fn wrap(
     parent: &[u8],
@@ -231,6 +265,7 @@ pub fn wrap(
 }
 
 /// Open a wrap.
+#[cfg(feature = "crypto")]
 #[wasm_bindgen]
 pub fn unwrap(
     parent: &[u8],
@@ -256,12 +291,14 @@ pub fn unwrap(
 
 /// The keys of a password (§11.3): Argon2id 64 MiB, then HKDF. The keys are
 /// wiped from WASM memory when JS calls `free()`; the getters hand out copies.
+#[cfg(feature = "crypto")]
 #[wasm_bindgen]
 pub struct PasswordKeys {
     auth: Key,
     slot: Key,
 }
 
+#[cfg(feature = "crypto")]
 #[wasm_bindgen]
 impl PasswordKeys {
     /// The login key sent to the server.
@@ -278,6 +315,7 @@ impl PasswordKeys {
 }
 
 /// Run the password KDF.
+#[cfg(feature = "crypto")]
 #[wasm_bindgen(js_name = passwordKeys)]
 pub fn password_keys(
     kdf_version: u8,

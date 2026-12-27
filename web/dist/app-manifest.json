@@ -1,0 +1,15 @@
+{
+  "name": "IronDrive web app",
+  "version": "0.1.0",
+  "crypto": "0.1.0",
+  "files": {
+    "app.css": "sha384-STXlnJzh07M0bpWoODmCYpoNMxevAQRXoAbzvnmGfTNANBjhdDoLhGIgQktgjo+g",
+    "app.js": "sha384-uAE8ggzzJ09nd3BFMU8eb4/Axh4ZoY/H4X9PTYqzDZqevCUvYifaYHhNQ1xQpf2E",
+    "argon2-worker.js": "sha384-0ye1xjTCRC/g9rUpS0DWlQ8Q9ZakL5ZQoT2/iWENEmOuXToPPcNBdqkybNDuoJ8s",
+    "crypto-worker.js": "sha384-F32uAtRd+Ru5bi6sY6YCkGm5vyrpTg90qcI6VE+OSFSYAhLjhuFWrbgBoFtTdRMa",
+    "crypto.wasm": "sha384-VKSxnDZABo96Z7+pYEiHP7yPstQbfdNadmNxV1LQb8As/47q47ZZ0aHi5M1djqSi",
+    "icon.svg": "sha384-NDOdl6PMXpLcFvDIcV+tq4NVFp6P8I7u2rw3yZfYvNHs7hqnoXppCWtT8+ylL0mu",
+    "index.html": "sha384-SXYsW13LhHZxeGlilcFp8PkaLK6VnBXt1SnNpHhehIg8VZJ60UDfhWUpn/u2+ja2",
+    "strength.wasm": "sha384-Ufh+xaiSq7YQcroZ8DfOe2r4cAwn34JmRVYKv/F+6qbGEEabl4iv+VSTK5FzE62f"
+  }
+}

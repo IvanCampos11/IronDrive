@@ -11,13 +11,16 @@ RUN apt-get update \
         ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-COPY Cargo.toml Cargo.lock ./
+COPY Cargo.toml Cargo.lock build.rs ./
 COPY src ./src
 COPY crates ./crates
 COPY migrations ./migrations
 COPY templates ./templates
 COPY static ./static
 COPY Rocket.toml ./Rocket.toml
+# The E2EE browser app, built and committed (web/README.md); build.rs
+# compiles it into the binary.
+COPY web/dist ./web/dist
 
 RUN cargo build --release --locked
 

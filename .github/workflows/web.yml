@@ -1,0 +1,117 @@
+name: Web app
+
+# The browser app for end-to-end encrypted accounts (web/, docs/design/e2ee.md
+# §12.2). Runs on every PR: the app talks to the whole server.
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Web app build is reproducible
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Pinned, so the WASM is the same byte for byte on any machine
+      # (web/README.md). Update together with the committed web/dist.
+      - uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: web-wasm
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # Pinned and checked against their SHA-256 (from each release's own
+      # checksum file), like the Rust toolchain above.
+      - name: Install wasm-bindgen 0.2.130 (same version as the crate) and binaryen 133
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSfLO https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz
+          curl -sSfLO https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz
+          sha256sum -c - <<'EOF'
+          9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f  wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz
+          2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489  binaryen-version_133-x86_64-linux.tar.gz
+          EOF
+          tar xzf wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz
+          tar xzf binaryen-version_133-x86_64-linux.tar.gz
+          echo "$PWD/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
+          echo "$PWD/binaryen-version_133/bin" >> "$GITHUB_PATH"
+      # No install scripts run (web/.npmrc says so too); esbuild works
+      # without its postinstall.
+      - name: Type check
+        working-directory: web
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run check
+      # Before the build overwrites them. A failure here fails the job in
+      # the last step, after the build artifact is kept.
+      - name: Check the committed brotli and gzip copies
+        id: encoded
+        continue-on-error: true
+        working-directory: web
+        run: node build.mjs --check-encoded
+      - name: Build
+        working-directory: web
+        run: node build.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep the build
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: web/dist
+      # Every file byte for byte. The brotli and gzip copies were checked by
+      # decoding them before the build (their bytes depend on Node's zlib
+      # and brotli), so here only their names have to match.
+      - name: Compare with the committed web/dist
+        run: |
+          changed=$(git status --porcelain -- web/dist ':(exclude)web/dist/*.br' ':(exclude)web/dist/*.gz')
+          names=$(git status --porcelain -- 'web/dist/*.br' 'web/dist/*.gz' | grep -v '^ M ' || true)
+          if [ "${{ steps.encoded.outcome }}" != success ]; then
+            echo "::error::The brotli or gzip copies in web/dist don't decode to their files (see the check step)."
+            exit 1
+          fi
+          if [ -n "$changed$names" ]; then
+            printf '%s\n' "$changed" "$names"
+            echo "::error::web/dist doesn't match a fresh build. Commit the web-dist artifact of this run (or run 'node build.mjs' with the pinned toolchain)."
+            exit 1
+          fi
+
+  browsers:
+    name: Web app in browsers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: web-server
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Build the server (embeds the committed web/dist)
+        run: cargo build --locked
+      - name: Install browsers
+        working-directory: web
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npx playwright install --with-deps chromium firefox webkit
+      # minisign checks that web/verify.mjs reads its signatures.
+      - name: Install minisign
+        run: sudo apt-get install -y -qq minisign > /dev/null
+      - name: Setup, unlock, devices and recovery in Chromium, Firefox and WebKit
+        working-directory: web
+        run: npm test

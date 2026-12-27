@@ -29,3 +29,4 @@ mod spaces;
 mod storage;
 mod trash_ids;
 mod trash_safety;
+mod web_app;

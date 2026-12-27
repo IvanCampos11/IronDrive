@@ -232,10 +232,13 @@ pub fn security_headers_fairing() -> AdHoc {
             use rocket::http::Header;
             res.set_header(Header::new("X-Content-Type-Options", "nosniff"));
             res.set_header(Header::new("X-Frame-Options", "DENY"));
-            res.set_header(Header::new(
-                "Referrer-Policy",
-                "strict-origin-when-cross-origin",
-            ));
+            // The E2EE app (/app/) sends `no-referrer`; keep it.
+            if !res.headers().contains("Referrer-Policy") {
+                res.set_header(Header::new(
+                    "Referrer-Policy",
+                    "strict-origin-when-cross-origin",
+                ));
+            }
             res.set_header(Header::new(
                 "Permissions-Policy",
                 "camera=(), microphone=(), geolocation=()",
@@ -258,6 +261,11 @@ pub fn cache_control_fairing() -> AdHoc {
         Box::pin(async move {
             use rocket::http::Header;
             let path = req.uri().path().as_str();
+            // The E2EE app sets its own: immutable files under a build's
+            // path, `no-cache` for its page and redirects.
+            if path.starts_with("/app/") && res.headers().contains("Cache-Control") {
+                return;
+            }
             if path.starts_with("/static/") {
                 res.set_header(Header::new(
                     "Cache-Control",

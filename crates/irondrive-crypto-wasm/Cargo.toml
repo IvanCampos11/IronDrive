@@ -12,12 +12,19 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = []
+default = ["crypto"]
+# Every binding the browser app's Workers use: keys, seals, wraps, slots,
+# names, metadata, IDE1.
+crypto = []
+# The password rule (§11.3) with zxcvbn. The app builds it on its own with
+# `--no-default-features --features strength`, so only password screens
+# download the dictionaries.
+strength = ["irondrive-crypto/strength"]
 # Compiles in the test vectors and `runVectors()`, for the browser tests.
 # Never in a build that's served to users: it enables irondrive-crypto's
 # `hazmat`, which an optimised build refuses unless RUSTFLAGS has
 # `--cfg irondrive_hazmat`.
-selftest = ["irondrive-crypto/hazmat"]
+selftest = ["crypto", "irondrive-crypto/hazmat"]
 
 [dependencies]
 irondrive-crypto = { path = "../irondrive-crypto" }
