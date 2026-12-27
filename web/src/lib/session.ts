@@ -7,7 +7,7 @@
 // device slot on the next load. Anyone who can read the browser's files on
 // disk can do the same (see remembered.ts), so it's never offered on a
 // shared computer.
-import { api, current, now, setSession, SLOT_PASSWORD, type AccountState, type LoginAnswer, type Session } from "./api";
+import { api, current, now, setSession, SLOT_PASSWORD, whenUnauthorized, type AccountState, type LoginAnswer, type Session } from "./api";
 import { b64, random, unb64, wipe } from "./bytes";
 import { cryptoWorker, derivePassword, stopCryptoWorker } from "./client";
 import { CodedError } from "./rpc";
@@ -223,7 +223,7 @@ export async function rememberThisBrowser(userId: string, deviceToken?: string, 
   await crypto.call("newDevice");
   const name = browserName();
   const body = await crypto.call("selfApproval", [id, name, now()]);
-  await api("POST", `/devices/${id}/approve`, body, token);
+  await api("POST", `/devices/${encodeURIComponent(id)}/approve`, body, token);
   await keepDevice({ deviceId: id, userId, username: s.username, name }, token);
 }
 
@@ -333,6 +333,29 @@ export function watchIdle(onLock: () => void): void {
   window.addEventListener("pageshow", check);
   clearInterval(idleCheck);
   idleCheck = setInterval(check, 10_000);
+}
+
+/**
+ * When the server ends this tab's sign-in while it's unlocked (signed out
+ * from elsewhere, this browser removed as a device, a recovery), the keys
+ * go at once instead of at the idle lock; then `onSignedOut` shows the
+ * sign-in page with a notice. A removed remembered browser forgets its
+ * stored device too.
+ */
+export function watchSignOut(onSignedOut: (notice: string) => void): void {
+  whenUnauthorized((code) => {
+    if (!unlocked) return;
+    unlocked = false;
+    void (async () => {
+      if (remembered && code === "token_revoked") {
+        await forgetLocally();
+      } else {
+        setSession(null);
+        await lock();
+      }
+      onSignedOut(code === "token_revoked" ? "token_revoked" : "signed_out");
+    })();
+  });
 }
 
 /** After setup in this tab: the keys are already open. */

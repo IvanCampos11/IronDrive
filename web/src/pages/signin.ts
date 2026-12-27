@@ -13,6 +13,8 @@ export function message(code: string | undefined, fallback?: string): string {
       return "This account signs in with one password here. Leave the encryption password empty.";
     case "token_revoked":
       return "This browser was signed out. Sign in again.";
+    case "signed_out":
+      return "You were signed out, so your keys are gone from this tab. Sign in again.";
     case "account_key_changed":
       return "Your account's keys changed since this browser was remembered. Sign in again to check.";
     case "recovered":

@@ -19,6 +19,13 @@ export interface Session {
 }
 
 let session: Session | null = null;
+let unauthorized: ((code: string) => void) | null = null;
+
+/** Called when the server answers 401 to this tab's own token: the
+ * sign-in is over (lib/session.ts drops the keys). */
+export function whenUnauthorized(f: (code: string) => void): void {
+  unauthorized = f;
+}
 
 export function current(): Session | null {
   return session;
@@ -58,7 +65,9 @@ export async function api<T = unknown>(
   }
   if (!res.ok) {
     const err = (json as { error?: { code?: string; message?: string; details?: unknown } } | null)?.error;
-    throw new ApiError(res.status, err?.code ?? "http_" + res.status, err?.message ?? `The server answered ${res.status}.`, err?.details);
+    const code = err?.code ?? "http_" + res.status;
+    if (res.status === 401 && token && token === session?.token) unauthorized?.(code);
+    throw new ApiError(res.status, code, err?.message ?? `The server answered ${res.status}.`, err?.details);
   }
   return json as T;
 }

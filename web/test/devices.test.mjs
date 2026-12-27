@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { browserNames, launch, makeUser, NEW_PASSWORD, openPage, startServer } from "./helpers.mjs";
-import { button, setUp, signIn } from "./flows.mjs";
+import { button, setUp, signIn, storedDevices } from "./flows.mjs";
 
 function hasZbar() {
   try {
@@ -94,9 +94,55 @@ for (const name of browserNames) {
       assert.match(fresh.url, /\/app\/#\/approve\?d=[0-9a-f-]+&p=[A-Za-z0-9_-]+$/);
       // As if a phone's camera opened it: a full load of the app.
       await p.page.goto(fresh.url);
-      await p.page.getByText("The scanned code matches this sign-in.").waitFor({ timeout: 60_000 });
+      // A link could come from anyone: the page says so, and still shows
+      // the digits before Approve.
+      await p.page.getByText("Approve only if you just scanned it from the screen of your own new device.", { exact: false }).waitFor({ timeout: 60_000 });
+      const shown = p.page.getByTestId("approve-digits");
+      await fresh.digits.waitFor({ timeout: 30_000 });
+      assert.equal(await shown.textContent(), await fresh.digits.textContent());
       await button(p.page, "Approve").click();
       await q.page.getByText("This browser was approved and can open your files.").waitFor({ timeout: 30_000 });
+    });
+
+    withServer("an approve link with anything but a device ID does nothing", async (p) => {
+      const user = await makeUser(server, "frank");
+      await setUp(p.page, server, user);
+      const calls = [];
+      p.page.on("request", (r) => {
+        if (r.url().includes("/api/") && r.method() !== "GET") calls.push(`${r.method()} ${r.url()}`);
+      });
+      // Paths that would reach other API routes, and a payload that isn't one.
+      const links = [
+        "d=..%2Fe2ee%2Faccount%3F",
+        "d=../../v1/auth/logout?x=",
+        "d=00000000-0000-0000-0000-000000000000/../x",
+        "d=",
+        "d=6f1c2d3e-4b5a-4c6d-8e7f-8091a2b3c4d5&p=%3Cb%3Ex%3C%2Fb%3E",
+      ];
+      for (const query of links) {
+        await p.page.goto(`${server.url}/app/#/approve?${query}`);
+        await p.page.getByTestId("bad-approval").waitFor({ timeout: 30_000 });
+        assert.equal(await button(p.page, "Not me").count(), 0, query);
+        assert.equal(await button(p.page, "Approve").count(), 0, query);
+      }
+      assert.deepEqual(calls, [], "nothing was sent");
+    });
+
+    withServer("a tab whose sign-in ends on the server drops its keys", async (p, q) => {
+      const user = await makeUser(server, "gina");
+      await setUp(p.page, server, user, { remember: true });
+      // Another browser removes this one (with the password).
+      await signIn(q.page, server, user);
+      const other = q.page.locator("li[data-device]").filter({ hasNotText: "(this browser)" });
+      await other.waitFor({ timeout: 30_000 });
+      await other.getByRole("button", { name: "Remove" }).click();
+      await other.getByTestId("remove-password").fill(user.password);
+      await other.getByRole("button", { name: "Remove" }).click();
+      await q.page.getByText("It can't open your files any more.").waitFor({ timeout: 60_000 });
+      // The first browser hears it on its next request: keys and stored
+      // device gone, back to sign-in.
+      await p.page.getByText("This browser was signed out. Sign in again.").waitFor({ timeout: 30_000 });
+      assert.equal(await storedDevices(p.page), 0);
     });
 
     withServer("the pairing QR code decodes to the approval link", async (p, q) => {

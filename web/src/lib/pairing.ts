@@ -29,10 +29,13 @@ const POLL_MS = 1500;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Poll `GET /devices/<id>/pairing` until `done` says so. */
+const devicePath = (deviceId: string, step: string) => `/devices/${encodeURIComponent(deviceId)}/${step}`;
+
 async function waitFor(deviceId: string, token: string | undefined, done: (p: Pairing) => boolean, signal: AbortSignal): Promise<Pairing> {
   for (;;) {
     if (signal.aborted) throw new CodedError("cancelled");
-    const p = await api<Pairing>("GET", `/devices/${deviceId}/pairing`, undefined, token);
+    const p = await api<Pairing>("GET", devicePath(deviceId, "pairing"), undefined, token);
+    if (p.device_id !== deviceId) throw new CodedError("pairing_mismatch");
     if (done(p)) return p;
     if (Date.parse(p.expires_at) < Date.now()) throw new CodedError("pairing_expired");
     await sleep(POLL_MS);
@@ -60,13 +63,13 @@ export async function pairThisDevice(session: Session, steps: NewDeviceSteps, si
   const crypto = await cryptoWorker();
   await crypto.call("newDevice");
   const commitment = await crypto.call<string>("pairingCommitment");
-  const started = await api<{ pairing_id: string }>("POST", `/devices/${id}/commit`, { commitment, kind: "browser" }, session.token);
+  const started = await api<{ pairing_id: string }>("POST", devicePath(id, "commit"), { commitment, kind: "browser" }, session.token);
   const qr = await crypto.call<Uint8Array>("pairingQr", [started.pairing_id]);
   steps.started(`${location.origin}/app/#/approve?d=${encodeURIComponent(id)}&p=${b64url(qr)}`);
 
   const withNonce = await waitFor(id, session.token, (p) => p.state !== "committed", signal);
   const reveal = await crypto.call<{ keys: unknown; r: string }>("pairingReveal");
-  await api("POST", `/devices/${id}/reveal`, { pairing_id: started.pairing_id, ...reveal }, session.token);
+  await api("POST", devicePath(id, "reveal"), { pairing_id: started.pairing_id, ...reveal }, session.token);
   steps.digits(await crypto.call<string>("pairingDigits", [withNonce.nonce]));
 
   // Approved once the token is a full one.
@@ -97,23 +100,26 @@ export interface Approving {
  * Approve device `deviceId`: send a nonce, wait for the reveal, check it
  * against the commitment (and the scanned QR payload, if any), and return
  * the digits to compare. `approve()` then seals the ARK to the device and
- * signs its certificate.
+ * signs its certificate. `found` runs once the server showed a pairing of
+ * that device, i.e. it's a sign-in waiting for approval.
  */
-export async function approveDevice(deviceId: string, qr: string | null, signal: AbortSignal): Promise<Approving> {
+export async function approveDevice(deviceId: string, qr: string | null, signal: AbortSignal, found: () => void = () => {}): Promise<Approving> {
   const crypto = await cryptoWorker();
   // The new device may not have committed yet.
   let pairing: Pairing | null = null;
   for (let tries = 0; !pairing; tries++) {
     if (signal.aborted) throw new CodedError("cancelled");
-    pairing = await api<Pairing>("GET", `/devices/${deviceId}/pairing`).catch((e: { status?: number }) => {
+    pairing = await api<Pairing>("GET", devicePath(deviceId, "pairing")).catch((e: { status?: number }) => {
       if (e.status !== 404 || tries > 40) throw e;
       return null;
     });
     if (!pairing) await sleep(POLL_MS);
   }
+  if (pairing.device_id !== deviceId) throw new CodedError("pairing_mismatch");
+  found();
   if (pairing.state !== "committed") throw new CodedError("pairing_taken");
   const nonce = await crypto.call<string>("nonce");
-  await api("POST", `/devices/${deviceId}/nonce`, { pairing_id: pairing.pairing_id, nonce });
+  await api("POST", devicePath(deviceId, "nonce"), { pairing_id: pairing.pairing_id, nonce });
   const revealed = await waitFor(deviceId, undefined, (p) => p.state === "revealed", signal);
   const scanned = qr ? unb64url(qr) : undefined;
   const digits = await crypto.call<string>("checkPairing", [revealed, nonce, scanned]);
@@ -124,7 +130,7 @@ export async function approveDevice(deviceId: string, qr: string | null, signal:
     async approve() {
       const keys = { sig_alg: revealed.sig_alg, sig_pub: revealed.sig_pub, kem_id: revealed.kem_id, kem_pub: revealed.kem_pub };
       const body = await crypto.call<Record<string, unknown>>("approval", [deviceId, revealed.device_name, keys, now()]);
-      await api("POST", `/devices/${deviceId}/approve`, { pairing_id: revealed.pairing_id, ...body });
+      await api("POST", devicePath(deviceId, "approve"), { pairing_id: revealed.pairing_id, ...body });
     },
   };
 }

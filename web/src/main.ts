@@ -12,7 +12,7 @@ import { recoverPage } from "./pages/recover";
 import { setupPage } from "./pages/setup";
 import { signInPage } from "./pages/signin";
 import { startPage } from "./pages/start";
-import { watchIdle } from "./lib/session";
+import { watchIdle, watchSignOut } from "./lib/session";
 
 type Page = (params: URLSearchParams) => Node | Promise<Node>;
 
@@ -70,6 +70,7 @@ function start(): void {
   }
   onRoute(() => void render());
   watchIdle(() => go("locked"));
+  watchSignOut((notice) => go("signin", { notice }));
   void render();
 }
 

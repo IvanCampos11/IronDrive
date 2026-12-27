@@ -79,7 +79,7 @@ function removeControl(d: Device, opensFiles: boolean, msg: ReturnType<typeof st
     confirm.disabled = true;
     try {
       const body = opensFiles ? await reauthBody(pw.value) : {};
-      await api("DELETE", `/devices/${d.id}`, body);
+      await api("DELETE", `/devices/${encodeURIComponent(d.id)}`, body);
       msg.show(`“${d.name}” was removed. It can't open your files any more.`, "ok");
       box.closest("li")?.remove();
       await refresh();
