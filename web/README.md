@@ -80,9 +80,12 @@ violation, console error or page error fails a test.
 ## Releases
 
 Each release attaches `app-manifest.json` to the GitHub release, puts its
-hash in the notes, and signs it with the project's minisign key once that's
-set up (`.github/RELEASING.md`). The public key is `app-manifest.pub`
-(still a placeholder: no release is signed yet).
+hash in the notes, and signs it with the project's minisign key
+(`.github/RELEASING.md`). The public key is `app-manifest.pub`:
+
+```
+RWT5zWmkQ81dHLvqS2dt2dwU73ex94LKgGZH4J2OzjR58jiUwbcptO+J
+```
 
 `verify.mjs` checks a release without running any of a server's code
 (Node 20 or later, nothing to install):

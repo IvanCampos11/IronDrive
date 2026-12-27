@@ -50,9 +50,9 @@ test("a changed manifest, comment or key doesn't verify", () => {
   throwsVerify(() => verifySignature(MANIFEST, "not a signature\n", k.pub), 2, /isn't a minisign signature/);
 });
 
-test("until the release key is set up, nothing verifies", () => {
+test("the committed release key rejects signatures from any other key", () => {
   const k = testKey();
-  throwsVerify(() => verifySignature(MANIFEST, k.signFile(MANIFEST), committedKey), 2, /no release key/);
+  throwsVerify(() => verifySignature(MANIFEST, k.signFile(MANIFEST), committedKey), 1, /different key/);
 });
 
 test("signatures made by minisign itself verify", (t) => {
