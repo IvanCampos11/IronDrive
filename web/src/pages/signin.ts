@@ -39,7 +39,7 @@ export function signInPage(params: URLSearchParams): Node {
     "label",
     { class: "check" },
     remember,
-    h("span", null, "Remember this browser", h("span", { class: "hint" }, "Stay unlocked here after you close the tab. This browser becomes one of your devices.")),
+    h("span", null, "Remember this browser", h("span", { class: "hint" }, "Stay unlocked here after you close the tab: this browser becomes one of your devices. Anyone who can use it, or copy its files from the disk, can open your files, so do this only on your own computer.")),
   );
   shared.addEventListener("change", () => {
     rememberRow.hidden = shared.checked;

@@ -4,7 +4,9 @@
 // or closing the tab forgets them, and so does Lock or 30 minutes idle.
 // Remember this browser: the browser becomes a device; its seeds and device
 // token are stored encrypted (src/workers/remembered.ts) and open the
-// device slot on the next load.
+// device slot on the next load. Anyone who can read the browser's files on
+// disk can do the same (see remembered.ts), so it's never offered on a
+// shared computer.
 import { api, current, now, setSession, type AccountState, type LoginAnswer, type Session } from "./api";
 import { b64, unb64, wipe } from "./bytes";
 import { cryptoWorker, derivePassword, stopCryptoWorker } from "./client";
@@ -221,21 +223,32 @@ export async function unlockWithPassword(password: string): Promise<void> {
   unlocked = true;
 }
 
-let idleTimer: ReturnType<typeof setTimeout> | undefined;
+let lastInput = Date.now();
+let idleCheck: ReturnType<typeof setInterval> | undefined;
 
-/** Lock after `IDLE_LOCK_MS` without input; `onLock` shows the lock screen. */
+/**
+ * Lock after `IDLE_LOCK_MS` without input; `onLock` shows the lock screen.
+ * Idle time is measured on the wall clock and checked every few seconds,
+ * whenever the tab comes back and before any input counts: a timer alone
+ * doesn't run while a laptop sleeps, and browsers slow timers down in
+ * background tabs, so an unlocked tab could outlive its 30 minutes.
+ */
 export function watchIdle(onLock: () => void): void {
-  const reset = () => {
-    clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => {
-      if (!unlocked) return;
-      void lock().then(onLock);
-    }, IDLE_LOCK_MS);
+  const check = () => {
+    if (unlocked && Date.now() - lastInput >= IDLE_LOCK_MS) void lock().then(onLock);
+  };
+  const input = () => {
+    check();
+    lastInput = Date.now();
   };
   for (const type of ["pointerdown", "keydown", "wheel", "touchstart"]) {
-    window.addEventListener(type, reset, { passive: true });
+    window.addEventListener(type, input, { passive: true, capture: true });
   }
-  reset();
+  document.addEventListener("visibilitychange", check);
+  window.addEventListener("focus", check);
+  window.addEventListener("pageshow", check);
+  clearInterval(idleCheck);
+  idleCheck = setInterval(check, 10_000);
 }
 
 /** After setup in this tab: the keys are already open. */

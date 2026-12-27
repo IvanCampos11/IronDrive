@@ -1,9 +1,13 @@
 // "Remember this browser" (e2ee.md §12.2.3), inside the crypto Worker. The
 // device's two seeds and its device token are stored in IndexedDB,
 // encrypted with AES-256-GCM under a non-extractable CryptoKey that is
-// stored next to them: raw key bytes never sit in IndexedDB, and the key
-// can't be exported. Code running in this origin can still use it, so a
-// browser device is only as safe as the code the server sends (§12.2.8).
+// stored next to them. No script can read or export that key, but it
+// isn't protected on disk: Chromium and Firefox keep its bytes in their
+// IndexedDB files (only Safari wraps them with a key from the system
+// keychain). So whoever can read this browser profile (a disk without
+// encryption, a backup, malware running as the user) can open the seeds,
+// and code running in this origin can use the key, so a browser device is
+// also only as safe as the code the server sends (§12.2.8).
 
 const DB = "irondrive-e2ee";
 const STORE = "device";

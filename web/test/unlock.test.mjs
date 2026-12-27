@@ -63,6 +63,42 @@ for (const name of browserNames) {
       await page.getByText("Open your encrypted files").waitFor();
     });
 
+    withServer("an idle tab locks and drops its keys, also after the computer slept", async (p, page) => {
+      const user = await makeUser(server, "frank");
+      await page.clock.install();
+      await setUp(page, server, user);
+      const home = page.getByText("Your files are end-to-end encrypted");
+      const locked = page.getByText("Your keys are gone from memory.");
+      const workersGone = async () => {
+        // Chromium reports Workers going away reliably; the others may not.
+        if (name !== "chromium") return;
+        for (let i = 0; page.workers().length && i < 50; i++) await page.waitForTimeout(100);
+        assert.deepEqual(page.workers().map((w) => w.url()), [], "the crypto Worker is terminated");
+      };
+
+      // Awake: input resets the 30 minutes, and they're measured exactly.
+      await page.clock.fastForward("29:00");
+      await page.waitForTimeout(300);
+      assert.equal(await home.isVisible(), true, "not locked after 29 minutes");
+      await page.keyboard.press("Shift");
+      await page.clock.fastForward("29:00");
+      await page.waitForTimeout(300);
+      assert.equal(await home.isVisible(), true, "input started the 30 minutes again");
+      await page.clock.fastForward("02:00");
+      await locked.waitFor();
+      await workersGone();
+
+      // Asleep: the wall clock moves on while no timer runs. The tab still
+      // locks on its next check instead of 30 minutes after waking up.
+      await page.getByTestId("unlock-password").fill(user.password);
+      await button(page, "Unlock").click();
+      await home.waitFor({ timeout: 60_000 });
+      const now = await page.evaluate(() => Date.now());
+      await page.clock.setSystemTime(now + 31 * 60 * 1000);
+      await locked.waitFor({ timeout: 30_000 });
+      await workersGone();
+    });
+
     withServer("a remembered browser opens on reload, and forgetting it removes the device", async (p, page) => {
       const user = await makeUser(server, "bob");
       await setUp(page, server, user);

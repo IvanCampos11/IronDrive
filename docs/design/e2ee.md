@@ -1288,11 +1288,17 @@ Upload and download Workers only ever get the keys for one file version.
   encrypted with AES-GCM under a non-extractable AES-256 `CryptoKey`, which is
   also stored in IndexedDB. On load, the crypto Worker unwraps the seeds,
   opens the device slot, and the app is unlocked.
-- **What non-extractable buys.** Raw key bytes never sit in IndexedDB, and they
-  aren't in browser exports or sync. Code running in the origin can still use
-  the key, and once the seeds are unwrapped into WASM (ML-KEM isn't in
-  WebCrypto), such code could copy them. In a browser the device key is only as
-  safe as the code the origin serves (§12.2.8).
+- **What non-extractable buys.** No script can read or export the key, and
+  it isn't in browser sync. It isn't protected on disk, though: Chromium and
+  Firefox keep a `CryptoKey`'s bytes in their IndexedDB files like any other
+  value (only Safari wraps them with a key from the system keychain). So
+  anyone who can read the browser profile (a disk without encryption, a
+  backup, malware running as the user) can unwrap the seeds and open the
+  device slot. A remembered browser is as safe as its disk, and the
+  "Remember this browser" text says so. Code running in the origin can also
+  use the key, and once the seeds are unwrapped into WASM (ML-KEM isn't in
+  WebCrypto), such code could copy them. In a browser the device key is only
+  as safe as the code the origin serves (§12.2.8).
 - The app calls `navigator.storage.persist()`. If the browser clears storage
   anyway (Safari can clear a site's storage after seven days without a visit),
   the browser stops being a device and needs approval again. Nothing is lost,
@@ -1300,6 +1306,13 @@ Upload and download Workers only ever get the keys for one file version.
   since …", for removal.
 - "Lock" clears keys from memory. "Sign out" also deletes the device record,
   its slot and its IndexedDB data.
+- **As built in slice 3:** Lock terminates the crypto Worker (the Argon2id
+  Worker is already gone after each derivation), which drops its whole WASM
+  memory. The idle lock measures 30 minutes without input on the wall
+  clock, checked every 10 seconds and when the tab comes back, so a laptop
+  that slept or a background tab whose timers were slowed still locks. On a
+  remembered browser, Lock only clears memory: unlocking again opens the
+  stored device without a password.
 
 #### 12.2.4 Streaming, resumable uploads
 
