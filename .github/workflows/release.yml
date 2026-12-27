@@ -150,6 +150,11 @@ jobs:
             printf '%s\n' "$APP_MANIFEST_SIGNING_KEY" > "$RUNNER_TEMP/app.key"
             minisign -S -s "$RUNNER_TEMP/app.key" -m app-manifest.json -t "IronDrive ${GITHUB_REF_NAME} web app"
             rm -f "$RUNNER_TEMP/app.key"
+            # The signature must check out against the public key in the
+            # repository (what users verify with); a secret without the
+            # committed key, or a different one, stops the release here.
+            node web/verify.mjs --key web/app-manifest.pub --sig app-manifest.json.minisig app-manifest.json
+            printf 'Signed with the release key in `web/app-manifest.pub` (`app-manifest.json.minisig`; check it with `node web/verify.mjs`).\n' >> notes.md
           else
             echo "::warning::APP_MANIFEST_SIGNING_KEY isn't set: app-manifest.json is published without a signature."
           fi

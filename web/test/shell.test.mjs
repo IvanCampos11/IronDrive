@@ -44,6 +44,33 @@ test("every app response has the strict headers", async () => {
   }
 });
 
+test("big files go out compressed and decode to what the manifest lists", async () => {
+  const server = await startServer();
+  try {
+    const path = await appPath(server);
+    const manifest = JSON.parse(await (await fetch(`${server.url}${path}app-manifest.json`)).text());
+    const sri = (bytes) => "sha384-" + createHash("sha384").update(bytes).digest("base64");
+    for (const name of ["crypto.wasm", "strength.wasm", "app.js", "crypto-worker.js"]) {
+      for (const [accept, encoding] of [
+        ["br, gzip", "br"],
+        ["gzip", "gzip"],
+        ["identity", null],
+      ]) {
+        // fetch decodes the body, as browsers do before checking SRI.
+        const res = await fetch(`${server.url}${path}${name}`, { headers: { "accept-encoding": accept } });
+        assert.equal(res.status, 200, name);
+        assert.equal(res.headers.get("content-encoding"), encoding, `${name} for ${accept}`);
+        assert.equal(res.headers.get("vary"), "Accept-Encoding", name);
+        assert.equal(sri(Buffer.from(await res.arrayBuffer())), manifest.files[name], `${name} for ${accept}`);
+      }
+    }
+    const raw = await fetch(`${server.url}${path}crypto.wasm.br`);
+    assert.equal(raw.status, 404, "the copies aren't files of their own");
+  } finally {
+    await server.stop();
+  }
+});
+
 for (const name of browserNames) {
   describe(name, () => {
     let server;
@@ -63,6 +90,13 @@ for (const name of browserNames) {
         await p.page.goto(`${server.url}/app/#/check`);
         await p.page.getByTestId("files").filter({ hasText: "match the manifest" }).waitFor();
         assert.match(await p.page.getByTestId("files").textContent(), /^All \d+ files of this build match the manifest\.$/);
+        assert.equal(await p.page.getByTestId("agree").textContent(), "The build, its manifest and the scripts running now agree.");
+        // It says what it can't check, and how to check from outside.
+        await p.page.getByText("This page comes from the server it checks.", { exact: false }).waitFor();
+        assert.equal(
+          await p.page.getByTestId("verify-command").textContent(),
+          `node web/verify.mjs --url ${server.url} --sig app-manifest.json.minisig`,
+        );
 
         const path = await appPath(server);
         assert.equal(new URL(p.page.url()).pathname, path);

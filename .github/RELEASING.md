@@ -73,11 +73,26 @@ in `Cargo.toml` is only used for local builds.
 - Branches are deleted automatically after their PR is merged.
 - Secret `APP_MANIFEST_SIGNING_KEY` (optional until the E2EE beta): the
   minisign secret key that signs the web app's `app-manifest.json`
-  (docs/design/e2ee.md §12.2.8). Make it with `minisign -G -W -p
-  app-manifest.pub -s app-manifest.key` (`-W`: no password, CI can't type
-  one), store the contents of `app-manifest.key` as the secret, and commit
-  `app-manifest.pub` to `web/` and the README. Without it, releases attach
-  the manifest unsigned.
+  (docs/design/e2ee.md §12.2.8). Without it, releases attach the manifest
+  unsigned, with a warning. Setting it up, once:
+  1. On a machine you trust: `minisign -G -W -p app-manifest.pub -s
+     app-manifest.key` (`-W`: no password, CI can't type one). Keep an
+     offline copy of `app-manifest.key`; losing it means a new key that
+     users have to learn about.
+  2. Store the whole contents of `app-manifest.key` as the repository
+     secret `APP_MANIFEST_SIGNING_KEY` (Settings → Secrets and variables →
+     Actions).
+  3. In a PR, replace `web/app-manifest.pub` (a placeholder until then)
+     with the new `app-manifest.pub`, and add its second line (`RW…`) to
+     the README next to the web app.
+  4. Remove `app-manifest.key` from that machine, apart from the offline
+     copy.
+
+  The release job signs, then checks the signature with
+  `web/app-manifest.pub` (`node web/verify.mjs`). If the secret is set but
+  the committed key is still the placeholder or a different key, the
+  release stops before anything is published. Anyone can check a release,
+  or a running server against it, with `web/verify.mjs` (see web/README.md).
 
 ## Dependency updates
 

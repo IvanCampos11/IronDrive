@@ -46,9 +46,10 @@ export function replace(parent: Node, ...children: Child[]): void {
   append(parent, ...children);
 }
 
-/** A link inside the app (`#/…`) or to a page of this server. */
+/** A link inside the app (`#/…`), to a page of this server (`/…`, not
+ * `//host`) or to an `https://` page. */
 export function link(href: string, text: string, cls = "link"): HTMLAnchorElement {
-  if (!/^(#\/|\/|https:\/\/)/.test(href)) throw new TypeError("link");
+  if (!/^(#\/|\/(?![\/\\])|https:\/\/)/.test(href)) throw new TypeError("link");
   const attrs: Record<string, string> = { href };
   if (href.startsWith("https://")) Object.assign(attrs, { target: "_blank", rel: "noopener noreferrer" });
   return h("a", { class: cls, attrs }, text);

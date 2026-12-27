@@ -1377,7 +1377,10 @@ X-Content-Type-Options: nosniff
   are fetched with `integrity`, compiled once in the page and posted to the
   Workers as modules. A build lives at `/app/<build>/`, where `<build>` is
   the first 16 hex digits of the SHA-256 of its `app-manifest.json`; `/app/`
-  redirects there, and so does any other build's path.
+  redirects there, and so does any other build's path. Text files and the
+  WASM modules go out compressed (brotli or gzip copies made at build time,
+  `Content-Encoding` and `Vary: Accept-Encoding`); SRI is checked on the
+  decoded bytes, so the copies aren't in the manifest.
 
 #### 12.2.7 Untrusted content
 
@@ -1430,7 +1433,16 @@ TypeScript modules. `web/dist` is committed and compiled into the binary by
 and fails if any byte differs, so anyone can reproduce the published
 manifest. Releases attach `app-manifest.json`, put its SHA-384 in the
 notes, and sign it with minisign once the project key is configured
-(`.github/RELEASING.md`). "Check this app" is `/app/#/check`.
+(`.github/RELEASING.md`). The release job checks the signature with the
+public key committed as `web/app-manifest.pub` and stops if it doesn't
+match. `web/verify.mjs` (Node, no packages) checks a signature, and checks
+a running server against a release: its build path is the hash of its
+manifest, the manifest is the signed one, and every file matches. It's the
+command-line form of the verifier extension in point 4, and runs none of
+the server's code. "Check this app" is `/app/#/check`. It also checks that
+the build path, the manifest and the Worker and WASM hashes inside the
+running `app.js` agree, but it says plainly that it's served by the server
+it checks, so it can only catch a broken server, not a hostile one.
 
 #### 12.2.9 Memory
 
