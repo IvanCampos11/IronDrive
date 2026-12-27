@@ -620,7 +620,8 @@ set is checked again inside the transaction. `200`: the account.
 Signed in (any token). A challenge to sign with the recovery key instead of
 sending the password when removing another device that holds a slot. Body:
 what it's for, `{"action": "remove_device", "device_id"}` or `{"action":
-"sign_out_others"}` (anything else: `422 validation`). `200`:
+"sign_out_others"}` (another action, or `device_id` missing or extra:
+`422 validation`). `200`:
 `{"challenge_id", "challenge", "user_id", "recovery_id", "salt", "action"}`;
 the client derives the recovery key's keys from `user_id` and `salt` and
 signs the recovery-challenge record over `challenge` (as for

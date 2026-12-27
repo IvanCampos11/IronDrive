@@ -227,8 +227,13 @@ async fn a_recovery_proof_only_confirms_what_it_was_made_for() {
     };
 
     // Asking needs a known action.
+    let (s, v) = reauth(json!({})).await;
+    assert_eq!(
+        (s, code(&v)),
+        (Status::BadRequest, "invalid_request"),
+        "{v}"
+    );
     for body in [
-        json!({}),
         json!({ "action": "remove_device" }),
         json!({ "action": "sign_out_others", "device_id": laptop.id }),
         json!({ "action": "recover" }),
