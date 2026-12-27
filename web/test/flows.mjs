@@ -7,7 +7,7 @@ export const button = (page, name) => page.getByRole("button", { name, exact: tr
 /** Turn on E2EE for an existing account through the setup screens.
  * Returns the recovery key shown (or null). */
 export async function setUp(page, server, user, opts = {}) {
-  const { remember = false, noRecovery = false, separate = null, shared = false } = opts;
+  const { remember = false, noRecovery = false, separate = null, shared = false, passwordSlot = true } = opts;
   await page.goto(`${server.url}/app/#/setup`);
   await page.getByTestId("setup-username").fill(user.name);
   await page.getByTestId("setup-password").fill(user.password);
@@ -23,6 +23,7 @@ export async function setUp(page, server, user, opts = {}) {
     await page.getByTestId("encryption-password-again").fill(separate);
   }
   await page.getByTestId("strength").filter({ hasText: /^(Strong|Very strong)\.$/ }).waitFor();
+  if (!passwordSlot) await page.getByLabel("Open my files with my password").uncheck();
   await button(page, "Continue").click();
 
   // Recovery.
@@ -49,7 +50,7 @@ export async function setUp(page, server, user, opts = {}) {
   }
 
   // This browser.
-  if (remember) await page.getByLabel("Remember this browser").check();
+  if (remember && passwordSlot) await page.getByLabel("Remember this browser").check();
   await button(page, "Turn on end-to-end encryption").click();
   await page.getByText("End-to-end encryption is on for your account.").waitFor({ timeout: 60_000 });
   return recoveryKey;
