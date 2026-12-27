@@ -609,7 +609,8 @@ pub struct Exported {
 /// laid out like the container volumes:
 ///
 /// - `db/irondrive.db`: consistent snapshot of the database.
-/// - `data/libraries`, `data/spaces` (`with_files`): the encrypted files,
+/// - `data/libraries`, `data/spaces`, `data/blobs` (`with_files`): the
+///   encrypted files and the blob store of end-to-end encrypted ones,
 ///   copied *before* the database snapshot so every copied library and
 ///   space has its key in the snapshot.
 /// - `data/.secret_key` (`with_secret_key`): `IRONDRIVE_SECRET_KEY`. With it
@@ -644,7 +645,7 @@ pub async fn export(
     let mut report = Exported::default();
     if with_files {
         let mut copied = 0;
-        for sub in ["libraries", "spaces"] {
+        for sub in ["libraries", "spaces", "blobs"] {
             let from = Path::new(&app.data_dir).join(sub);
             let to = dest.join("data").join(sub);
             copied += tokio::task::spawn_blocking(move || copy_tree(&from, &to))

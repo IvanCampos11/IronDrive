@@ -462,7 +462,8 @@ async fn the_integrity_scan_reports_damage_and_deletes_nothing() {
     // knows and a temp file from an interrupted write.
     let damaged = blob_file(&client, one["version"]["id"].as_str().unwrap()).await;
     let mut bytes = std::fs::read(&damaged).unwrap();
-    bytes[bytes.len() / 2] ^= 0x10;
+    let mid = bytes.len() / 2;
+    bytes[mid] ^= 0x10;
     std::fs::write(&damaged, &bytes).unwrap();
     let missing = blob_file(&client, two["version"]["id"].as_str().unwrap()).await;
     std::fs::remove_file(&missing).unwrap();
