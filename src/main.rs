@@ -24,7 +24,7 @@ mod tests;
 
 /// Create required data directories. Panics on failure.
 async fn ensure_data_directories(data_dir: &str) {
-    let subdirs = ["libraries", "spaces", ".chunks"];
+    let subdirs = ["libraries", "spaces", ".chunks", "blobs"];
 
     for name in subdirs {
         let path = format!("{data_dir}/{name}");
@@ -85,6 +85,28 @@ async fn check_data_folder(pool: &SqlitePool, data_dir: &str) {
         ),
         Err(e) => panic!("Could not compare the database with the data folder: {e}"),
     }
+}
+
+/// The blob store must be this server's (storage-safety §6), like the data
+/// folder check above.
+async fn check_blob_store(pool: &SqlitePool, cfg: &config::AppConfig) -> services::blobs::Blobs {
+    let blobs = services::blobs::Blobs::local(cfg);
+    match services::blobs::check_identity(pool, blobs.store()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(mismatch)) if data_check::skip_requested() => {
+            tracing::warn!(
+                "{mismatch}; starting anyway because {} is set",
+                data_check::SKIP_ENV
+            );
+        }
+        Ok(Err(mismatch)) => panic!(
+            "Refusing to start: {mismatch}. Fix the volume, or set {}=true \
+             if this is really intended.",
+            data_check::SKIP_ENV
+        ),
+        Err(e) => panic!("Could not check the blob store: {e}"),
+    }
+    blobs
 }
 
 #[rocket::main]
@@ -296,6 +318,8 @@ async fn setup_database(rocket: rocket::Rocket<rocket::Build>) -> rocket::Rocket
     let pool = init_database(&cfg.db_url(), backups).await;
     check_data_folder(&pool, &cfg.data_dir).await;
 
+    let blobs = check_blob_store(&pool, cfg).await;
+
     let master_key = services::crypto_service::bootstrap_master_key(&pool, &cfg.secret_key)
         .await
         .expect("Failed to bootstrap master encryption key");
@@ -342,5 +366,9 @@ async fn setup_database(rocket: rocket::Rocket<rocket::Build>) -> rocket::Rocket
         tracing::warn!(error = %e, "Failed to clean up expired chunked uploads on startup");
     }
 
-    rocket.manage(pool).manage(master_key).manage(unlock_state)
+    rocket
+        .manage(pool)
+        .manage(master_key)
+        .manage(unlock_state)
+        .manage(blobs)
 }

@@ -36,9 +36,18 @@ async fn only_on_with_the_dev_flag() {
     let r = on.get("/api/v1/capabilities").dispatch().await;
     let caps: Value =
         rocket::serde::json::serde_json::from_str(&r.into_string().await.unwrap()).unwrap();
+    let config = on.rocket().state::<crate::config::AppConfig>().unwrap();
     assert_eq!(
         caps["features"]["e2ee"],
-        json!({ "version": 1, "beta": true, "formats": ["IDE1"], "kems": [25722], "sig_algs": [1] })
+        json!({
+            "version": 1, "beta": true, "formats": ["IDE1"], "kems": [25722], "sig_algs": [1],
+            "files": {
+                "version": 1,
+                "chunk_size_bytes": config.chunk_size_bytes,
+                "max_bytes": crate::services::e2ee::uploads::max_size(config),
+                "staged_hours": 24,
+            },
+        })
     );
 }
 

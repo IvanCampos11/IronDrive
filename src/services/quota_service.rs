@@ -21,13 +21,17 @@ pub struct Usage {
     pub spaces: u64,
     /// Items in the user's trash and in the trash of spaces they own.
     pub trash: u64,
-    /// Chunked uploads that have started but not finished.
+    /// Chunked uploads that have started but not finished (end-to-end
+    /// encrypted ones included, at their declared ciphertext size).
     pub pending: u64,
+    /// The end-to-end encrypted library: ciphertext of every stored version,
+    /// conflicts and the trash included, and uploads waiting for a commit.
+    pub e2ee: u64,
 }
 
 impl Usage {
     pub fn total(&self) -> u64 {
-        self.files + self.spaces + self.trash + self.pending
+        self.files + self.spaces + self.trash + self.pending + self.e2ee
     }
 }
 
@@ -112,6 +116,23 @@ pub async fn usage_for_user(
     .fetch_one(pool)
     .await?;
     usage.pending = pending.max(0) as u64;
+
+    // E2EE: blobs not yet released, and sessions still receiving chunks
+    // (an assembled session's blob is already a blob).
+    let (e2ee, e2ee_pending): (i64, i64) = sqlx::query_as(
+        "SELECT
+             (SELECT COALESCE(SUM(size), 0) FROM blobs
+              WHERE owner_type = 'e2ee_library' AND released_at IS NULL
+                AND owner_id IN (SELECT id FROM e2ee_libraries WHERE user_id = ?1)),
+             (SELECT COALESCE(SUM(size), 0) FROM e2ee_uploads
+              WHERE state = 'uploading' AND expires_at > strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+                AND container_id IN (SELECT id FROM e2ee_libraries WHERE user_id = ?1))",
+    )
+    .bind(user_id)
+    .fetch_one(pool)
+    .await?;
+    usage.e2ee = e2ee.max(0) as u64;
+    usage.pending += e2ee_pending.max(0) as u64;
 
     Ok(usage)
 }

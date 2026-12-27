@@ -13,9 +13,16 @@
 //! - `POST   /api/v1/e2ee/recover/{start,open,finish}`  recovery key (no sign-in)
 //! - `POST   /api/v1/e2ee/reauth`            a challenge for the recovery key, to confirm removing a device
 //! - pairing, approving and "Secure my account": `devices.rs`
+//! - the E2EE library, entries, versions and the trash: `files.rs`
+//! - uploads: `uploads.rs`
+//!
+//! Requests that change key rows also refresh the account's keyring object
+//! in the blob store (`services::e2ee::keyring`).
 
 mod devices;
+mod files;
 mod recovery;
+mod uploads;
 
 use rocket::serde::json::Json;
 use rocket::{Route, State};
@@ -28,13 +35,14 @@ use crate::guards::auth_guard::{AuthenticatedUser, CurrentDevice};
 use crate::guards::caller_token::CallerToken;
 use crate::guards::setup_guard::SetupComplete;
 use crate::routes::encryption::{UNLOCK_ATTEMPTS, UNLOCK_WINDOW_SECS};
+use crate::services::blobs::Blobs;
 use crate::services::e2ee::account::{self, AccountState, NoRecoveryRequest, SetupRequest};
 use crate::services::e2ee::events::{self, SecurityEvent};
 use crate::services::e2ee::login::{self, Prelogin};
 use crate::services::e2ee::password::{self, ChangeRequest};
 use crate::services::e2ee::reauth;
 use crate::services::e2ee::slots::{self, AddRequest, RemoveRequest};
-use crate::services::e2ee::E2eeOn;
+use crate::services::e2ee::{keyring, E2eeOn};
 use crate::services::rate_limit::{ClientIp, RateLimiter};
 use crate::services::sign_out::SignedOut;
 
@@ -90,37 +98,43 @@ pub async fn get_account(
 }
 
 #[post("/api/v1/e2ee/account", format = "json", data = "<body>")]
+#[allow(clippy::too_many_arguments)]
 pub async fn setup_account(
     _on: E2eeOn,
     pool: &State<DbPool>,
+    blobs: Blobs,
     rate_limiter: &State<RateLimiter>,
     user: SetupComplete,
     current: CurrentDevice,
     body: Json<SetupRequest>,
 ) -> Result<Json<AccountState>, AppError> {
     password_attempt(rate_limiter, &user.0.id)?;
-    Ok(Json(
-        account::setup(pool.inner(), &user.0.id, current.0.as_deref(), &body).await?,
-    ))
+    let state = account::setup(pool.inner(), &user.0.id, current.0.as_deref(), &body).await?;
+    keyring::refresh_quietly(pool.inner(), blobs.store(), &user.0.id).await;
+    Ok(Json(state))
 }
 
 #[post("/api/v1/e2ee/slots", format = "json", data = "<body>")]
 pub async fn add_slot(
     _on: E2eeOn,
     pool: &State<DbPool>,
+    blobs: Blobs,
     rate_limiter: &State<RateLimiter>,
     user: SetupComplete,
     body: Json<AddRequest>,
 ) -> Result<Json<AccountState>, AppError> {
     password_attempt(rate_limiter, &user.0.id)?;
     slots::add(pool.inner(), &user.0.id, &body).await?;
+    keyring::refresh_quietly(pool.inner(), blobs.store(), &user.0.id).await;
     Ok(Json(account::state(pool.inner(), &user.0.id).await?))
 }
 
 #[delete("/api/v1/e2ee/slots/<id>", format = "json", data = "<body>")]
+#[allow(clippy::too_many_arguments)]
 pub async fn remove_slot(
     _on: E2eeOn,
     pool: &State<DbPool>,
+    blobs: Blobs,
     rate_limiter: &State<RateLimiter>,
     user: SetupComplete,
     id: &str,
@@ -128,6 +142,7 @@ pub async fn remove_slot(
 ) -> Result<Json<AccountState>, AppError> {
     password_attempt(rate_limiter, &user.0.id)?;
     slots::remove(pool.inner(), &user.0.id, id, &body).await?;
+    keyring::refresh_quietly(pool.inner(), blobs.store(), &user.0.id).await;
     Ok(Json(account::state(pool.inner(), &user.0.id).await?))
 }
 
@@ -151,9 +166,11 @@ pub struct PasswordChanged {
 }
 
 #[post("/api/v1/e2ee/password", format = "json", data = "<body>")]
+#[allow(clippy::too_many_arguments)]
 pub async fn change_password(
     _on: E2eeOn,
     pool: &State<DbPool>,
+    blobs: Blobs,
     rate_limiter: &State<RateLimiter>,
     user: SetupComplete,
     caller: CallerToken,
@@ -161,6 +178,7 @@ pub async fn change_password(
 ) -> Result<Json<PasswordChanged>, AppError> {
     password_attempt(rate_limiter, &user.0.id)?;
     let signed_out = password::change(pool.inner(), &user.0.id, caller.0.as_deref(), &body).await?;
+    keyring::refresh_quietly(pool.inner(), blobs.store(), &user.0.id).await;
     Ok(Json(PasswordChanged {
         message: "Password changed.".into(),
         signed_out,
@@ -229,5 +247,7 @@ pub fn routes() -> Vec<Route> {
     ];
     all.extend(devices::routes());
     all.extend(recovery::routes());
+    all.extend(files::routes());
+    all.extend(uploads::routes());
     all
 }

@@ -22,5 +22,16 @@ pub async fn integrity_scan_loop(pool: SqlitePool, config: AppConfig, unlock_sta
     loop {
         tokio::time::sleep(interval).await;
         integrity_service::scan_everything(&pool, &config, &unlock_state).await;
+        let blobs = crate::services::blobs::Blobs::local(&config);
+        match crate::services::e2ee::scan::scan(&pool, blobs.store(), "background_scan").await {
+            Ok(r) if r.failures > 0 || r.unknown > 0 || r.leftovers > 0 => tracing::warn!(
+                failures = r.failures,
+                unknown = r.unknown,
+                leftovers = r.leftovers,
+                "Integrity scan: blob store problems recorded"
+            ),
+            Ok(_) => {}
+            Err(e) => tracing::error!(error = %e, "Integrity scan: blob store scan failed"),
+        }
     }
 }

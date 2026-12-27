@@ -59,15 +59,37 @@ pub struct E2ee {
     pub kems: [u16; 1],
     /// `sig_alg` values: Ed25519.
     pub sig_algs: [u8; 1],
+    /// The E2EE library and its uploads (slice 4).
+    pub files: E2eeFiles,
 }
 
-const E2EE_V1: E2ee = E2ee {
-    version: 1,
-    beta: true,
-    formats: ["IDE1"],
-    kems: [0x647a],
-    sig_algs: [1],
-};
+#[derive(Debug, Serialize)]
+pub struct E2eeFiles {
+    pub version: u32,
+    /// Transport chunk size of `PUT /api/v1/e2ee/uploads/<id>/chunks/<index>`.
+    pub chunk_size_bytes: u64,
+    /// Largest blob (ciphertext) an upload may declare.
+    pub max_bytes: u64,
+    /// How long an unfinished upload, or a staged blob after `name_taken`,
+    /// is kept.
+    pub staged_hours: i64,
+}
+
+fn e2ee_v1(config: &AppConfig) -> E2ee {
+    E2ee {
+        version: 1,
+        beta: true,
+        formats: ["IDE1"],
+        kems: [0x647a],
+        sig_algs: [1],
+        files: E2eeFiles {
+            version: 1,
+            chunk_size_bytes: config.chunk_size_bytes,
+            max_bytes: crate::services::e2ee::uploads::max_size(config),
+            staged_hours: crate::services::e2ee::uploads::EXPIRY_HOURS,
+        },
+    }
+}
 
 #[derive(Debug, Serialize)]
 pub struct Feature {
@@ -133,7 +155,7 @@ pub fn capabilities(config: &AppConfig, e2ee: bool) -> Capabilities {
                 version: 1,
                 retention_days: config.trash_retention_days,
             },
-            e2ee: e2ee.then_some(E2EE_V1),
+            e2ee: e2ee.then(|| e2ee_v1(config)),
         },
         limits: Limits {
             max_upload_bytes: config.max_upload_bytes,

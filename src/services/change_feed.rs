@@ -24,7 +24,7 @@ use crate::services::changes::{self, Cursor, Row};
 use crate::services::fs_service::{self, FsEntry, TargetKind};
 use crate::services::key_service::{self, SpaceLockState};
 use crate::services::unlock_state::UnlockState;
-use crate::services::{entry_ids, fingerprints};
+use crate::services::{e2ee, entry_ids, fingerprints};
 
 pub const DEFAULT_LIMIT: i64 = 500;
 pub const MAX_LIMIT: i64 = 1000;
@@ -52,7 +52,7 @@ pub enum FeedItem {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         locked: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
-        entry: Option<Box<FsEntry>>,
+        entry: Option<FeedEntry>,
     },
     SpaceAdded {
         space_id: String,
@@ -61,6 +61,21 @@ pub enum FeedItem {
     SpaceRemoved {
         space_id: String,
     },
+    /// E2EE key material changed (`scope`: `account` or `library`): refresh
+    /// the key cache (e2ee.md §7.4).
+    Keys {
+        scope: &'static str,
+        target_id: String,
+    },
+}
+
+/// The entry of a feed item: as in a listing, or an E2EE entry (encrypted
+/// name, no path).
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum FeedEntry {
+    Plain(Box<FsEntry>),
+    E2ee(Box<crate::services::e2ee::views::EntryOut>),
 }
 
 impl FeedItem {
@@ -144,11 +159,13 @@ async fn read_once(
     let ids: Vec<String> = spaces.iter().map(|s| s.space.id.clone()).collect();
     // Everything up to `head` is looked at; later rows wait for the next read.
     let head = changes::head(pool).await?;
+    let e2ee_library = e2ee::library::find_for_user(pool, user_id).await?;
     let mut rows = changes::rows(
         pool,
         user_id,
         library_id,
         &ids,
+        e2ee_library.as_ref().map(|l| l.id.as_str()),
         cursor.seq,
         head.seq,
         limit + 1,
@@ -169,6 +186,10 @@ async fn read_once(
     for row in &rows {
         if row.target_type == "user" {
             items.push(space_item(row, &spaces));
+            continue;
+        }
+        if let Some(item) = e2ee::feed::item(pool, row, e2ee_library.as_ref()).await? {
+            items.push(item);
             continue;
         }
         let Some(kind) = TargetKind::parse(&row.target_type) else {
@@ -297,7 +318,7 @@ async fn entry_items(
         id,
         deleted: false,
         locked: false,
-        entry: Some(Box::new(entry)),
+        entry: Some(FeedEntry::Plain(Box::new(entry))),
     });
     Ok(())
 }

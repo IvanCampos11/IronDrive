@@ -33,6 +33,10 @@ pub const CHANGED: &str = "changed";
 pub const DELETED: &str = "deleted";
 pub const SPACE_ADDED: &str = "space_added";
 pub const SPACE_REMOVED: &str = "space_removed";
+/// Key material changed: an E2EE account's keys and slots (`e2ee_account`)
+/// or a library's root keys (`e2ee_library`, no entry). Clients refresh
+/// their key cache.
+pub const KEYS: &str = "keys";
 
 /// Rows older than this are pruned. A client away for longer does a full
 /// listing.
@@ -68,6 +72,18 @@ pub(crate) async fn record(
     what: &str,
 ) -> Result<(), AppError> {
     insert(conn, kind.as_str(), target_id, entry_id, what).await
+}
+
+/// Add a row for an E2EE target (`e2ee_library`, `e2ee_account`), which
+/// has no [`TargetKind`].
+pub(crate) async fn record_target(
+    conn: &mut sqlx::SqliteConnection,
+    target_type: &str,
+    target_id: &str,
+    entry_id: &str,
+    what: &str,
+) -> Result<(), AppError> {
+    insert(conn, target_type, target_id, entry_id, what).await
 }
 
 async fn insert(
@@ -200,11 +216,15 @@ pub struct Row {
 /// The newest row of each entry changed after `after` and up to `upto`,
 /// in the user's library, the given spaces, or about their spaces, oldest
 /// first. At most `limit` rows.
+/// `e2ee_library_id` adds the user's end-to-end encrypted library; the
+/// `keys` rows of their E2EE account are always included.
+#[allow(clippy::too_many_arguments)]
 pub async fn rows(
     pool: &DbPool,
     user_id: &str,
     library_id: &str,
     space_ids: &[String],
+    e2ee_library_id: Option<&str>,
     after: i64,
     upto: i64,
     limit: i64,
@@ -219,6 +239,8 @@ pub async fn rows(
                  (target_type = 'library' AND target_id = ?3)
                  OR (target_type = 'user' AND target_id = ?4)
                  OR (target_type = 'space' AND target_id IN (SELECT value FROM json_each(?5)))
+                 OR (target_type = 'e2ee_library' AND target_id = ?7)
+                 OR (target_type = 'e2ee_account' AND target_id = ?4)
              )
              GROUP BY target_type, target_id, entry_id
          )
@@ -231,6 +253,7 @@ pub async fn rows(
     .bind(user_id)
     .bind(spaces)
     .bind(limit)
+    .bind(e2ee_library_id.unwrap_or(""))
     .fetch_all(pool)
     .await?;
     Ok(rows)

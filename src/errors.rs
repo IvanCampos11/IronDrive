@@ -75,6 +75,16 @@ pub enum AppError {
         message: String,
     },
 
+    /// Like [`AppError::Coded`], with `details` for the client (e.g. the
+    /// versions of an E2EE conflict, or the entry that has a name).
+    #[error("{code}: {message}")]
+    Detailed {
+        status: Status,
+        code: &'static str,
+        message: String,
+        details: serde_json::Value,
+    },
+
     #[error("internal error: {0}")]
     Internal(String),
 
@@ -234,7 +244,7 @@ impl AppError {
             AppError::PreconditionFailed(_) => Status::PreconditionFailed,
             AppError::CursorExpired => Status::Gone,
             AppError::PayloadTooLarge(_) => Status::PayloadTooLarge,
-            AppError::Coded { status, .. } => *status,
+            AppError::Coded { status, .. } | AppError::Detailed { status, .. } => *status,
             AppError::Internal(_) => Status::InternalServerError,
             AppError::Sqlx(_) => Status::InternalServerError,
             AppError::Io(_) => Status::InternalServerError,
@@ -261,7 +271,7 @@ impl AppError {
             AppError::PreconditionFailed(_) => "precondition_failed",
             AppError::CursorExpired => "cursor_expired",
             AppError::PayloadTooLarge(_) => "payload_too_large",
-            AppError::Coded { code, .. } => code,
+            AppError::Coded { code, .. } | AppError::Detailed { code, .. } => code,
             AppError::Internal(_) | AppError::Sqlx(_) | AppError::Io(_) => "internal",
         }
     }
@@ -275,6 +285,7 @@ impl AppError {
                 "available": available,
             })),
             AppError::PreconditionFailed(d) => serde_json::to_value(d).ok(),
+            AppError::Detailed { details, .. } => Some(details.clone()),
             _ => None,
         }
     }
@@ -319,7 +330,9 @@ impl AppError {
                 "This cursor can't be continued. List everything again and start from a new cursor."
                     .into()
             }
-            AppError::PayloadTooLarge(msg) | AppError::Coded { message: msg, .. } => msg.clone(),
+            AppError::PayloadTooLarge(msg)
+            | AppError::Coded { message: msg, .. }
+            | AppError::Detailed { message: msg, .. } => msg.clone(),
 
             AppError::Internal(_) | AppError::Sqlx(_) | AppError::Io(_) => {
                 "An internal server error occurred.".into()
