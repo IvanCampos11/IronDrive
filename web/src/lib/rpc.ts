@@ -30,7 +30,9 @@ export class CodedError extends Error {
  * messages), or `internal`. */
 export function codeOf(e: unknown): string {
   if (e instanceof CodedError) return e.code;
-  if (e instanceof Error && /^[a-z0-9_]{2,40}$/.test(e.message)) return e.message;
+  // The crate's errors are its code, sometimes with `: <field>` after it.
+  const m = e instanceof Error ? /^([a-z0-9_]{2,40})(?::|$)/.exec(e.message) : null;
+  if (m) return m[1];
   return "internal";
 }
 

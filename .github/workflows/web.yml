@@ -50,6 +50,8 @@ jobs:
           tar xzf binaryen-version_133-x86_64-linux.tar.gz
           echo "$PWD/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
           echo "$PWD/binaryen-version_133/bin" >> "$GITHUB_PATH"
+      - name: Vault round trips (native)
+        run: cargo test -p irondrive-crypto-wasm --locked
       # No install scripts run (web/.npmrc says so too); esbuild works
       # without its postinstall.
       - name: Type check
@@ -73,6 +75,14 @@ jobs:
         with:
           name: web-dist
           path: web/dist
+      # The WASM build too (wasm-bindgen and wasm-opt output): with it in web/build/wasm,
+      # `node build.mjs --no-wasm` rebuilds TypeScript changes without cargo.
+      - name: Keep the WASM build
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-wasm
+          path: web/build/wasm
       # Every file byte for byte. The brotli and gzip copies were checked by
       # decoding them before the build (their bytes depend on Node's zlib
       # and brotli), so here only their names have to match.
