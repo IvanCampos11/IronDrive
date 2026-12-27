@@ -16,6 +16,8 @@ const FILES: &[(&str, &[u8])] = &[
     ("app-manifest.json", MANIFEST),
     ("index.html", b"<!doctype html><title>IronDrive</title>"),
     ("app.js", b"console.log(1)"),
+    ("app.js.br", b"brotli bytes"),
+    ("app.js.gz", b"gzip bytes"),
 ];
 
 async fn server(e2ee: bool) -> Client {
@@ -111,6 +113,55 @@ async fn app_files_carry_the_strict_headers() {
 }
 
 #[tokio::test]
+async fn compressed_copies_go_to_browsers_that_take_them() {
+    use rocket::http::Header;
+    let client = server(true).await;
+    let build = build_id(MANIFEST);
+    let url = format!("/app/{build}/app.js");
+    for (accept, encoding, body) in [
+        (Some("gzip, deflate, br, zstd"), Some("br"), "brotli bytes"),
+        (Some("gzip"), Some("gzip"), "gzip bytes"),
+        (Some("br;q=0, gzip;q=0.5"), Some("gzip"), "gzip bytes"),
+        (Some("identity"), None, "console.log(1)"),
+        (None, None, "console.log(1)"),
+    ] {
+        let mut req = client.get(url.clone());
+        if let Some(accept) = accept {
+            req = req.header(Header::new("Accept-Encoding", accept));
+        }
+        let r = req.dispatch().await;
+        assert_eq!(r.status(), Status::Ok, "{accept:?}");
+        assert_eq!(
+            r.headers().get_one("Content-Encoding"),
+            encoding,
+            "{accept:?}"
+        );
+        assert_eq!(header(&r, "Vary"), "Accept-Encoding", "{accept:?}");
+        assert_eq!(header(&r, "Content-Type"), "text/javascript; charset=utf-8");
+        assert_eq!(header(&r, "Content-Security-Policy"), CSP);
+        assert_eq!(
+            header(&r, "Cache-Control"),
+            "public, max-age=31536000, immutable"
+        );
+        assert_eq!(r.into_string().await.unwrap(), body, "{accept:?}");
+    }
+    // The copies aren't files of their own, and files without copies go
+    // out as they are.
+    let r = client
+        .get(format!("/app/{build}/app.js.br"))
+        .dispatch()
+        .await;
+    assert_eq!(r.status(), Status::NotFound);
+    let r = client
+        .get(format!("/app/{build}/"))
+        .header(Header::new("Accept-Encoding", "br, gzip"))
+        .dispatch()
+        .await;
+    assert!(r.headers().get_one("Content-Encoding").is_none());
+    assert!(r.headers().get_one("Vary").is_none());
+}
+
+#[tokio::test]
 async fn other_pages_keep_the_site_headers() {
     let client = server(true).await;
     let r = client.get("/health").dispatch().await;
@@ -166,4 +217,17 @@ fn the_embedded_build_matches_its_manifest() {
         !index.contains("<script>") && !index.contains("style="),
         "nothing inline"
     );
+    // The big files have brotli and gzip copies (web/build.mjs; CI checks
+    // that they decode to the files), and nothing else has stray ones.
+    for name in ["app.js", "crypto.wasm", "strength.wasm"] {
+        let copies = app.encoded(name);
+        let size = app.file(name).unwrap().len();
+        for copy in [copies.br, copies.gzip] {
+            let copy = copy.unwrap_or_else(|| panic!("{name} has no brotli and gzip copies"));
+            assert!(copy.len() < size, "{name}: the copy is smaller");
+        }
+    }
+    for name in app.encoded_names() {
+        assert!(files.contains_key(name), "{name}: copies of a listed file");
+    }
 }

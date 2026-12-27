@@ -36,20 +36,28 @@ is reproducible* check). To rebuild it:
 
 - Rust 1.100.0 with the `wasm32-unknown-unknown` target (the version CI
   pins; another compiler gives different WASM bytes),
-- `wasm-bindgen` 0.2.130 on the `PATH`,
+- `wasm-bindgen` 0.2.130 and `wasm-opt` from binaryen 133 on the `PATH`
+  (CI checks both downloads against their SHA-256),
 - Node 24,
 
 then
 
 ```sh
 cd web
-npm ci
+npm ci             # no install scripts run (.npmrc)
 npm run check      # TypeScript
-node build.mjs     # cargo + wasm-bindgen + esbuild → web/dist
+node build.mjs     # cargo + wasm-bindgen + wasm-opt + esbuild → web/dist
 ```
 
 Or take the `web-dist` artifact of the PR's *Web app build* run and commit
 it. The build prints the size of every file.
+
+`web/dist` also has brotli and gzip copies of the bigger files
+(`<file>.br`, `<file>.gz`), which the server sends with
+`Content-Encoding` to browsers that accept it. They aren't in the
+manifest, since browsers check SRI on the decoded bytes. Their bytes
+depend on Node's zlib and brotli, so CI checks that they decode to their
+files (`node build.mjs --check-encoded`) instead of comparing bytes.
 
 ## Try it
 
@@ -71,4 +79,19 @@ violation, console error or page error fails a test.
 
 Each release attaches `app-manifest.json` to the GitHub release, puts its
 hash in the notes, and signs it with the project's minisign key once that's
-set up (`.github/RELEASING.md`).
+set up (`.github/RELEASING.md`). The public key is `app-manifest.pub`
+(still a placeholder: no release is signed yet).
+
+`verify.mjs` checks a release without running any of a server's code
+(Node 20 or later, nothing to install):
+
+```sh
+# The signature over a release's manifest:
+node web/verify.mjs --sig app-manifest.json.minisig app-manifest.json
+# What a server sends: its build is the signed manifest and every file matches:
+node web/verify.mjs --sig app-manifest.json.minisig --url https://drive.example.com
+```
+
+"Check this app" in the app does the same comparisons, but it's served by
+the server it checks, so it only catches a broken or half-updated server,
+not one that hides a change.

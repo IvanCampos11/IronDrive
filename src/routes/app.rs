@@ -8,7 +8,9 @@
 //!   the `#…` part across the redirect, so links into the app still work.
 //! - `/app/<build>/<file>` serves a file of that build with the strict
 //!   headers of §12.2.6. `index.html` is `no-cache`; everything else is
-//!   immutable, because its path names its build.
+//!   immutable, because its path names its build. Files with brotli or gzip
+//!   copies go out compressed to browsers that accept it
+//!   (`Content-Encoding`, `Vary: Accept-Encoding`).
 
 use std::path::PathBuf;
 
@@ -19,22 +21,31 @@ use rocket::response::{self, Redirect, Responder, Response};
 use rocket::Route;
 
 use crate::services::e2ee::E2eeFlag;
-use crate::services::web_app::{self, App, INDEX};
+use crate::services::web_app::{self, App, Encoded, INDEX};
 
 /// A file of the app, with the headers every `/app/` response carries.
 pub struct AppFile {
     bytes: &'static [u8],
+    encoded: Encoded,
     content_type: &'static str,
     cache: &'static str,
 }
 
 impl<'r> Responder<'r, 'static> for AppFile {
-    fn respond_to(self, _: &'r Request<'_>) -> response::Result<'static> {
+    fn respond_to(self, req: &'r Request<'_>) -> response::Result<'static> {
         let content_type =
             ContentType::parse_flexible(self.content_type).unwrap_or(ContentType::Binary);
+        let picked = self.encoded.pick(req.headers().get_one("Accept-Encoding"));
+        let bytes = picked.map_or(self.bytes, |(_, bytes)| bytes);
         let mut res = Response::build();
         res.header(content_type)
-            .sized_body(self.bytes.len(), std::io::Cursor::new(self.bytes));
+            .sized_body(bytes.len(), std::io::Cursor::new(bytes));
+        if let Some((coding, _)) = picked {
+            res.header(Header::new("Content-Encoding", coding));
+        }
+        if self.encoded.any() {
+            res.header(Header::new("Vary", "Accept-Encoding"));
+        }
         for (name, value) in app_headers() {
             res.header(Header::new(name, value));
         }
@@ -104,6 +115,7 @@ pub fn app(
     let bytes = app.0.file(name).ok_or(Status::NotFound)?;
     Ok(AppResponse::File(AppFile {
         bytes,
+        encoded: app.0.encoded(name),
         content_type: web_app::content_type(name),
         cache: if name == INDEX {
             "no-cache"

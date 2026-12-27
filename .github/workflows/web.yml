@@ -35,15 +35,35 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - name: Install wasm-bindgen 0.2.130 (same version as the crate)
+      # Pinned and checked against their SHA-256 (from each release's own
+      # checksum file), like the Rust toolchain above.
+      - name: Install wasm-bindgen 0.2.130 (same version as the crate) and binaryen 133
+        working-directory: ${{ runner.temp }}
         run: |
-          curl -sSfL https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz | tar xz -C /tmp
-          echo /tmp/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl >> "$GITHUB_PATH"
+          curl -sSfLO https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz
+          curl -sSfLO https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz
+          sha256sum -c - <<'EOF'
+          9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f  wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz
+          2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489  binaryen-version_133-x86_64-linux.tar.gz
+          EOF
+          tar xzf wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz
+          tar xzf binaryen-version_133-x86_64-linux.tar.gz
+          echo "$PWD/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
+          echo "$PWD/binaryen-version_133/bin" >> "$GITHUB_PATH"
+      # No install scripts run (web/.npmrc says so too); esbuild works
+      # without its postinstall.
       - name: Type check
         working-directory: web
         run: |
-          npm ci --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
           npm run check
+      # Before the build overwrites them. A failure here fails the job in
+      # the last step, after the build artifact is kept.
+      - name: Check the committed brotli and gzip copies
+        id: encoded
+        continue-on-error: true
+        working-directory: web
+        run: node build.mjs --check-encoded
       - name: Build
         working-directory: web
         run: node build.mjs | tee -a "$GITHUB_STEP_SUMMARY"
@@ -53,10 +73,19 @@ jobs:
         with:
           name: web-dist
           path: web/dist
+      # Every file byte for byte. The brotli and gzip copies were checked by
+      # decoding them before the build (their bytes depend on Node's zlib
+      # and brotli), so here only their names have to match.
       - name: Compare with the committed web/dist
         run: |
-          if [ -n "$(git status --porcelain -- web/dist)" ]; then
-            git status --short -- web/dist
+          changed=$(git status --porcelain -- web/dist ':(exclude)web/dist/*.br' ':(exclude)web/dist/*.gz')
+          names=$(git status --porcelain -- 'web/dist/*.br' 'web/dist/*.gz' | grep -v '^ M ' || true)
+          if [ "${{ steps.encoded.outcome }}" != success ]; then
+            echo "::error::The brotli or gzip copies in web/dist don't decode to their files (see the check step)."
+            exit 1
+          fi
+          if [ -n "$changed$names" ]; then
+            printf '%s\n' "$changed" "$names"
             echo "::error::web/dist doesn't match a fresh build. Commit the web-dist artifact of this run (or run 'node build.mjs' with the pinned toolchain)."
             exit 1
           fi
@@ -78,8 +107,11 @@ jobs:
       - name: Install browsers
         working-directory: web
         run: |
-          npm ci --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
           npx playwright install --with-deps chromium firefox webkit
+      # minisign checks that web/verify.mjs reads its signatures.
+      - name: Install minisign
+        run: sudo apt-get install -y -qq minisign > /dev/null
       - name: Setup, unlock, devices and recovery in Chromium, Firefox and WebKit
         working-directory: web
         run: npm test
