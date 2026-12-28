@@ -50,7 +50,11 @@ export function suite(browserNames, title, tests, opts = {}) {
             await fn({ p, page: p.page, server, user, browser, browserName: name });
             await p.assertClean();
           } catch (e) {
-            console.log(server.log().slice(-4000));
+            // Printed right away: the summary at the end is lost if the job stops.
+            console.log(`FAILED ${title} (${name}) ${what}:\n${e.stack ?? e}`);
+            await p.assertClean().catch((c) => console.log(c.message));
+            console.log(await screen(p.page).catch(() => "(no page)"));
+            console.log(server.log().slice(-3000));
             throw e;
           } finally {
             await p.close();
@@ -60,6 +64,16 @@ export function suite(browserNames, title, tests, opts = {}) {
       }
     });
   }
+}
+
+/** What the page shows: its text, and each upload's state and message. */
+export async function screen(page) {
+  const uploads = await page
+    .locator("[data-testid=upload]")
+    .evaluateAll((rows) => rows.map((r) => `${r.dataset.name}: ${r.dataset.state}: ${r.textContent}`))
+    .catch(() => []);
+  const text = (await page.locator("main, body").first().innerText().catch(() => "")).slice(0, 1500);
+  return `uploads:\n${uploads.join("\n")}\npage:\n${text}`;
 }
 
 /** From the account page to the files, without reloading the tab. */
@@ -85,7 +99,11 @@ export async function upload(page, files, state = "done") {
   await page.getByTestId("upload-input").setInputFiles(files);
   for (const f of files) {
     const name = typeof f === "string" ? f.split("/").pop() : f.name;
-    await page.locator(`[data-testid=upload][data-name="${name}"][data-state="${state}"]`).waitFor({ timeout: 120_000 });
+    try {
+      await page.locator(`[data-testid=upload][data-name="${name}"][data-state="${state}"]`).last().waitFor({ timeout: 60_000 });
+    } catch (e) {
+      throw new Error(`${name} never got to ${state}\n${await screen(page)}`, { cause: e });
+    }
   }
 }
 
@@ -104,9 +122,18 @@ export async function openFolder(page, name) {
 /** Start a download of `name` and fetch the same Service Worker URL
  * (the "Retry" link) from the page: `{status, size, sha256}` or `{error}`. */
 export async function fetchDownload(page, name, headers = {}) {
-  await row(page, name).getByRole("button", { name: "Download", exact: true }).click();
   const retry = page.getByTestId("retry-download");
-  await retry.waitFor();
+  const before = (await retry.count()) ? await retry.getAttribute("href") : null;
+  await row(page, name).getByRole("button", { name: "Download", exact: true }).click();
+  // A new download's link, not the one before it.
+  await page.waitForFunction(
+    ({ before, name }) => {
+      const a = document.querySelector("[data-testid=retry-download]");
+      return a && a.getAttribute("download") === name && a.getAttribute("href") !== before;
+    },
+    { before, name },
+    { timeout: 60_000 },
+  );
   const url = await retry.getAttribute("href");
   return { url, ...(await fetchInPage(page, url, headers)) };
 }

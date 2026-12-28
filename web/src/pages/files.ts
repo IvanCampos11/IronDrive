@@ -111,6 +111,7 @@ export async function filesPage(params: URLSearchParams): Promise<Node> {
 
   /** Download, and offer the same URL again ("Retry", §12.2.5). */
   async function startDownload(it: Item): Promise<void> {
+    msg.clear();
     const e = entry(it.id);
     if (!e?.version || !it.name) return;
     const url = await download(e, e.version, it.name);

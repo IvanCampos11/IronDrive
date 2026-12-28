@@ -55,12 +55,13 @@ const WASM_FEATURES = [
   "--enable-multivalue",
 ];
 
-// Which files get brotli and gzip copies: text and WASM of at least 1 KiB.
+// Which files get brotli and gzip copies: text and WASM of at least 1 KiB,
+// except the manifest, which lists the files (and isn't one of them).
 const ENCODINGS = [
   { ext: ".br", decode: brotliDecompressSync },
   { ext: ".gz", decode: gunzipSync },
 ];
-const encoded = (name, bytes) => /\.(html|js|css|json|svg|wasm)$/.test(name) && bytes.length >= 1024;
+const encoded = (name, bytes) => name !== "app-manifest.json" && /\.(html|js|css|json|svg|wasm)$/.test(name) && bytes.length >= 1024;
 const isEncoding = (name) => ENCODINGS.some((e) => name.endsWith(e.ext));
 
 function encode(name, bytes) {

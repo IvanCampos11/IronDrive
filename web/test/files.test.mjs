@@ -64,11 +64,11 @@ suite(
         await openFolder(page, "Old");
         await newFolder(page, "Docs");
         await home();
-        await row(page, "notes.txt").getByRole("button", { name: "Move" }).click();
+        await row(page, "notes.txt").getByRole("button", { name: "Move", exact: true }).click();
         await moveTo(["Old", "Docs"]);
         await row(page, "notes.txt").waitFor({ state: "detached" });
         await openFolder(page, "Old");
-        await row(page, "Docs").getByRole("button", { name: "Move" }).click();
+        await row(page, "Docs").getByRole("button", { name: "Move", exact: true }).click();
         await moveTo(["Photos"]);
         await row(page, "Docs").waitFor({ state: "detached" });
 
