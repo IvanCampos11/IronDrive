@@ -12,7 +12,8 @@ import { cryptoWorker, WorkerClient } from "./client";
 import { entry as cachedEntry, list, type Entry, type Version } from "./files";
 import { registerServiceWorker, startWorker, wasmModule } from "./loader";
 import { CodedError } from "./rpc";
-import { safePath, type ZipEntry } from "../workers/zip";
+import { type ZipEntry } from "../workers/zip";
+import { safePath } from "./zippath";
 
 /** A version opened in the vault. */
 export interface OpenedVersion {

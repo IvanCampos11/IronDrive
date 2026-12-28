@@ -49,10 +49,6 @@ function dosTime(ms: number): [number, number] {
   return [time, date];
 }
 
-/** A path safe to unpack: no empty, `.` or `..` parts, no back slashes. */
-export function safePath(parts: string[]): string {
-  return parts.map((p) => (p === "" || p === "." || p === ".." ? "_" : p.replace(/[/\\]/g, "_"))).join("/");
-}
 
 const MAX32 = 0xffffffff;
 

@@ -1444,7 +1444,9 @@ Upload and download Workers only ever get the keys for one file version.
   content keys, one per file, for that download only. The zip has UTF-8
   names, data descriptors with the CRC after each file, ZIP64 fields where a
   size or offset needs them, and a known length. Name parts that can't be
-  unpacked safely (`.`, `..`, slashes) are replaced. Up to 50,000 entries,
+  unpacked safely are replaced with `_`: empty, `.`, `..` and parts
+  Windows trims to them (`.. `, `...`); slashes, back slashes and control
+  characters inside a part become `_` too. Up to 50,000 entries,
   and only with a Service Worker (no Blob fallback).
 - The browser can stop a Service Worker at any time. Keys are never persisted
   there, so a stopped download fails and the page offers "Retry".
