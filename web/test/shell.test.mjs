@@ -7,8 +7,12 @@ import { appPath, browserNames, launch, openPage, startServer } from "./helpers.
 
 const CSP =
   "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self'; " +
-  "img-src 'self' blob:; media-src 'self' blob:; style-src 'self'; font-src 'self'; frame-src blob:; " +
-  "frame-ancestors 'self'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types irondrive";
+  "img-src 'self' blob:; media-src 'self' blob:; style-src 'self'; font-src 'self'; frame-src 'self'; " +
+  "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types irondrive";
+// The document previews open in (e2ee.md §12.2.7): the app may frame it.
+const PREVIEW_CSP =
+  "default-src 'none'; style-src 'self'; img-src blob:; frame-src blob:; frame-ancestors 'self'; base-uri 'none'; " +
+  "form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'";
 
 test("without IRONDRIVE_E2EE_DEV there is no app", async () => {
   const server = await startServer({ e2ee: false });
@@ -28,10 +32,13 @@ test("every app response has the strict headers", async () => {
     const manifest = Buffer.from(await (await fetch(`${server.url}${path}app-manifest.json`)).arrayBuffer());
     assert.equal(path, `/app/${createHash("sha256").update(manifest).digest("hex").slice(0, 16)}/`);
     const files = Object.keys(JSON.parse(manifest).files);
+    assert.ok(files.includes("preview.html"), "the build has its preview document");
     for (const name of ["", ...files]) {
       const res = await fetch(`${server.url}${path}${name}`);
       assert.equal(res.status, 200, name);
-      assert.equal(res.headers.get("content-security-policy"), CSP, name);
+      const preview = name === "preview.html";
+      assert.equal(res.headers.get("content-security-policy"), preview ? PREVIEW_CSP : CSP, name);
+      assert.equal(res.headers.get("x-frame-options"), preview ? "SAMEORIGIN" : "DENY", name);
       assert.equal(res.headers.get("cross-origin-opener-policy"), "same-origin", name);
       assert.equal(res.headers.get("cross-origin-resource-policy"), "same-origin", name);
       assert.equal(res.headers.get("referrer-policy"), "no-referrer", name);
@@ -108,6 +115,51 @@ for (const name of browserNames) {
         const wasm = p.page.getByTestId("wasm-version");
         await wasm.waitFor();
         assert.equal(await wasm.textContent(), JSON.parse(manifest).crypto);
+        await p.assertClean();
+      } finally {
+        await p.close();
+      }
+    });
+
+    test("only the preview document can be framed, by the app", async () => {
+      const p = await openPage(browser);
+      try {
+        await p.page.goto(`${server.url}/app/`);
+        await p.page.getByText("Open your encrypted files").waitFor();
+        await p.assertClean();
+        const framed = await p.page.evaluate(async () => {
+          const open = (src) =>
+            new Promise((ok) => {
+              const f = document.createElement("iframe");
+              let done = false;
+              const finish = () => {
+                if (done) return;
+                done = true;
+                let doc = null;
+                try {
+                  doc = f.contentDocument;
+                } catch {}
+                const r = { app: !!doc?.getElementById("app"), path: doc ? new URL(doc.URL).pathname : null, scripts: doc ? doc.scripts.length : -1 };
+                f.remove();
+                ok(r);
+              };
+              f.addEventListener("load", finish);
+              setTimeout(finish, 5000);
+              f.src = src;
+              document.body.append(f);
+            });
+          return { preview: await open("preview.html"), shell: await open("./") };
+        });
+        assert.match(framed.preview.path ?? "", /\/preview\.html$/, "the app frames its preview document");
+        assert.equal(framed.preview.scripts, 0, "which has no script");
+        assert.equal(framed.shell.app, false, "the app itself can't be framed, not even by the app");
+        // Browsers report the refused frame. WebKit puts it in a sandboxed
+        // blank document, and looking into that says so.
+        await p.page.waitForTimeout(300);
+        await p.takeViolations();
+        p.allowConsole(
+          /^console: Sandbox access violation: Blocked a frame at "[^"]+" from accessing a frame at "[^"]+"\.\s+The frame being accessed is sandboxed and lacks the "allow-same-origin" flag\.$/,
+        );
         await p.assertClean();
       } finally {
         await p.close();

@@ -8,7 +8,10 @@
 //!   the `#…` part across the redirect, so links into the app still work.
 //! - `/app/<build>/<file>` serves a file of that build with the strict
 //!   headers of §12.2.6. `index.html` is `no-cache`; everything else is
-//!   immutable, because its path names its build. Files with brotli or gzip
+//!   immutable, because its path names its build. Nothing may frame any of
+//!   it except `preview.html`, the document previews open in (§12.2.7),
+//!   which the app itself frames: it has its own CSP
+//!   (`web_app::PREVIEW_CSP`, `frame-ancestors 'self'`). Files with brotli or gzip
 //!   copies go out compressed to browsers that accept it
 //!   (`Content-Encoding`, `Vary: Accept-Encoding`).
 
@@ -25,6 +28,8 @@ use crate::services::web_app::{self, App, Encoded, INDEX};
 
 /// A file of the app, with the headers every `/app/` response carries.
 pub struct AppFile {
+    /// `Content-Security-Policy` and `X-Frame-Options`.
+    policy: (&'static str, &'static str),
     bytes: &'static [u8],
     encoded: Encoded,
     content_type: &'static str,
@@ -46,7 +51,7 @@ impl<'r> Responder<'r, 'static> for AppFile {
         if self.encoded.any() {
             res.header(Header::new("Vary", "Accept-Encoding"));
         }
-        for (name, value) in app_headers() {
+        for (name, value) in with_policy(self.policy) {
             res.header(Header::new(name, value));
         }
         res.header(Header::new("Cache-Control", self.cache));
@@ -60,7 +65,7 @@ pub struct ToBuild(String);
 impl<'r> Responder<'r, 'static> for ToBuild {
     fn respond_to(self, req: &'r Request<'_>) -> response::Result<'static> {
         let mut res = Redirect::to(self.0).respond_to(req)?;
-        for (name, value) in app_headers() {
+        for (name, value) in app_headers(INDEX) {
             res.set_header(Header::new(name, value));
         }
         res.set_header(Header::new("Cache-Control", "no-cache"));
@@ -68,11 +73,17 @@ impl<'r> Responder<'r, 'static> for ToBuild {
     }
 }
 
-/// The headers of §12.2.6. The site-wide fairings leave these alone on
-/// `/app/` (see `security_headers_fairing` and `cache_control_fairing`).
-pub fn app_headers() -> [(&'static str, &'static str); 5] {
+/// The headers of §12.2.6 for the app file `name`. The site-wide fairings
+/// leave these alone on `/app/` (see `security_headers_fairing` and
+/// `cache_control_fairing`).
+pub fn app_headers(name: &str) -> [(&'static str, &'static str); 6] {
+    with_policy(web_app::frame_policy(name))
+}
+
+fn with_policy((csp, frames): (&'static str, &'static str)) -> [(&'static str, &'static str); 6] {
     [
-        ("Content-Security-Policy", web_app::CSP),
+        ("Content-Security-Policy", csp),
+        ("X-Frame-Options", frames),
         ("Cross-Origin-Opener-Policy", "same-origin"),
         ("Cross-Origin-Resource-Policy", "same-origin"),
         ("Referrer-Policy", "no-referrer"),
@@ -114,6 +125,7 @@ pub fn app(
     };
     let bytes = app.0.file(name).ok_or(Status::NotFound)?;
     Ok(AppResponse::File(AppFile {
+        policy: web_app::frame_policy(name),
         bytes,
         encoded: app.0.encoded(name),
         content_type: web_app::content_type(name),

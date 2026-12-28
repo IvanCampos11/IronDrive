@@ -1507,11 +1507,23 @@ X-Content-Type-Options: nosniff
   WASM modules go out compressed (brotli or gzip copies made at build time,
   `Content-Encoding` and `Vary: Accept-Encoding`); SRI is checked on the
   decoded bytes, so the copies aren't in the manifest.
-- **As built in slice 4:** `frame-ancestors 'self'` instead of `'none'`. A
-  preview's `blob:` document inherits the app's CSP (§12.2.7), and WebKit
-  applies the inherited `frame-ancestors` to it: with `'none'` it refused to
-  load any preview into the app's own frame. `'self'` still keeps every
-  other origin from framing the app.
+- **As built in slice 4:** the app frames only one document of its own,
+  `/app/<build>/preview.html`, so `frame-src 'self'` (not `blob:`). Every
+  `/app/` response keeps `frame-ancestors 'none'` (and `X-Frame-Options:
+  DENY`) except that document, which has its own policy:
+
+  ```
+  Content-Security-Policy: default-src 'none'; style-src 'self'; img-src blob:;
+    frame-src blob:; frame-ancestors 'self'; base-uri 'none'; form-action 'none';
+    require-trusted-types-for 'script'; trusted-types 'none'
+  X-Frame-Options: SAMEORIGIN
+  ```
+
+  A preview's `blob:` document inherits the CSP of the document that made
+  its URL and started its frame (§12.2.7), and WebKit applies an inherited
+  `frame-ancestors` to it. Inheriting the app's `'none'`, every preview was
+  refused; inheriting the preview document's `'self'`, it loads, while the
+  app shell still can't be framed by anything, the app included.
 
 #### 12.2.7 Untrusted content
 
@@ -1528,7 +1540,11 @@ all: no scripts, forms, popups or navigation, and an opaque origin) and a
 an allowlist: PNG, JPEG, GIF, WebP, AVIF and BMP images (up to 50 MiB), and
 plain-text formats as `text/plain; charset=utf-8` (up to 2 MiB). The file's
 own MIME type is never used. The content is decrypted in a Worker into the
-Blob, and the frame's document inherits the app's CSP. HTML, SVG, XML and
+Blob. The sandboxed frame sits in the app's preview document
+(`preview.html`, no script, §12.2.6): the app frames that document, makes
+the `blob:` URL with its `URL.createObjectURL` and adds the sandboxed frame
+to it, so the content's document inherits that document's CSP and never
+the app's. HTML, SVG, XML and
 PDF only download. A PDF viewer needs script: Chromium doesn't load its
 viewer in a sandboxed frame, and Firefox's viewer runs the PDF's own
 scripts. So PDFs stay downloads until clients make page previews (§16.1).

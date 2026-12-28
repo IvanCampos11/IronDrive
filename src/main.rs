@@ -249,11 +249,20 @@ fn asset_version() -> String {
 
 /// Attach security headers to every response.
 pub fn security_headers_fairing() -> AdHoc {
-    AdHoc::on_response("Security Headers", |_req, res| {
+    AdHoc::on_response("Security Headers", |req, res| {
         Box::pin(async move {
             use rocket::http::Header;
             res.set_header(Header::new("X-Content-Type-Options", "nosniff"));
-            res.set_header(Header::new("X-Frame-Options", "DENY"));
+            // `DENY` everywhere (over Rocket's default `SAMEORIGIN`), except
+            // the document E2EE previews open in, which the app frames
+            // (`/app/<build>/preview.html` sets `SAMEORIGIN` itself).
+            let path = req.uri().path().as_str();
+            let preview = path.starts_with("/app/")
+                && path.ends_with("/preview.html")
+                && res.headers().get_one("X-Frame-Options") == Some("SAMEORIGIN");
+            if !preview {
+                res.set_header(Header::new("X-Frame-Options", "DENY"));
+            }
             // The E2EE app (/app/) sends `no-referrer`; keep it.
             if !res.headers().contains("Referrer-Policy") {
                 res.set_header(Header::new(

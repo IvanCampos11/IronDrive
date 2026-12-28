@@ -27,15 +27,41 @@ pub const MANIFEST: &str = "app-manifest.json";
 /// The page that loads everything else.
 pub const INDEX: &str = "index.html";
 
-/// `Content-Security-Policy` of everything under `/app/` (§12.2.6). Workers
-/// also come from `blob:` URLs: the page fetches each worker script with
-/// its SRI hash and starts it from those exact bytes, since a `Worker` URL
-/// can't carry an `integrity` attribute.
+/// The document a preview opens in (§12.2.7): it holds the sandboxed frame.
+pub const PREVIEW: &str = "preview.html";
+
+/// `Content-Security-Policy` of everything under `/app/` (§12.2.6) but the
+/// preview document. Workers also come from `blob:` URLs: the page fetches
+/// each worker script with its SRI hash and starts it from those exact
+/// bytes, since a `Worker` URL can't carry an `integrity` attribute. The
+/// only frame the app opens is the preview document, so `frame-src` is
+/// `'self'`, and nothing may frame the app (`frame-ancestors 'none'`).
 pub const CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; \
 worker-src 'self' blob:; connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; \
-style-src 'self'; font-src 'self'; frame-src blob:; frame-ancestors 'self'; \
+style-src 'self'; font-src 'self'; frame-src 'self'; frame-ancestors 'none'; \
 base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; \
 trusted-types irondrive";
+
+/// `Content-Security-Policy` of the preview document (§12.2.7). It runs no
+/// script and only frames the `blob:` URL of what's previewed, in an
+/// `<iframe sandbox>`. That `blob:` document inherits this policy, not the
+/// app's: the app makes the URL and points the frame at it through this
+/// document. Some browsers (WebKit) apply an inherited `frame-ancestors` to
+/// it, so this one says `'self'`: the app, same-origin, may frame it. No
+/// other `/app/` document can be framed.
+pub const PREVIEW_CSP: &str = "default-src 'none'; style-src 'self'; img-src blob:; \
+frame-src blob:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; \
+require-trusted-types-for 'script'; trusted-types 'none'";
+
+/// The `Content-Security-Policy` and `X-Frame-Options` of the app file
+/// `name`.
+pub fn frame_policy(name: &str) -> (&'static str, &'static str) {
+    if name == PREVIEW {
+        (PREVIEW_CSP, "SAMEORIGIN")
+    } else {
+        (CSP, "DENY")
+    }
+}
 
 /// The precompressed copies of one file.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]

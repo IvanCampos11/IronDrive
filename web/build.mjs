@@ -17,7 +17,8 @@
 //    app.js, which fetches them with `integrity` and starts them from
 //    exactly those bytes (the Service Worker by URL, after that check).
 // 3. app.js and app.css, then index.html with their SRI hashes: the root of
-//    trust for the build.
+//    trust for the build. preview.html (with preview.css), the document
+//    previews open in.
 // 4. app-manifest.json: version, then file → SHA-384 for every file.
 // 5. Brotli and gzip copies (`<file>.br`, `<file>.gz`), which the server
 //    sends with `Content-Encoding`. They aren't in the manifest: browsers
@@ -195,6 +196,13 @@ async function main() {
     .replace("{{app.css}}", sri(files.get("app.css")));
   if (html.includes("{{")) throw new Error("index.html has a placeholder left");
   files.set("index.html", Buffer.from(html));
+
+  // The document previews open in: no script, only the sandboxed frame the
+  // app adds (src/pages/preview.ts). The server gives it its own CSP.
+  files.set("preview.css", readFileSync(join(web, "static", "preview.css")));
+  const preview = readFileSync(join(web, "static", "preview.html"), "utf8").replace("{{preview.css}}", sri(files.get("preview.css")));
+  if (preview.includes("{{")) throw new Error("preview.html has a placeholder left");
+  files.set("preview.html", Buffer.from(preview));
 
   const manifest = {
     name: "IronDrive web app",

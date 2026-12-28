@@ -67,17 +67,35 @@ async function watch(page) {
 
 /** Keep every Blob the app makes a `blob:` URL for, so a test can read
  * what a preview shows. The page can't fetch its own `blob:` URLs: the
- * app's CSP has `connect-src 'self'`, as it should. */
+ * app's CSP has `connect-src 'self'`, as it should. Preview URLs are made
+ * in the preview document, so frames (same-origin ones; the sandboxed
+ * frame runs nothing) record into the app's list too. */
 async function recordBlobs(page) {
-  await page.evaluate(() => {
-    const made = (window.__blobs = new Map());
+  const record = () => {
+    const top = window.top;
+    const made = (top.__blobs ??= new Map());
     const make = URL.createObjectURL.bind(URL);
     URL.createObjectURL = (b) => {
       const u = make(b);
       made.set(u, b);
       return u;
     };
+  };
+  // In frames from now on (a function, not a string: no eval under their CSP).
+  await page.addInitScript(() => {
+    if (window === window.top) return;
+    try {
+      const top = window.top;
+      const made = (top.__blobs ??= new Map());
+      const make = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = (b) => {
+        const u = make(b);
+        made.set(u, b);
+        return u;
+      };
+    } catch {}
   });
+  await page.evaluate(record);
 }
 
 // What browsers log about the sandbox doing its job, and nothing else:
@@ -93,31 +111,56 @@ const SANDBOX_NOISE = [
   /^console: Sandbox access violation: Blocked a frame at "[^"]+" from accessing a frame at "[^"]+"\.\s+The frame being accessed is sandboxed and lacks the "allow-same-origin" flag\.$/,
 ];
 
-/** The open preview: its attributes, and the Blob its `blob:` URL holds. */
+/** The open preview: the app's preview document, the sandboxed frame in
+ * it, and the Blob that frame's `blob:` URL holds. */
 async function previewFrame(p) {
-  const frame = p.page.getByTestId("preview");
-  await frame.waitFor();
-  const f = await frame.evaluate(async (el) => {
+  const host = p.page.getByTestId("preview");
+  await host.waitFor();
+  await host.evaluate(
+    (el) =>
+      new Promise((ok, fail) => {
+        const t0 = Date.now();
+        const look = () => {
+          if (el.contentDocument?.querySelector("iframe")?.src) ok();
+          else if (Date.now() - t0 > 30_000) fail(new Error("no sandboxed frame in the preview document"));
+          else setTimeout(look, 50);
+        };
+        look();
+      }),
+  );
+  const f = await host.evaluate(async (el) => {
+    const doc = el.contentDocument;
+    const frames = doc.querySelectorAll("iframe");
+    const inner = frames[0];
     let reachable = true;
     try {
-      reachable = !!el.contentDocument || !!el.contentWindow.document;
+      reachable = !!inner.contentDocument || !!inner.contentWindow.document;
     } catch {
       reachable = false;
     }
-    const blob = window.__blobs?.get(el.src);
+    const blob = window.__blobs?.get(inner.src);
     const body = blob ? new Uint8Array(await blob.arrayBuffer()) : null;
     const digest = body ? new Uint8Array(await crypto.subtle.digest("SHA-256", body)) : null;
     return {
-      sandbox: el.getAttribute("sandbox"),
-      allow: el.sandbox.length,
-      src: el.src,
+      host: new URL(doc.URL).pathname,
+      hostSandbox: el.hasAttribute("sandbox"),
+      hostScripts: doc.scripts.length,
+      frames: frames.length,
+      sandbox: inner.getAttribute("sandbox"),
+      allow: inner.sandbox.length,
+      src: inner.src,
       type: blob?.type,
       size: body?.length,
       sha256: digest && [...digest].map((b) => b.toString(16).padStart(2, "0")).join(""),
       reachable,
-      srcdoc: el.hasAttribute("srcdoc"),
+      srcdoc: inner.hasAttribute("srcdoc"),
     };
   });
+  // The app's own document, which runs nothing, holds exactly one frame:
+  // the sandboxed one.
+  assert.match(f.host, /\/preview\.html$/);
+  assert.equal(f.hostScripts, 0);
+  assert.equal(f.frames, 1);
   // Let the frame load and the browser say what it says about it.
   await p.page.waitForTimeout(500);
   return f;

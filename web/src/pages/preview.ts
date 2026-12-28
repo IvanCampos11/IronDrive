@@ -3,7 +3,8 @@
 // allow- token (so no scripts, forms, popups or navigation, and an opaque
 // origin), fed from a `blob:` URL whose type is ours: picked from the
 // file name's extension out of a short allowlist, never taken from the
-// file or its metadata. Its document also inherits the app's CSP. HTML,
+// file or its metadata. The frame sits in the app's preview document
+// (preview.html), whose CSP its document inherits. HTML,
 // SVG, XML and PDF are never shown, only downloaded: they're documents
 // that can run code or load things, and a PDF viewer can't run in a
 // sandbox without scripts (Chromium refuses it, Firefox's runs the PDF's
@@ -38,20 +39,48 @@ export function previewType(name: string): string | null {
   return null;
 }
 
+/** The document previews open in (served with its own CSP). */
+const HOST = "preview.html";
+
 export async function preview(entry: Entry, version: Version, name: string, type: string, onClose: () => void): Promise<HTMLElement> {
   const limit = type.startsWith("image/") ? IMAGE_LIMIT : TEXT_LIMIT;
   // The stored size is a little more than the file's; the Worker checks too.
   if (version.size > limit + (1 << 16)) throw new CodedError("too_large_preview");
   const blob = await decryptToBlob(entry, version, type);
-  const url = URL.createObjectURL(blob);
-  const frame = h("iframe", {
+  // The app frames its own preview document, which runs nothing, and adds
+  // the sandboxed frame to it. The `blob:` URL is made there and the frame
+  // is that document's, so the content's document inherits its CSP (which
+  // lets the app frame it) and never the app's (which lets nothing).
+  const host = h("iframe", {
     class: type.startsWith("image/") ? "preview preview-image" : "preview",
-    attrs: { sandbox: "", referrerpolicy: "no-referrer", title: name, "data-testid": "preview" },
+    attrs: { src: HOST, referrerpolicy: "no-referrer", title: name, "data-testid": "preview" },
   });
-  frame.src = url;
+  let revoke = () => {};
+  host.addEventListener(
+    "load",
+    () => {
+      const win = host.contentWindow as (Window & typeof globalThis) | null;
+      const doc = host.contentDocument;
+      if (!win || !doc?.body || !new URL(doc.URL).pathname.endsWith(`/${HOST}`)) {
+        host.replaceWith(h("p", { class: "error" }, "This preview couldn't open."));
+        return;
+      }
+      const url = win.URL.createObjectURL(blob);
+      revoke = () => win.URL.revokeObjectURL(url);
+      const frame = doc.createElement("iframe");
+      // No allow- token: no scripts, forms, popups or navigation, and an
+      // opaque origin.
+      frame.setAttribute("sandbox", "");
+      frame.setAttribute("referrerpolicy", "no-referrer");
+      frame.title = name;
+      frame.src = url;
+      doc.body.append(frame);
+    },
+    { once: true },
+  );
   const close = () => {
-    URL.revokeObjectURL(url);
+    revoke();
     onClose();
   };
-  return h("figure", { class: "player" }, frame, h("figcaption", null, name, " ", button("Close", close, "btn-text")));
+  return h("figure", { class: "player" }, host, h("figcaption", null, name, " ", button("Close", close, "btn-text")));
 }
