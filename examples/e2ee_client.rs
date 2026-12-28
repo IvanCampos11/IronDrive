@@ -435,8 +435,6 @@ fn run() -> Res<Value> {
 }
 
 fn main() -> ExitCode {
-    // Only plain HTTP to a test server, but ureq wants a TLS provider set.
-    let _ = rustls::crypto::ring::default_provider().install_default();
     match run() {
         Ok(summary) => {
             println!("{summary}");
