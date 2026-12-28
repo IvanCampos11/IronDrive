@@ -134,23 +134,38 @@ export async function openFolder(page, name) {
   await page.locator(`.crumbs`).getByText(name).waitFor();
 }
 
-/** Start a download of `name` and fetch the same Service Worker URL
- * (the "Retry" link) from the page: `{status, size, sha256}` or `{error}`. */
+/** Start a download of `name` and read what it gives. Chromium and Firefox
+ * stream it from the Service Worker: the same URL (the "Retry" link) is
+ * fetched from the page, `{url, status, size, sha256, headers}` or
+ * `{url, error}`. WebKit decrypts into a Blob, and the app's CSP rightly
+ * keeps the page from fetching `blob:` URLs (`connect-src 'self'`), so
+ * there the browser's own download is read: `{url, saved: true, size,
+ * sha256}` or `{url, error}`. */
 export async function fetchDownload(page, name, headers = {}) {
   const retry = page.getByTestId("retry-download");
   const before = (await retry.count()) ? await retry.getAttribute("href") : null;
-  await row(page, name).getByRole("button", { name: "Download", exact: true }).click();
+  const click = () => row(page, name).getByRole("button", { name: "Download", exact: true }).click();
+  const webkit = page.context().browser()?.browserType().name() === "webkit";
+  const saved = webkit ? Promise.all([page.waitForEvent("download", { timeout: 60_000 }), click()]).then(([d]) => d) : click().then(() => null);
+  const download = await saved;
   // A new download's link, not the one before it.
   await page.waitForFunction(
     ({ before, name }) => {
       const a = document.querySelector("[data-testid=retry-download]");
-      return a && a.getAttribute("download") === name && a.getAttribute("href") !== before;
+      return a && a.dataset.name === name && a.getAttribute("href") !== before;
     },
     { before, name },
     { timeout: 60_000 },
   );
   const url = await retry.getAttribute("href");
-  return { url, ...(await fetchInPage(page, url, headers)) };
+  if (!download) return { url, ...(await fetchInPage(page, url, headers)) };
+  assert.match(url, /^blob:/, "WebKit downloads through a Blob");
+  const failure = await download.failure();
+  if (failure) return { url, error: failure };
+  const chunks = [];
+  for await (const c of await download.createReadStream()) chunks.push(c);
+  const body = Buffer.concat(chunks);
+  return { url, saved: true, size: body.length, sha256: sha256(body) };
 }
 
 /** `fetch(url)` in the page: status, headers, size and SHA-256 of the body. */

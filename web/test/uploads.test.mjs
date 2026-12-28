@@ -32,13 +32,21 @@ function sessions(page) {
 async function interrupted(page, path) {
   let reached;
   const third = new Promise((r) => (reached = r));
-  await page.route("**/api/v1/e2ee/uploads/*/chunks/2", () => reached());
+  // Refused, not held: when the last route goes, Chromium and Firefox let a
+  // held request through to the server, so a held chunk 2 arrived after all.
+  // The page retries a refused chunk after a second; the reload comes first,
+  // and the route stays until the old page is gone.
+  const pattern = "**/api/v1/e2ee/uploads/*/chunks/2";
+  await page.route(pattern, (route) => {
+    reached();
+    return route.abort("connectionreset");
+  });
   await page.getByTestId("upload-input").setInputFiles(path);
   await third;
   const [stored] = await sessions(page);
   assert.ok(stored, "the session is kept");
-  await page.unroute("**/api/v1/e2ee/uploads/*/chunks/2");
   await reloadFiles(page);
+  await page.unroute(pattern);
   return stored;
 }
 
@@ -62,7 +70,7 @@ suite(
           const done = page.locator(`[data-testid=upload][data-name="${f.name}"]`);
           assert.equal(await done.getByTestId("upload-message").textContent(), "Uploaded and checked.");
           const got = await fetchDownload(page, f.name);
-          assert.equal(got.status, 200);
+          if (!got.saved) assert.equal(got.status, 200, JSON.stringify(got));
           assert.equal(got.size, f.buffer.length);
           assert.equal(got.sha256, sha256(f.buffer));
         }
