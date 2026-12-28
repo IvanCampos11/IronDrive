@@ -3,15 +3,17 @@
   "version": "0.1.0",
   "crypto": "0.1.0",
   "files": {
-    "app.css": "sha384-VKGtl44lpPD0XI4zxgxesV0c51lIYa3l8MtD/KoK5VlEzuYRXE3zWpZoeS05z9IN",
-    "app.js": "sha384-1SA/rJ5eSaeW7AEf0vatw03fZKxK9IRSTymVOt4e7YTIqY/SN1086uupuS68N7mU",
+    "app.css": "sha384-HUawa9q1wqq7jUTl6v6fCk4rWVytDeWxjSOudyiywp/YQiP38oChIUbYBknV9g5m",
+    "app.js": "sha384-DmrSwcwnzJMxQ68h4jCPw2I5W8VMyjrjrzJORl2YuvF9QA9+EbRP4ktvOOXW482Y",
     "argon2-worker.js": "sha384-afXwYjwhrye+Tkr3aOu+lIRjnSlkG9lav3Y/4cgik/BG/biajrBnAzwo9go0pPBk",
     "crypto-worker.js": "sha384-/Y9PRtyd19oKaKoV/zh+OF3Jk9sLFDJv0Z+ES0P8PYRMONhm3qfd5ZuPSqjEDU6i",
     "crypto.wasm": "sha384-JSQ41YL3VmtDIw8KslwW1548tBp+6y2pPElEPHq3wQ+ART2nocK1vH5kMt6NRBEI",
     "icon.svg": "sha384-NDOdl6PMXpLcFvDIcV+tq4NVFp6P8I7u2rw3yZfYvNHs7hqnoXppCWtT8+ylL0mu",
-    "index.html": "sha384-07T1ei4RxZtb5gGVwufGeZ5RXqxsjLHNNIIfQPOvvOU1B3sn7xX6jUuk2kicg4NH",
+    "index.html": "sha384-/GcHZU8ObqaQu57vAN/GYPQyTWhx3J87i/aou0aswYpQRMXJuHPjL2V6k4rt7o/9",
+    "preview.css": "sha384-5mVsbPJsa0kMFMMhZKcc5we/ANMzTgt/BeIMAofzuGTgjFR4qj+358AjNNDGvHTs",
+    "preview.html": "sha384-9O0qM12I0ao9iO67QkFnw6FWfr7MBDLcwXwgfiFz5pmY5GN7JfP8lw6ZEYAEKoCs",
     "strength.wasm": "sha384-Ufh+xaiSq7YQcroZ8DfOe2r4cAwn34JmRVYKv/F+6qbGEEabl4iv+VSTK5FzE62f",
-    "sw.js": "sha384-W5ZjPYU/cOK4Lp6ba5nFmM3IDe5DooI0MnN+n0SyedUwgjpSmoUYtVRozQaQIToe",
+    "sw.js": "sha384-2lhR3PMC5JI/acQXmyfEa+YkLjFYJZd2OWIow83az0zTM8zFRMVUVNsK79c0tH4J",
     "upload-worker.js": "sha384-ntHQxUyhdO2iZvfmn0o8PRY6YuyGe1dnSSqeMmnNCh08CRB+21dUe+E5LW45yBnV"
   }
 }
