@@ -59,6 +59,8 @@ export function filesMessage(code?: string, fallback?: string): string {
       return "Folders download as a zip only in a normal window, not in this one.";
     case "too_many":
       return "This folder has too much in it to download as one zip.";
+    case "missing_file":
+      return "A file in this folder can't be read right now, so no zip was made. Download its files one by one, or check their versions.";
     default:
       return fallback && fallback !== code ? fallback : `Something went wrong (${code ?? "unknown"}).`;
   }

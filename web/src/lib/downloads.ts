@@ -220,7 +220,8 @@ async function zipEntries(folder: string, prefix: string[], out: ZipEntry[]): Pr
       continue;
     }
     const e = cachedEntry(it.id);
-    if (!e?.version) continue;
+    // Never a zip that silently leaves a file out.
+    if (!e?.version) throw new CodedError("missing_file");
     const o = await openVersion(e, e.version);
     out.push({ path: safePath(path), dir: false, mtime: o.metadata.mtime, versionId: e.version.id, contentKey: o.contentKey, headerHash: o.headerHash, layout: o.layout });
   }

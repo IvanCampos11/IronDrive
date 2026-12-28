@@ -216,7 +216,10 @@ export function zipStream(job: ZipJob, keys: (CryptoKey | null)[]): { stream: Re
       const p = plan[i];
       yield localHeader(p);
       const key = keys[i];
-      if (!p.e.dir && key && p.e.layout && p.e.headerHash && p.e.versionId) {
+      if (!p.e.dir) {
+        // A file that can't be read fails the zip: never an entry with
+        // nothing in it where the file should be.
+        if (!key || !p.e.layout || !p.e.headerHash || !p.e.versionId) throw new Error("missing_file");
         const fetchRange = rangeFetcher(`/api/v1/e2ee/versions/${encodeURIComponent(p.e.versionId)}/blob`, job.token);
         let n = 0;
         for await (const piece of plaintext(p.e.layout, key, p.e.headerHash, fetchRange)) {
