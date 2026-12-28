@@ -8,7 +8,7 @@ import { appPath, browserNames, launch, openPage, startServer } from "./helpers.
 const CSP =
   "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self'; " +
   "img-src 'self' blob:; media-src 'self' blob:; style-src 'self'; font-src 'self'; frame-src blob:; " +
-  "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types irondrive";
+  "frame-ancestors 'self'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types irondrive";
 
 test("without IRONDRIVE_E2EE_DEV there is no app", async () => {
   const server = await startServer({ e2ee: false });

@@ -1507,6 +1507,11 @@ X-Content-Type-Options: nosniff
   WASM modules go out compressed (brotli or gzip copies made at build time,
   `Content-Encoding` and `Vary: Accept-Encoding`); SRI is checked on the
   decoded bytes, so the copies aren't in the manifest.
+- **As built in slice 4:** `frame-ancestors 'self'` instead of `'none'`. A
+  preview's `blob:` document inherits the app's CSP (§12.2.7), and WebKit
+  applies the inherited `frame-ancestors` to it: with `'none'` it refused to
+  load any preview into the app's own frame. `'self'` still keeps every
+  other origin from framing the app.
 
 #### 12.2.7 Untrusted content
 

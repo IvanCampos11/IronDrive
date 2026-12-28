@@ -33,7 +33,7 @@ pub const INDEX: &str = "index.html";
 /// can't carry an `integrity` attribute.
 pub const CSP: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; \
 worker-src 'self' blob:; connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; \
-style-src 'self'; font-src 'self'; frame-src blob:; frame-ancestors 'none'; \
+style-src 'self'; font-src 'self'; frame-src blob:; frame-ancestors 'self'; \
 base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; \
 trusted-types irondrive";
 

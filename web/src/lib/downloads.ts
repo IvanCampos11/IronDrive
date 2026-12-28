@@ -241,9 +241,7 @@ export async function downloadZip(folderId: string, name: string): Promise<strin
   }
   factories.set(id, { make, wipe });
   const url = new URL(`dl/${id}/${encodeURIComponent(name)}.zip`, location.href).pathname;
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `${name}.zip`;
+  const a = downloadLink(url, `${name}.zip`);
   a.hidden = true;
   document.body.appendChild(a);
   a.click();

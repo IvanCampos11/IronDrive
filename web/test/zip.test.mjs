@@ -39,7 +39,7 @@ print(json.dumps(out))
 suite(browserNames, "zip", [
   [
     "a folder downloads as a zip that unpacks to what was uploaded",
-    async ({ page }) => {
+    async ({ page, browserName }) => {
       const files = {
         "empty.txt": Buffer.alloc(0),
         "über ✓.txt": Buffer.from("unicode names\n"),
@@ -54,10 +54,19 @@ suite(browserNames, "zip", [
       await newFolder(page, "deeper");
       await page.locator(".crumbs").getByRole("link", { name: "Your files" }).click();
 
-      await row(page, "Zip me").getByRole("button", { name: "Download as zip" }).click();
+      // The browser's own download first (the first one in this page):
+      // Chromium and Firefox save it from the Service Worker. With a
+      // `download` attribute on the link, Chromium asked the server instead.
+      const click = () => row(page, "Zip me").getByRole("button", { name: "Download as zip" }).click();
+      if (browserName !== "webkit") {
+        const [download] = await Promise.all([page.waitForEvent("download", { timeout: 60_000 }), click()]);
+        assert.equal(download.suggestedFilename(), "Zip me.zip");
+        assert.equal(await download.failure(), null, "the browser saved the zip");
+      } else await click();
       const retry = page.getByTestId("retry-download");
       await retry.waitFor({ timeout: 60_000 });
-      assert.equal(await retry.getAttribute("download"), "Zip me.zip");
+      assert.equal(await retry.getAttribute("data-name"), "Zip me.zip");
+      assert.equal(await retry.getAttribute("download"), null, "a Service Worker URL, without a download attribute");
       const got = await fetchBytes(page, await retry.getAttribute("href"));
       assert.equal(got.status, 200, JSON.stringify(got).slice(0, 300));
       assert.equal(got.type, "application/zip");
