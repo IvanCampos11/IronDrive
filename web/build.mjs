@@ -12,9 +12,10 @@
 //    loaded on password screens). Paths are remapped so the build doesn't
 //    depend on where the checkout or the cargo home is. wasm-bindgen, then
 //    wasm-opt (binaryen, pinned like the rest: README.md).
-// 2. Workers, bundled one file each. Their SHA-384 and the WASM hashes are
-//    compiled into app.js, which fetches them with `integrity` and starts
-//    them from exactly those bytes.
+// 2. Workers (crypto, Argon2id, upload, and the Service Worker), bundled
+//    one file each. Their SHA-384 and the WASM hashes are compiled into
+//    app.js, which fetches them with `integrity` and starts them from
+//    exactly those bytes (the Service Worker by URL, after that check).
 // 3. app.js and app.css, then index.html with their SRI hashes: the root of
 //    trust for the build.
 // 4. app-manifest.json: version, then file → SHA-384 for every file.
@@ -172,6 +173,10 @@ async function main() {
   files.set("strength.wasm", readFileSync(join(wasmOut, "strength", "glue_bg.wasm")));
   files.set("crypto-worker.js", await bundle("src/workers/crypto.ts"));
   files.set("argon2-worker.js", await bundle("src/workers/argon2.ts"));
+  files.set("upload-worker.js", await bundle("src/workers/upload.ts"));
+  // The Service Worker: registered by URL, so its hash is checked by the
+  // page before registering (src/lib/loader.ts).
+  files.set("sw.js", await bundle("src/workers/sw.ts"));
 
   const assets = {};
   for (const [name, bytes] of files) assets[name] = sri(bytes);

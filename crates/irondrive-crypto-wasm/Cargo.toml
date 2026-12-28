@@ -31,4 +31,7 @@ irondrive-crypto = { path = "../irondrive-crypto" }
 # crypto.getRandomValues as the randomness source in browsers.
 getrandom = { version = "=0.4.2", default-features = false, features = ["wasm_js"] }
 serde_json = { version = "=1.0.157" }
+# Running SHA-256 of what an upload Worker encrypts (WebCrypto only hashes
+# whole buffers). The same version irondrive-crypto pins.
+sha2 = { version = "=0.11.3", default-features = false }
 wasm-bindgen = { version = "=0.2.130" }

@@ -138,3 +138,122 @@ fn a_recovery_key_signs_in_and_makes_a_new_password_slot() {
     let new_slot = v(&lost.password_slot(handle).unwrap());
     assert_eq!(new_slot["kind"], 2);
 }
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[test]
+fn a_library_made_in_one_vault_opens_in_another() {
+    use sha2::{Digest, Sha256};
+
+    let (mut vault, state) = account(&[3; 32]);
+    let lib = v(&vault.new_library().unwrap());
+    let lib_id = lib["id"].as_str().unwrap();
+    let folder = v(&vault.new_folder(lib_id, "Docs").unwrap());
+    let data = b"hello";
+    let up = v(&vault
+        .prepare_upload(
+            &json!({
+                "parent_id": folder["id"], "name": "a.txt", "size": data.len(), "mtime": 1_700_000_000_000u64,
+                "mime": "text/plain", "sha256": hex(&Sha256::digest(data)), "path": ["Docs"],
+            })
+            .to_string(),
+        )
+        .unwrap());
+    let header = b64::decode(up["header"].as_str().unwrap()).unwrap();
+    let sig = vault
+        .sign_version(
+            &json!({
+                "entry_id": up["entry_id"], "version_id": up["version_id"],
+                "ciphertext_sha256": hex(&[9; 32]), "enc_meta": up["enc_meta"],
+            })
+            .to_string(),
+        )
+        .unwrap();
+    assert!(b64::decode(&sig).is_some());
+
+    // What the server would send back.
+    let library = json!({
+        "id": lib_id, "epoch": 1,
+        "root_keys": [{ "epoch": 1, "ark_version": 1, "record": lib["root_key"] }],
+    });
+    let folder_entry = json!({
+        "id": folder["id"], "parent_id": lib_id, "kind": "folder", "etag": "r1",
+        "enc_name": folder["enc_name"], "name_key_version": folder["name_key_version"],
+        "name_mac": folder["name_mac"], "keys": [{ "key_version": 1, "record": folder["key"] }],
+    });
+    let version = json!({
+        "id": up["version_id"], "key_record": up["key_record"], "enc_meta": up["enc_meta"], "size": 600,
+    });
+    let file_entry = json!({
+        "id": up["entry_id"], "parent_id": folder["id"], "kind": "file", "etag": up["version_id"],
+        "enc_name": up["name"]["enc_name"], "name_key_version": up["name"]["name_key_version"],
+        "name_mac": up["name"]["name_mac"], "keys": [{ "key_version": 1, "record": up["file_key"] }],
+        "version": version,
+    });
+
+    let mut other = Vault::new();
+    let handle = other.add_slot_key(&[3; 32]).unwrap();
+    other
+        .open_with_password(handle, &state.to_string())
+        .unwrap();
+    assert_eq!(
+        v(&other.open_library(&library.to_string()).unwrap())["epoch"],
+        1
+    );
+    let listed = v(&other
+        .open_entries(&json!([folder_entry]).to_string())
+        .unwrap());
+    assert_eq!(listed[0]["name"], "Docs");
+    let listed = v(&other
+        .open_entries(&json!([file_entry]).to_string())
+        .unwrap());
+    assert_eq!(listed[0]["name"], "a.txt");
+    assert_eq!(listed[0]["size"], 5);
+    assert_eq!(listed[0]["mime"], "text/plain");
+
+    let opened = v(&other
+        .open_version(&file_entry.to_string(), &version.to_string(), &header)
+        .unwrap());
+    assert_eq!(opened["content_key"], up["content_key"]);
+    assert_eq!(opened["header_hash"], up["header_hash"]);
+    assert_eq!(opened["metadata"]["name"], "a.txt");
+    assert_eq!(opened["chunk_size"], 1 << 20);
+    let resumed = v(&other
+        .resume_upload(
+            &json!({
+                "entry_id": up["entry_id"], "version_id": up["version_id"],
+                "header": up["header"], "key_record": up["key_record"],
+            })
+            .to_string(),
+        )
+        .unwrap());
+    assert_eq!(resumed["content_key"], up["content_key"]);
+
+    // Renaming in the same folder seals the name with the same MAC.
+    let renamed = v(&other
+        .seal_name(
+            up["entry_id"].as_str().unwrap(),
+            folder["id"].as_str().unwrap(),
+            "a.txt",
+        )
+        .unwrap());
+    assert_eq!(renamed["name_mac"], up["name"]["name_mac"]);
+    // A move wraps the same key again under the new folder.
+    let moved = other
+        .move_key(folder["id"].as_str().unwrap(), lib_id)
+        .unwrap();
+    assert!(b64::decode(&moved).is_some_and(|r| r.len() == 117));
+    // A copy names its source and wraps the same version key.
+    let copy = v(&other
+        .copy_version(
+            &json!({ "target_id": up["entry_id"], "source_entry": file_entry, "source_version": json!({
+                "id": up["version_id"], "key_record": up["key_record"], "enc_meta": up["enc_meta"],
+                "sha256": hex(&[9; 32]),
+            }) })
+            .to_string(),
+        )
+        .unwrap());
+    assert_eq!(copy["source_version_id"], up["version_id"]);
+}

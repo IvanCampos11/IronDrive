@@ -1,0 +1,164 @@
+// Steps through the files pages, shared by the file tests.
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { chmodSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { after, before, describe, test } from "node:test";
+import { launch, makeUser, openPage, startServer } from "./helpers.mjs";
+import { button, setUp } from "./flows.mjs";
+
+export const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+/** Bytes that don't compress or repeat. */
+export function data(len, seed = 1) {
+  const out = Buffer.alloc(len);
+  let x = (seed * 2654435761 + 1) >>> 0;
+  for (let i = 0; i < len; i++) {
+    x ^= x << 13;
+    x >>>= 0;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    x >>>= 0;
+    out[i] = (x >>> 3) & 0xff;
+  }
+  return out;
+}
+
+/**
+ * One `describe` per browser, a fresh server and an E2EE account per test.
+ * `fn(ctx)` gets `{ p, page, server, user, browser }` with the files page
+ * open; `opts.chunkSize` sets the server's transport chunk size.
+ */
+export function suite(browserNames, title, tests, opts = {}) {
+  for (const name of browserNames) {
+    describe(`${title} (${name})`, () => {
+      let browser;
+      before(async () => {
+        browser = await launch(name);
+      });
+      after(async () => {
+        await browser?.close();
+      });
+      for (const [what, fn] of tests) {
+        test(what, async () => {
+          const server = await startServer({ chunkSize: opts.chunkSize });
+          const p = await openPage(browser);
+          try {
+            const user = await makeUser(server, "alice");
+            await setUp(p.page, server, user, { remember: !!opts.remember });
+            await openFiles(p.page);
+            await fn({ p, page: p.page, server, user, browser, browserName: name });
+            await p.assertClean();
+          } catch (e) {
+            console.log(server.log().slice(-4000));
+            throw e;
+          } finally {
+            await p.close();
+            await server.stop();
+          }
+        });
+      }
+    });
+  }
+}
+
+/** From the account page to the files, without reloading the tab. */
+export async function openFiles(page) {
+  await page.getByRole("link", { name: "Open your files" }).click();
+  await page.getByRole("heading", { name: "Your files" }).waitFor({ timeout: 60_000 });
+}
+
+/** Go to a page of the app without a reload (a reload locks a session). */
+export async function goHash(page, hash) {
+  await page.evaluate((h) => (location.hash = h), hash);
+}
+
+export const row = (page, name) => page.locator(`[data-testid=entry][data-name="${name}"]`);
+
+export async function waitRow(page, name) {
+  await row(page, name).waitFor({ timeout: 60_000 });
+}
+
+/** Upload files (`{name, buffer}` or paths) into the open folder and wait
+ * until each one is in the state wanted (default: uploaded and checked). */
+export async function upload(page, files, state = "done") {
+  await page.getByTestId("upload-input").setInputFiles(files);
+  for (const f of files) {
+    const name = typeof f === "string" ? f.split("/").pop() : f.name;
+    await page.locator(`[data-testid=upload][data-name="${name}"][data-state="${state}"]`).waitFor({ timeout: 120_000 });
+  }
+}
+
+export async function newFolder(page, name) {
+  await button(page, "New folder").click();
+  await page.getByTestId("folder-name").fill(name);
+  await button(page, "Create").click();
+  await waitRow(page, name);
+}
+
+export async function openFolder(page, name) {
+  await row(page, name).getByRole("link", { name, exact: true }).click();
+  await page.locator(`.crumbs`).getByText(name).waitFor();
+}
+
+/** Start a download of `name` and fetch the same Service Worker URL
+ * (the "Retry" link) from the page: `{status, size, sha256}` or `{error}`. */
+export async function fetchDownload(page, name, headers = {}) {
+  await row(page, name).getByRole("button", { name: "Download", exact: true }).click();
+  const retry = page.getByTestId("retry-download");
+  await retry.waitFor();
+  const url = await retry.getAttribute("href");
+  return { url, ...(await fetchInPage(page, url, headers)) };
+}
+
+/** `fetch(url)` in the page: status, headers, size and SHA-256 of the body. */
+export function fetchInPage(page, url, headers = {}) {
+  return page.evaluate(
+    async ({ url, headers }) => {
+      try {
+        const res = await fetch(url, { headers });
+        const body = new Uint8Array(await res.arrayBuffer());
+        const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", body));
+        return {
+          status: res.status,
+          size: body.length,
+          sha256: [...digest].map((b) => b.toString(16).padStart(2, "0")).join(""),
+          headers: Object.fromEntries(res.headers.entries()),
+          first: [...body.subarray(0, 16)],
+        };
+      } catch (e) {
+        return { error: String(e) };
+      }
+    },
+    { url, headers },
+  );
+}
+
+/** Content blobs in the server's store, newest first. */
+export function blobFiles(server) {
+  const root = join(server.dataDir, "blobs", "objects", "content");
+  const out = [];
+  const walk = (dir) => {
+    for (const n of readdirSync(dir)) {
+      const path = join(dir, n);
+      const st = statSync(path);
+      if (st.isDirectory()) walk(path);
+      else out.push({ path, size: st.size, mtime: st.mtimeMs });
+    }
+  };
+  walk(root);
+  return out.sort((a, b) => b.mtime - a.mtime);
+}
+
+/** Flip one byte of the newest stored blob at `offset` from its end. */
+export function corruptNewestBlob(server, fromEnd = 40) {
+  const [blob] = blobFiles(server);
+  assert.ok(blob, "a blob is stored");
+  const bytes = readFileSync(blob.path);
+  bytes[bytes.length - fromEnd] ^= 0x01;
+  chmodSync(blob.path, 0o644);
+  writeFileSync(blob.path, bytes);
+  return blob.path;
+}
+
+export { makeUser };

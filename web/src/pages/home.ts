@@ -70,8 +70,8 @@ export async function homePage(params: URLSearchParams): Promise<Node> {
       row("This browser", device ? `Remembered as “${device.name}”` : "Not remembered: it locks when you close or reload the tab", "this-browser"),
     ),
     state.recovery_needed ? h("p", { class: "status status-error" }, "A device that was a way back in was removed. Add a recovery key.") : null,
-    h("p", { class: "muted" }, "Encrypted files and folders come in a later version. In a browser you're trusting this server's code; for the strongest protection use the desktop app."),
-    h("div", { class: "actions" }, lockBtn, out, link("#/check", "Check this app")),
+    h("p", { class: "muted" }, "In a browser you're trusting this server's code; for the strongest protection use the desktop app."),
+    h("div", { class: "actions" }, link("#/files", "Open your files", "btn"), lockBtn, out, link("#/check", "Check this app")),
     devicesSection(state, banner),
   );
   return h("div", null, banner, body);

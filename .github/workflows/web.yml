@@ -114,6 +114,10 @@ jobs:
           node-version: 24
       - name: Build the server (embeds the committed web/dist)
         run: cargo build --locked
+      # The native client the cross-client tests run against the browser's
+      # files (examples/e2ee_client.rs).
+      - name: Build the native E2EE client
+        run: cargo build --locked --example e2ee_client
       - name: Install browsers
         working-directory: web
         run: |
@@ -124,6 +128,6 @@ jobs:
       # minisign checks that web/verify.mjs reads its signatures.
       - name: Install minisign
         run: sudo apt-get install -y -qq minisign > /dev/null
-      - name: Setup, unlock, devices and recovery in Chromium, Firefox and WebKit
+      - name: Setup, unlock, devices, recovery and files in Chromium, Firefox and WebKit
         working-directory: web
         run: npm test

@@ -1394,6 +1394,30 @@ Upload and download Workers only ever get the keys for one file version.
   chunks matching the recorded hashes) runs before anything new is sent.
 - Folder uploads use `webkitdirectory`/drag and drop, and they create folder
   entries top-down before their files.
+- **As built in slice 4:** the upload Worker encrypts and hands each
+  transport chunk to the page, which sends it (retries with backoff, paused
+  while offline or by the user) and waits before asking for the next, so a
+  Worker holds one transport chunk and a crypto chunk. Sessions live in
+  IndexedDB (`irondrive-uploads`): the header, the version key wrapped
+  under the file key, a new file's key record and encrypted name, the
+  file's name, size and modification time, and its SHA-256. No key is
+  stored in the clear. After a reload the user picks the file again (no
+  saved File System Access handles yet, in Chromium either); a different
+  size, time or SHA-256 drops the session and starts a new version with a
+  new key before anything is encrypted, and otherwise every re-encrypted
+  transport chunk the server has is compared with its SHA-256 before the
+  rest is sent. Lock stops every upload; the sessions stay.
+- **Read-back after every commit (slice 4).** An upload only counts once the
+  client has downloaded what the server stored, opened its header in the
+  vault (IDs, key commitment, metadata), decrypted every chunk and compared
+  the plaintext's SHA-256 and size with the picked file, and the
+  ciphertext's SHA-256 with the commit's digest. That catches an
+  encryption bug or a storage fault before the user relies on the file. If
+  it doesn't match, the version doesn't stay current: a new file goes to
+  the trash, a new version gives way to the one before it (restored as a
+  copy) and is set aside, a conflict version is set aside; nothing is
+  deleted. If the check can't run (offline), the app says so and keeps the
+  version. Renditions (slice 9) and folder uploads aren't in yet.
 
 #### 12.2.5 Streaming downloads through a Service Worker
 
@@ -1419,6 +1443,23 @@ Upload and download Workers only ever get the keys for one file version.
 - Without Service Workers (some private-browsing modes): files up to 256 MiB
   (64 MiB on phones) are decrypted into a `Blob`. Larger files ask for a
   normal window or the desktop app.
+- **As built in slice 4:** the Service Worker is `/app/<build>/sw.js`,
+  scoped to its build, and answers `/app/<build>/dl/<id>/<name>`. It's
+  registered by URL (a Service Worker can't start from a `blob:` URL), after
+  the page fetched `sw.js` with its SRI hash; the `irondrive` Trusted Types
+  policy accepts exactly that URL. Content keys are imported as
+  non-extractable `CryptoKey`s and only kept in memory: unused downloads
+  expire after 10 minutes, Lock makes it forget all of them, and a worker
+  the browser stopped asks the page that started the download, which opens
+  the version in the vault again. One `bytes=` range is served as `206`
+  (`416` when it can't be satisfied), anything else as the whole file.
+  Every response has `nosniff` and `Content-Security-Policy: default-src
+  'none'; sandbox`, so it never runs as a document. Audio and video play
+  inline from the same URLs, with the type taken from the file name's
+  extension (an allowlist), never from the file. The no-Service-Worker
+  fallback decrypts in a Worker. `createWritable()` isn't used yet: it needs
+  a save dialog for every download, so a failed stream is the browser's
+  failed download.
 
 #### 12.2.6 Strict CSP, SRI and headers
 

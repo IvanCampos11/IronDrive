@@ -6,13 +6,18 @@ import { current, go, onRoute } from "./lib/router";
 import { missingFeatures } from "./lib/support";
 import { approvePage } from "./pages/approve";
 import { checkPage } from "./pages/check";
+import { filesPage } from "./pages/files";
 import { homePage, lockedPage } from "./pages/home";
 import { pairPage } from "./pages/pair";
 import { recoverPage } from "./pages/recover";
 import { setupPage } from "./pages/setup";
 import { signInPage } from "./pages/signin";
 import { startPage } from "./pages/start";
-import { watchIdle, watchSignOut } from "./lib/session";
+import { trashPage } from "./pages/trash";
+import { versionsPage } from "./pages/versions";
+import { forgetAll } from "./lib/downloads";
+import { onLock, watchIdle, watchSignOut } from "./lib/session";
+import { stopUploads } from "./lib/uploads";
 
 type Page = (params: URLSearchParams) => Node | Promise<Node>;
 
@@ -22,6 +27,9 @@ const routes: Record<string, Page> = {
   signin: signInPage,
   setup: setupPage,
   home: homePage,
+  files: filesPage,
+  versions: versionsPage,
+  trash: trashPage,
   locked: lockedPage,
   pair: pairPage,
   approve: approvePage,
@@ -69,6 +77,8 @@ function start(): void {
     return;
   }
   onRoute(() => void render());
+  onLock(stopUploads);
+  onLock(forgetAll);
   watchIdle(() => go("locked"));
   watchSignOut((notice) => go("signin", { notice }));
   void render();

@@ -192,3 +192,34 @@ pub fn unwrap_chain(header: &[u8], top_key: &[u8]) -> Result<Vec<u8>, JsError> {
 pub fn header_length(prefix: &[u8]) -> Result<u32, JsError> {
     Ok(Header::header_len(prefix).map_err(js)? as u32)
 }
+
+/// A running SHA-256, for the ciphertext an upload sends (`Content-Digest`)
+/// and the plaintext it reads (the metadata's `sha256`).
+#[wasm_bindgen]
+pub struct Sha256Hasher(sha2::Sha256);
+
+#[wasm_bindgen]
+impl Sha256Hasher {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Sha256Hasher {
+        use sha2::Digest;
+        Sha256Hasher(sha2::Sha256::new())
+    }
+
+    pub fn update(&mut self, data: &[u8]) {
+        use sha2::Digest;
+        self.0.update(data);
+    }
+
+    /// The digest so far; the hasher keeps going.
+    pub fn digest(&self) -> Vec<u8> {
+        use sha2::Digest;
+        self.0.clone().finalize().to_vec()
+    }
+}
+
+impl Default for Sha256Hasher {
+    fn default() -> Self {
+        Self::new()
+    }
+}

@@ -42,7 +42,29 @@ declare module "wasm-crypto" {
     startRecovery(typed: string, start: string): void;
     signRecoveryChallenge(challenge: string): string;
     openWithRecovery(opened: string): string;
+    // The E2EE library (vault/drive).
+    newLibrary(): string;
+    openLibrary(library: string): string;
+    openEntries(entries: string): string;
+    sealName(entryId: string, parentId: string, name: string): string;
+    newFolder(parentId: string, name: string): string;
+    moveKey(entryId: string, parentId: string): string;
+    prepareUpload(req: string): string;
+    resumeUpload(session: string): string;
+    signVersion(req: string): string;
+    openVersion(entry: string, version: string, header: Uint8Array): string;
+    copyVersion(req: string): string;
+    freshPath(entries: string): string;
   }
+
+  /** A running SHA-256 (files.rs). */
+  export class Sha256Hasher {
+    constructor();
+    free(): void;
+    update(data: Uint8Array): void;
+    digest(): Uint8Array;
+  }
+  export function headerLength(prefix: Uint8Array): number;
 }
 
 declare module "wasm-strength" {
