@@ -43,8 +43,10 @@ async function copy(targetId: string, sourceEntryId: string, source: Version, pr
 }
 
 /** Make `versionId` the current version of `entryId` (restore, or "Use
- * this one" on a conflict, which is then set aside). */
-export async function makeCurrent(entryId: string, versionId: string): Promise<Item> {
+ * this one" on a conflict, which is then set aside). With `etag`, only if
+ * the entry still has it (`412` otherwise); without, over whatever is
+ * current now. */
+export async function makeCurrent(entryId: string, versionId: string, etag?: string): Promise<Item> {
   await library();
   const e = (await api<Entry>("GET", `/e2ee/entries/${enc(entryId)}`)) as Entry;
   await list(e.parent_id);
@@ -54,7 +56,7 @@ export async function makeCurrent(entryId: string, versionId: string): Promise<I
   const src = original(h, v);
   const body = await copy(entryId, src.entry_id, src, h.current_version_id);
   const changed = await api<Entry>("POST", `/e2ee/entries/${enc(entryId)}/versions`, body, undefined, {
-    headers: { "if-match": `"${e.etag}"` },
+    headers: { "if-match": `"${etag ?? e.etag}"` },
   });
   if (v.state === "conflict" && !v.deleted_at) await setAside(versionId);
   return keep(changed);
@@ -86,9 +88,14 @@ export async function setAside(versionId: string): Promise<void> {
 
 /** After a failed read-back: don't leave what doesn't open as current. A
  * new file goes to the trash; a new version gives way to the one before it
- * and is set aside; a conflict version is set aside. True if done. */
+ * and is set aside; a conflict version is set aside. True if done.
+ *
+ * Both writes are pinned to `c.entry.etag`, so they only happen while what
+ * failed is still current: a version another device wrote since stays
+ * (`412`, and the message says to restore by hand). One that isn't current
+ * any more, or a conflict, is only set aside. */
 export async function rollBack(c: { entry: Entry; version: Version; conflict: boolean }, newFile: boolean): Promise<boolean> {
-  if (c.conflict) {
+  if (c.conflict || c.entry.version?.id !== c.version.id) {
     await setAside(c.version.id);
     return true;
   }
@@ -98,7 +105,7 @@ export async function rollBack(c: { entry: Entry; version: Version; conflict: bo
   }
   const previous = c.version.previous_version_id;
   if (!previous) return false;
-  await makeCurrent(c.entry.id, previous);
+  await makeCurrent(c.entry.id, previous, c.entry.etag);
   await setAside(c.version.id);
   return true;
 }

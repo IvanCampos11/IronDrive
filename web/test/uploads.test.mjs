@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { browserNames } from "./helpers.mjs";
-import { corruptNewestBlob, data, fetchDownload, goHash, reloadFiles, row, sha256, suite, upload, waitRow } from "./drive.mjs";
+import { corruptNewestBlob, data, fetchDownload, goHash, reloadFiles, restorePrevious, row, sha256, suite, upload, waitRow } from "./drive.mjs";
 
 const MiB = 1 << 20;
 
@@ -174,6 +174,29 @@ suite(
         assert.equal((await fetchDownload(page, "doc.bin")).sha256, sha256(good));
         await row(page, "doc.bin").getByRole("link", { name: "Versions" }).click();
         await page.locator("[data-testid=version][data-state='set aside']").waitFor();
+        await goHash(page, "#/files");
+
+        // Another device makes the version before current again between the
+        // commit and the check: the rollback doesn't write over that.
+        const before = data(300_000, 10);
+        await upload(page, [{ name: "race.bin", buffer: before }]);
+        const pattern = "**/api/v1/e2ee/uploads/*/commit";
+        await page.route(pattern, async (route) => {
+          const response = await route.fetch();
+          const { entry } = await response.json();
+          corruptNewestBlob(server);
+          restorePrevious(server, entry.id);
+          await route.fulfill({ response });
+          await page.unroute(pattern);
+        });
+        await upload(page, [{ name: "race.bin", buffer: data(300_000, 11) }], "failed");
+        const raced = page.locator('[data-testid=upload][data-name="race.bin"][data-state="failed"]').getByTestId("upload-message");
+        assert.match(await raced.textContent(), /Open its versions and restore an older one\./);
+        assert.equal((await fetchDownload(page, "race.bin")).sha256, sha256(before));
+        await row(page, "race.bin").getByRole("link", { name: "Versions" }).click();
+        const versions = page.getByTestId("version");
+        await versions.first().waitFor();
+        assert.equal(await versions.count(), 2, "no copy written over the other device's choice");
       },
     ],
   ],

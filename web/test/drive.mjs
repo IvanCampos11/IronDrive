@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { chmodSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { after, before, describe, test } from "node:test";
 import { launch, makeUser, openPage, startServer } from "./helpers.mjs";
 import { button, setUp, signIn } from "./flows.mjs";
@@ -216,6 +217,23 @@ export function corruptNewestBlob(server, fromEnd = 40) {
   chmodSync(blob.path, 0o644);
   writeFileSync(blob.path, bytes);
   return blob.path;
+}
+
+/** What another device restoring the version before would do: make it
+ * current again, straight in the server's database. */
+export function restorePrevious(server, entryId) {
+  const db = new DatabaseSync(join(server.dataDir, "..", "db", "irondrive.db"));
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    const done = db
+      .prepare(
+        "UPDATE e2ee_entries SET current_version_id = (SELECT previous_version_id FROM e2ee_versions WHERE id = e2ee_entries.current_version_id) WHERE id = ?",
+      )
+      .run(entryId);
+    assert.equal(done.changes, 1);
+  } finally {
+    db.close();
+  }
 }
 
 export { makeUser };
