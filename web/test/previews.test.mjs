@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { deflateSync } from "node:zlib";
 import { browserNames } from "./helpers.mjs";
-import { row, suite, upload } from "./drive.mjs";
+import { row, sha256, suite, upload } from "./drive.mjs";
 
 /** A small valid PNG (4×4, red). */
 function png() {
@@ -65,28 +65,76 @@ async function watch(page) {
   };
 }
 
-/** The open preview: its attributes, and what its blob: URL holds. */
-async function previewFrame(page) {
-  const frame = page.getByTestId("preview");
+/** Keep every Blob the app makes a `blob:` URL for, so a test can read
+ * what a preview shows. The page can't fetch its own `blob:` URLs: the
+ * app's CSP has `connect-src 'self'`, as it should. */
+async function recordBlobs(page) {
+  await page.evaluate(() => {
+    const made = (window.__blobs = new Map());
+    const make = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = (b) => {
+      const u = make(b);
+      made.set(u, b);
+      return u;
+    };
+  });
+}
+
+// What browsers log about the sandbox doing its job, and nothing else:
+// - every browser: Playwright's own init script can't run in a frame
+//   without allow-scripts;
+// - Chromium: its image documents style the image inline, which the
+//   inherited CSP (style-src 'self') refuses;
+// - WebKit: the probe below that tries to reach into the frame.
+const SANDBOX_NOISE = [
+  /^console: Blocked script execution in 'blob:[^']+' because the document's frame is sandboxed and the 'allow-scripts' permission is not set\.$/,
+  /^console: Applying inline style violates the following Content Security Policy directive 'style-src 'self''/,
+  /^console: Sandbox access violation: Blocked a frame at "[^"]+" from accessing a frame at "[^"]+"\.\s+The frame being accessed is sandboxed and lacks the "allow-same-origin" flag\.$/,
+];
+
+/** The open preview: its attributes, and the Blob its `blob:` URL holds. */
+async function previewFrame(p) {
+  const frame = p.page.getByTestId("preview");
   await frame.waitFor();
-  return frame.evaluate(async (el) => {
+  const f = await frame.evaluate(async (el) => {
     let reachable = true;
     try {
       reachable = !!el.contentDocument || !!el.contentWindow.document;
     } catch {
       reachable = false;
     }
-    const res = await fetch(el.src);
-    const body = new Uint8Array(await res.arrayBuffer());
-    return { sandbox: el.getAttribute("sandbox"), allow: el.sandbox.length, src: el.src, type: res.headers.get("content-type"), size: body.length, reachable, srcdoc: el.hasAttribute("srcdoc") };
+    const blob = window.__blobs?.get(el.src);
+    const body = blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+    const digest = body ? new Uint8Array(await crypto.subtle.digest("SHA-256", body)) : null;
+    return {
+      sandbox: el.getAttribute("sandbox"),
+      allow: el.sandbox.length,
+      src: el.src,
+      type: blob?.type,
+      size: body?.length,
+      sha256: digest && [...digest].map((b) => b.toString(16).padStart(2, "0")).join(""),
+      reachable,
+      srcdoc: el.hasAttribute("srcdoc"),
+    };
   });
+  // Let the frame load and the browser say what it says about it.
+  await p.page.waitForTimeout(500);
+  return f;
+}
+
+/** Close the preview; only the sandbox's own messages are let through. */
+async function closePreview(p) {
+  await p.page.getByRole("button", { name: "Close" }).click();
+  await p.page.getByTestId("preview").waitFor({ state: "detached" });
+  for (const re of SANDBOX_NOISE) p.allowConsole(re);
 }
 
 suite(browserNames, "previews", [
   [
     "images and text preview in a sandbox, with the type the app picks",
-    async ({ page }) => {
+    async ({ p, page }) => {
       const check = await watch(page);
+      await recordBlobs(page);
       const image = png();
       const text = Buffer.from("Hello, plain text.\n<b>not bold</b>\n");
       await upload(page, [
@@ -95,29 +143,33 @@ suite(browserNames, "previews", [
       ]);
 
       await row(page, "red.png").getByRole("button", { name: "red.png" }).click();
-      let f = await previewFrame(page);
+      // Nothing so far that the preview's allowances below could hide.
+      await p.assertClean();
+      let f = await previewFrame(p);
       assert.equal(f.sandbox, "", "sandbox without any allow- token");
       assert.equal(f.allow, 0);
       assert.match(f.src, /^blob:/);
       assert.equal(f.type, "image/png");
       assert.equal(f.size, image.length);
+      assert.equal(f.sha256, sha256(image));
       assert.equal(f.reachable, false, "an opaque origin: the app can't reach into it, nor it into the app");
-      await page.getByRole("button", { name: "Close" }).click();
-      await page.getByTestId("preview").waitFor({ state: "detached" });
+      await closePreview(p);
 
       await row(page, "notes.txt").getByRole("button", { name: "notes.txt" }).click();
-      f = await previewFrame(page);
+      f = await previewFrame(p);
       assert.equal(f.sandbox, "");
       assert.match(f.type, /^text\/plain;\s*charset=utf-8$/i);
       assert.equal(f.size, text.length);
-      await page.getByRole("button", { name: "Close" }).click();
+      assert.equal(f.sha256, sha256(text));
+      await closePreview(p);
       await check();
     },
   ],
   [
     "files that try to run script or reach the app get nowhere",
-    async ({ page }) => {
+    async ({ p, page }) => {
       const check = await watch(page);
+      await recordBlobs(page);
       const files = [
         // Shown as text and as a broken image: never as a document.
         { name: "attack.txt", buffer: Buffer.from(ATTACK) },
@@ -130,18 +182,19 @@ suite(browserNames, "previews", [
         { name: `<img src=x onerror="top.postMessage('escaped','*')">.txt`, buffer: Buffer.from("x") },
       ];
       await upload(page, files);
+      await p.assertClean();
 
       for (const name of ["attack.txt", "attack.png"]) {
         await row(page, name).getByRole("button", { name }).click();
-        const f = await previewFrame(page);
+        const f = await previewFrame(p);
         assert.equal(f.sandbox, "");
         assert.equal(f.srcdoc, false);
         assert.equal(f.reachable, false);
         assert.match(f.type, name.endsWith(".png") ? /^image\/png$/ : /^text\/plain/i);
+        assert.equal(f.sha256, sha256(Buffer.from(ATTACK)));
         // Give anything in it time to try.
         await page.waitForTimeout(1500);
-        await page.getByRole("button", { name: "Close" }).click();
-        await page.getByTestId("preview").waitFor({ state: "detached" });
+        await closePreview(p);
       }
       for (const name of ["attack.html", "attack.svg", "attack.pdf"]) {
         await row(page, name).getByRole("button", { name }).click();

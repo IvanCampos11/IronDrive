@@ -103,7 +103,10 @@ export async function goHash(page, hash) {
   await page.evaluate((h) => (location.hash = h), hash);
 }
 
-export const row = (page, name) => page.locator(`[data-testid=entry][data-name="${name}"]`);
+/** `s` inside a double-quoted CSS attribute value. */
+export const attr = (s) => s.replace(/["\\]/g, "\\$&");
+
+export const row = (page, name) => page.locator(`[data-testid=entry][data-name="${attr(name)}"]`);
 
 export async function waitRow(page, name) {
   await row(page, name).waitFor({ timeout: 60_000 });
@@ -116,7 +119,7 @@ export async function upload(page, files, state = "done") {
   for (const f of files) {
     const name = typeof f === "string" ? f.split("/").pop() : f.name;
     try {
-      await page.locator(`[data-testid=upload][data-name="${name}"][data-state="${state}"]`).last().waitFor({ timeout: 60_000 });
+      await page.locator(`[data-testid=upload][data-name="${attr(name)}"][data-state="${state}"]`).last().waitFor({ timeout: 60_000 });
     } catch (e) {
       throw new Error(`${name} never got to ${state}\n${await screen(page)}`, { cause: e });
     }
