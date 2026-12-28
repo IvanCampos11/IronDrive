@@ -41,6 +41,9 @@ export interface SendJob {
 
 /** What the page hands over to read a stored version back. */
 export interface ReadJob {
+  /** The page's origin: a Worker started from a `blob:` URL can't resolve
+   * `/api/…` on its own. */
+  origin: string;
   versionId: string;
   token: string;
   contentKey: Uint8Array;
@@ -184,7 +187,7 @@ serve(scope, {
     const cipher = new Sha256Hasher();
     const plain = new Sha256Hasher();
     try {
-      const fetchRange = rangeFetcher(`/api/v1/e2ee/versions/${encodeURIComponent(job.versionId)}/blob`, job.token);
+      const fetchRange = rangeFetcher(`${job.origin}/api/v1/e2ee/versions/${encodeURIComponent(job.versionId)}/blob`, job.token);
       const hashed: FetchRange = async (start, end) => {
         const bytes = await fetchRange(start, end);
         cipher.update(bytes);
@@ -211,7 +214,7 @@ serve(scope, {
    * (§12.2.5; the page limits the size). */
   async decryptToBlob(job: ReadJob, mime: string) {
     const key = await importKey(job.contentKey, "decrypt");
-    const fetchRange = rangeFetcher(`/api/v1/e2ee/versions/${encodeURIComponent(job.versionId)}/blob`, job.token);
+    const fetchRange = rangeFetcher(`${job.origin}/api/v1/e2ee/versions/${encodeURIComponent(job.versionId)}/blob`, job.token);
     const layout = { headerLength: job.headerLength, chunkSize: job.chunkSize, blobSize: job.blobSize, size: job.size };
     const parts: Uint8Array[] = [];
     for await (const piece of plaintext(layout, key, job.headerHash, fetchRange)) parts.push(piece.slice());

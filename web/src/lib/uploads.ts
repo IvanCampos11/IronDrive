@@ -345,7 +345,7 @@ async function readBack(u: Upload, w: WorkerClient, s: StoredUpload, c: Committe
     if (o.metadata.size !== s.size || hex(unb64(o.metadata.sha256)) !== s.sha256) problem = "metadata";
     else if (digest && c.version.sha256 !== digest) problem = "digest";
     else {
-      const job = { versionId: c.version.id, token: current()?.token, contentKey: o.contentKey, headerHash: o.headerHash, ...o.layout };
+      const job = { origin: location.origin, versionId: c.version.id, token: current()?.token, contentKey: o.contentKey, headerHash: o.headerHash, ...o.layout };
       const r = await w.call<{ cipherSha256: string; sha256: string; size: number }>("verify", [job]);
       o.contentKey.fill(0);
       if (r.sha256 !== s.sha256 || r.size !== s.size || r.cipherSha256 !== c.version.sha256) problem = "content";

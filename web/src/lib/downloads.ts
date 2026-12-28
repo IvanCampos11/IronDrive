@@ -156,7 +156,7 @@ export async function decryptToBlob(entry: Entry, version: Version, mime: string
   const client = new WorkerClient(w);
   try {
     await client.call("init", [module]);
-    const job = { versionId: version.id, token: token(), contentKey: o.contentKey, headerHash: o.headerHash, ...o.layout };
+    const job = { origin: location.origin, versionId: version.id, token: token(), contentKey: o.contentKey, headerHash: o.headerHash, ...o.layout };
     return await client.call<Blob>("decryptToBlob", [job, mime]);
   } finally {
     client.terminate();
