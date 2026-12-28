@@ -276,9 +276,18 @@ export async function forgetLocally(): Promise<void> {
   await lock();
 }
 
+const lockHooks: (() => Promise<void> | void)[] = [];
+
+/** Run `f` whenever the app locks: Workers that hold a file's key (uploads,
+ * the Service Worker's downloads) stop too. */
+export function onLock(f: () => Promise<void> | void): void {
+  lockHooks.push(f);
+}
+
 /** Forget every key in memory. The sign-in (or the stored device) stays. */
 export async function lock(): Promise<void> {
   unlocked = false;
+  for (const f of lockHooks) await Promise.resolve(f()).catch(() => {});
   await stopCryptoWorker();
 }
 

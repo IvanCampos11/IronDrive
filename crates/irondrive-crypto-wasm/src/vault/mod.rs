@@ -12,6 +12,7 @@
 //! that `enc_private` opens to exactly the bundle's public keys.
 
 mod device;
+mod drive;
 mod json;
 mod recovery;
 
@@ -24,6 +25,7 @@ use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
 
 use self::device::DeviceKeys;
+use self::drive::Drive;
 use self::json::{bad, bundle_from, bytes, id_field, id_json, new_id, num32, parse, slot_from};
 use self::recovery::Recovery;
 use crate::b64;
@@ -40,6 +42,8 @@ pub struct Vault {
     recovery: Option<Recovery>,
     slot_keys: Vec<(u32, Key)>,
     next_handle: u32,
+    /// The E2EE library's keys, once it's open.
+    drive: Drive,
 }
 
 impl Vault {
@@ -238,7 +242,8 @@ impl Vault {
     }
 
     /// Forget every key: the ARK, the account keys, this device's keys, a
-    /// recovery key being set up and any password-slot keys.
+    /// recovery key being set up, any password-slot keys and the library's
+    /// keys.
     pub fn lock(&mut self) {
         *self = Vault {
             next_handle: self.next_handle,

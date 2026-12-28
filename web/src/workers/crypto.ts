@@ -129,4 +129,20 @@ serve(scope, {
 
   /** 32 random bytes, base64 (a pairing nonce). */
   nonce: () => b64(crypto.getRandomValues(new Uint8Array(32))),
+
+  // The E2EE library (e2ee.md §4.3, §7). Only a version's content key ever
+  // leaves the vault, for one upload or download.
+  newLibrary: () => JSON.parse(v().newLibrary()),
+  openLibrary: (library: unknown) => JSON.parse(v().openLibrary(JSON.stringify(library))),
+  openEntries: (entries: unknown[]) => JSON.parse(v().openEntries(JSON.stringify(entries))),
+  sealName: (entryId: string, parentId: string, name: string) => JSON.parse(v().sealName(entryId, parentId, name)),
+  newFolder: (parentId: string, name: string) => JSON.parse(v().newFolder(parentId, name)),
+  moveKey: (entryId: string, parentId: string) => v().moveKey(entryId, parentId),
+  prepareUpload: (req: unknown) => JSON.parse(v().prepareUpload(JSON.stringify(req))),
+  resumeUpload: (session: unknown) => JSON.parse(v().resumeUpload(JSON.stringify(session))),
+  signVersion: (req: unknown) => v().signVersion(JSON.stringify(req)),
+  openVersion: (entry: unknown, version: unknown, header: Uint8Array) =>
+    JSON.parse(v().openVersion(JSON.stringify(entry), JSON.stringify(version), header)),
+  copyVersion: (req: unknown) => JSON.parse(v().copyVersion(JSON.stringify(req))),
+  freshPath: (entries: unknown[]) => JSON.parse(v().freshPath(JSON.stringify(entries))),
 });

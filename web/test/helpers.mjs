@@ -34,8 +34,9 @@ function freePort() {
   });
 }
 
-/** A fresh server. `e2ee: false` runs it without IRONDRIVE_E2EE_DEV. */
-export async function startServer({ e2ee = true } = {}) {
+/** A fresh server. `e2ee: false` runs it without IRONDRIVE_E2EE_DEV;
+ * `chunkSize` is the transport chunk size of uploads. */
+export async function startServer({ e2ee = true, chunkSize } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "irondrive-web-"));
   const port = await freePort();
   const child = spawn(bin, [], {
@@ -51,6 +52,7 @@ export async function startServer({ e2ee = true } = {}) {
       IRONDRIVE_SECRET_KEY: Buffer.alloc(32, 0x5a).toString("base64"),
       IRONDRIVE_E2EE_DEV: e2ee ? "1" : "0",
       IRONDRIVE_INTEGRITY_SCAN_ENABLED: "false",
+      ...(chunkSize ? { IRONDRIVE_CHUNK_SIZE: String(chunkSize) } : {}),
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -69,6 +71,8 @@ export async function startServer({ e2ee = true } = {}) {
   }
   return {
     url,
+    /** The server's data folder (its blob store is in `blobs/`). */
+    dataDir: join(dir, "data"),
     log: () => log,
     async stop() {
       child.kill("SIGTERM");
@@ -148,6 +152,10 @@ export async function openPage(browser) {
       const v = await violations();
       for (let i = problems.length - 1; i >= 0; i--) if (aboutPolicy.test(problems[i])) problems.splice(i, 1);
       return v;
+    },
+    /** Drop console errors a test causes on purpose (a broken download). */
+    allowConsole(re) {
+      for (let i = problems.length - 1; i >= 0; i--) if (re.test(problems[i])) problems.splice(i, 1);
     },
     async assertClean() {
       const all = [...(await violations()).map((v) => `violation: ${v}`), ...problems.splice(0)];

@@ -6,8 +6,14 @@
 // and handed to the Workers as a module.
 //
 // The CSP requires Trusted Types for scripts. The only script URLs this app
-// ever makes are those blob URLs, so the `irondrive` policy accepts nothing
-// else, and nobody else can create a policy with that name.
+// ever makes are those blob URLs and the Service Worker's own URL, so the
+// `irondrive` policy accepts nothing else, and nobody else can create a
+// policy with that name.
+//
+// A Service Worker can't start from a blob: URL, and the browser fetches
+// its script itself, so SRI can't pin it (§12.2.8 says the same). The page
+// still fetches `sw.js` with its hash first, so a broken or half-updated
+// server is caught before it's registered.
 import { CodedError } from "./rpc";
 
 export interface Build {
@@ -19,7 +25,7 @@ export interface Build {
 declare const __BUILD__: Build;
 export const BUILD: Build = __BUILD__;
 
-export type WorkerScript = "crypto-worker.js" | "argon2-worker.js";
+export type WorkerScript = "crypto-worker.js" | "argon2-worker.js" | "upload-worker.js";
 export type WasmModule = "crypto.wasm" | "strength.wasm";
 
 interface TrustedTypePolicy {
@@ -70,6 +76,15 @@ export async function startWorker(name: WorkerScript): Promise<Worker> {
     url.catch(() => scripts.delete(name));
   }
   return new Worker((await url) as string, { name });
+}
+
+/** The Service Worker of this build, scoped to the build's folder. */
+export async function registerServiceWorker(): Promise<ServiceWorkerRegistration> {
+  await verified("sw.js");
+  const url = new URL("./sw.js", location.href).href;
+  allowed.add(url);
+  const scriptUrl = (policy ? policy.createScriptURL(url) : url) as string;
+  return navigator.serviceWorker.register(scriptUrl, { scope: "./", updateViaCache: "none" });
 }
 
 const modules = new Map<WasmModule, Promise<WebAssembly.Module>>();

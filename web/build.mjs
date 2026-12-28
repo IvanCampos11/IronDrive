@@ -12,9 +12,10 @@
 //    loaded on password screens). Paths are remapped so the build doesn't
 //    depend on where the checkout or the cargo home is. wasm-bindgen, then
 //    wasm-opt (binaryen, pinned like the rest: README.md).
-// 2. Workers, bundled one file each. Their SHA-384 and the WASM hashes are
-//    compiled into app.js, which fetches them with `integrity` and starts
-//    them from exactly those bytes.
+// 2. Workers (crypto, Argon2id, upload, and the Service Worker), bundled
+//    one file each. Their SHA-384 and the WASM hashes are compiled into
+//    app.js, which fetches them with `integrity` and starts them from
+//    exactly those bytes (the Service Worker by URL, after that check).
 // 3. app.js and app.css, then index.html with their SRI hashes: the root of
 //    trust for the build.
 // 4. app-manifest.json: version, then file → SHA-384 for every file.
@@ -54,12 +55,13 @@ const WASM_FEATURES = [
   "--enable-multivalue",
 ];
 
-// Which files get brotli and gzip copies: text and WASM of at least 1 KiB.
+// Which files get brotli and gzip copies: text and WASM of at least 1 KiB,
+// except the manifest, which lists the files (and isn't one of them).
 const ENCODINGS = [
   { ext: ".br", decode: brotliDecompressSync },
   { ext: ".gz", decode: gunzipSync },
 ];
-const encoded = (name, bytes) => /\.(html|js|css|json|svg|wasm)$/.test(name) && bytes.length >= 1024;
+const encoded = (name, bytes) => name !== "app-manifest.json" && /\.(html|js|css|json|svg|wasm)$/.test(name) && bytes.length >= 1024;
 const isEncoding = (name) => ENCODINGS.some((e) => name.endsWith(e.ext));
 
 function encode(name, bytes) {
@@ -172,6 +174,10 @@ async function main() {
   files.set("strength.wasm", readFileSync(join(wasmOut, "strength", "glue_bg.wasm")));
   files.set("crypto-worker.js", await bundle("src/workers/crypto.ts"));
   files.set("argon2-worker.js", await bundle("src/workers/argon2.ts"));
+  files.set("upload-worker.js", await bundle("src/workers/upload.ts"));
+  // The Service Worker: registered by URL, so its hash is checked by the
+  // page before registering (src/lib/loader.ts).
+  files.set("sw.js", await bundle("src/workers/sw.ts"));
 
   const assets = {};
   for (const [name, bytes] of files) assets[name] = sri(bytes);

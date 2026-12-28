@@ -35,13 +35,21 @@ export function setSession(s: Session | null): void {
   session = s;
 }
 
+export interface Extra {
+  /** More request headers (`If-Match`, `Content-Digest`). */
+  headers?: Record<string, string>;
+  /** A raw body instead of JSON (upload chunks). */
+  raw?: BodyInit;
+}
+
 export async function api<T = unknown>(
-  method: "GET" | "POST" | "PUT" | "DELETE",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   body?: unknown,
   token: string | null | undefined = session?.token,
+  extra: Extra = {},
 ): Promise<T> {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = { ...extra.headers };
   if (body !== undefined) headers["content-type"] = "application/json";
   if (token) headers.authorization = `Bearer ${token}`;
   let res: Response;
@@ -49,7 +57,7 @@ export async function api<T = unknown>(
     res = await fetch(`/api/v1${path}`, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: extra.raw ?? (body === undefined ? undefined : JSON.stringify(body)),
       credentials: "omit",
       cache: "no-store",
     });

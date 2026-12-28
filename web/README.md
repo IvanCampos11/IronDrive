@@ -16,8 +16,12 @@ dependencies: the only code that runs is in `src/` and the WASM build of
 | Page | `src/main.ts`, `src/pages/` | What's on screen. No keys |
 | Crypto Worker | `src/workers/crypto.ts` | The account root key and keys, inside WASM |
 | Argon2id Worker | `src/workers/argon2.ts` | A password for one derivation, then terminated |
+| Upload Worker | `src/workers/upload.ts` | One version's content key, for one upload and its read-back |
+| Service Worker | `src/workers/sw.ts` | The content keys of running downloads, in memory |
 
-The keys themselves sit in a WASM `Vault` (`crates/irondrive-crypto-wasm/src/vault/`) inside the crypto Worker; its API returns records and signatures, never the account root key or the account keys. Pages: sign in (`#/signin`), setup (`#/setup`), the unlocked home with devices (`#/home`), lock (`#/locked`), pairing a new browser (`#/pair`), approving one (`#/approve`), the recovery key (`#/recover`) and "Check this app" (`#/check`).
+The keys themselves sit in a WASM `Vault` (`crates/irondrive-crypto-wasm/src/vault/`) inside the crypto Worker; its API returns records and signatures, never the account root key or the account keys. Pages: sign in (`#/signin`), setup (`#/setup`), the unlocked home with devices (`#/home`), lock (`#/locked`), pairing a new browser (`#/pair`), approving one (`#/approve`), the recovery key (`#/recover`), "Check this app" (`#/check`), and the end-to-end encrypted files: a folder (`#/files`), a file's versions (`#/versions`) and the trash (`#/trash`).
+
+Uploads are encrypted in an upload Worker and sent by the page in transport chunks; the session is kept in IndexedDB so an upload resumes after a reload, and every upload is downloaded and decrypted again before it counts (`src/lib/uploads.ts`). Downloads, audio and video stream through the Service Worker, which decrypts only the ranges asked for (`src/lib/downloads.ts`). The native client the cross-client tests use is `examples/e2ee_client.rs` (`cargo build --example e2ee_client`).
 
 `index.html` loads `app.js` and `app.css` with Subresource Integrity, and
 `app.js` carries the SHA-384 of the Workers and WASM modules. A `Worker` URL
