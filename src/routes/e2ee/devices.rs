@@ -19,13 +19,14 @@ use crate::guards::auth_guard::AuthenticatedUser;
 use crate::guards::caller_token::CallerToken;
 use crate::guards::device_token::DeviceToken;
 use crate::guards::setup_guard::SetupComplete;
+use crate::services::blobs::Blobs;
 use crate::services::e2ee::account::{self, AccountState};
 use crate::services::e2ee::devices::{self, ApproveRequest, Approver};
 use crate::services::e2ee::pairing::{
     self, CommitRequest, NonceRequest, PairingOut, RevealRequest, Started,
 };
 use crate::services::e2ee::rotate::{self, RotateRequest};
-use crate::services::e2ee::E2eeOn;
+use crate::services::e2ee::{keyring, E2eeOn};
 use crate::services::rate_limit::RateLimiter;
 
 /// Pairing attempts per device per window: each one is a single guess for a
@@ -118,9 +119,11 @@ pub async fn get_pairing(
 }
 
 #[post("/api/v1/devices/<id>/approve", format = "json", data = "<body>")]
+#[allow(clippy::too_many_arguments)]
 pub async fn approve(
     _on: E2eeOn,
     pool: &State<DbPool>,
+    blobs: Blobs,
     device: Option<DeviceToken>,
     user: Option<AuthenticatedUser>,
     caller: CallerToken,
@@ -139,6 +142,7 @@ pub async fn approve(
         _ => return Err(AppError::Unauthorized),
     };
     devices::approve(pool.inner(), &user_id, id, approver, &body).await?;
+    keyring::refresh_quietly(pool.inner(), blobs.store(), &user_id).await;
     Ok(msg("Device approved."))
 }
 
@@ -146,12 +150,14 @@ pub async fn approve(
 pub async fn rotate_account(
     _on: E2eeOn,
     pool: &State<DbPool>,
+    blobs: Blobs,
     rate_limiter: &State<RateLimiter>,
     user: SetupComplete,
     body: Json<RotateRequest>,
 ) -> Result<Json<AccountState>, AppError> {
     password_attempt(rate_limiter, &user.0.id)?;
     rotate::rotate(pool.inner(), &user.0.id, &body).await?;
+    keyring::refresh_quietly(pool.inner(), blobs.store(), &user.0.id).await;
     Ok(Json(account::state(pool.inner(), &user.0.id).await?))
 }
 

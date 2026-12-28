@@ -10,7 +10,7 @@ before you need it.
 | --- | --- | --- | --- |
 | Database | `$IRONDRIVE_DB_DIR/irondrive.db` | Yes | Nothing to restore: accounts, libraries, spaces, sharing and every wrapped key are in here. |
 | Secret key | `IRONDRIVE_SECRET_KEY`, or `$IRONDRIVE_DATA_DIR/.secret_key` if it was generated | **No** | The master key can't be unwrapped. Files of *Standard* accounts and server-protected spaces are **permanently unreadable**. Accounts on *Protected*/*Maximum* protection and members-/password-protected spaces still open with their users' passwords, but admin password resets stop working. Keep a copy in a password manager. |
-| Files | `$IRONDRIVE_DATA_DIR/libraries/` and `spaces/` | No | Lost files are gone. They are encrypted at rest, so any file-level backup tool (restic, borg, rsync to another disk) can copy them without exposing contents. |
+| Files | `$IRONDRIVE_DATA_DIR/libraries/`, `spaces/` and `blobs/` | No | Lost files are gone. They are encrypted at rest, so any file-level backup tool (restic, borg, rsync to another disk) can copy them without exposing contents. `blobs/` holds end-to-end encrypted files and their accounts' keyring objects (beta). |
 | Backup passphrase | `IRONDRIVE_BACKUP_PASSPHRASE`, if you set one | No | Archives made with it can't be decrypted. |
 | Configuration | Your `.env` / compose file | No | Recreate from `.env.example`. |
 
@@ -88,11 +88,14 @@ empty folder, laid out like the container volumes:
 <folder>/db/irondrive.db
 <folder>/data/libraries/…     with --with-files
 <folder>/data/spaces/…        with --with-files
+<folder>/data/blobs/…         with --with-files
 <folder>/data/.secret_key     with --with-secret-key
 ```
 
 With `--with-files` the files are copied before the database snapshot, so
-every copied library and space has its key in the snapshot. With
+every copied library and space has its key in the snapshot, and `blobs/`
+after it, so every end-to-end encrypted file the snapshot lists is copied
+(the export fails otherwise). With
 `--with-secret-key` the folder alone opens every Standard account's files:
 store it like the secret key itself. Useful for moving servers.
 
@@ -107,6 +110,13 @@ backup after the copy finishes, so every copied library and space has its key
 in the database backup. Files uploaded after the database backup are still
 readable after a restore as long as their library or space existed when the
 backup was taken.
+
+Copy `blobs/` the other way round: *after* the database backup. Blobs never
+change, and one is deleted only 7 days after nothing uses it, so a copy made
+after the database backup has every blob that backup refers to. A copy made
+before it misses files uploaded in between. `irondrive backup <folder>
+--with-files` does it in this order and fails if a blob the database uses
+wasn't copied.
 
 ### Before upgrades
 
@@ -135,6 +145,12 @@ out of retention. Fix the mount and start again. If the mismatch is intended
 (for example a database restored from before any library existed), set
 `IRONDRIVE_SKIP_DATA_CHECK=true` for that start. A few missing folders don't
 stop startup; each one is logged as an error.
+
+The blob store (`data/blobs`) holds a marker with the server's instance ID.
+IronDrive also refuses to start when the marker names another server, or
+when it's missing while the database lists blobs. Blobs the database doesn't
+know (for example after restoring an older database) are listed by the
+integrity scan as `unknown_blob` and kept.
 
 ## Restoring from scratch
 
@@ -171,7 +187,7 @@ stop startup; each one is logged as an error.
    ```sh
    mkdir -p db data
    cp irondrive.db db/irondrive.db               # no -wal/-shm files
-   cp -a /path/to/file-backup/libraries /path/to/file-backup/spaces data/
+   cp -a /path/to/file-backup/libraries /path/to/file-backup/spaces /path/to/file-backup/blobs data/
    sudo chown -R 1000:1000 db data               # PUID:PGID from your .env
    ```
 4. **Configure** `.env` with the **same** `IRONDRIVE_SECRET_KEY` (or put the

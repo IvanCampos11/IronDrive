@@ -139,10 +139,12 @@ pub async fn admin_list_events(
 ///
 /// Trigger a manual integrity scan on a specific library or space.
 #[post("/api/v1/admin/integrity/scan?<target_type>&<target_id>")]
+#[allow(clippy::too_many_arguments)]
 pub async fn admin_scan(
     pool: &State<DbPool>,
     config: &State<AppConfig>,
     unlock_state: &State<UnlockState>,
+    blobs: crate::services::blobs::Blobs,
     _admin: AdminUser,
     _csrf: CsrfXhr,
     target_type: Option<String>,
@@ -168,9 +170,18 @@ pub async fn admin_scan(
             integrity_service::scan_space(pool.inner(), config.inner(), unlock_state.inner(), t_id)
                 .await?
         }
+        // End-to-end encrypted files: hashes checked without keys.
+        "blob_store" if t_id == blobs.store().name() => {
+            let r = crate::services::e2ee::scan::scan(pool.inner(), blobs.store(), "admin_scan")
+                .await?;
+            ScanResult {
+                files_scanned: r.blobs_checked,
+                failures_found: r.failures + r.unknown + r.leftovers,
+            }
+        }
         _ => {
             return Err(AppError::Validation(
-                "target_type must be 'library' or 'space'".into(),
+                "target_type must be 'library', 'space' or 'blob_store'".into(),
             ))
         }
     };

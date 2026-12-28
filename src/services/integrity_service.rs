@@ -168,6 +168,9 @@ pub fn describe_event_type(event_type: &str) -> &'static str {
         "checksum_mismatch" => "Data on disk is damaged",
         "file_truncated" => "File is incomplete on disk",
         "decrypt_failed" => "File can't be decrypted",
+        "blob_missing" => "Stored file is missing",
+        "unknown_blob" => "Stored file the database doesn't know",
+        "leftover" => "Leftover of an interrupted write",
         _ => "Integrity problem detected",
     }
 }

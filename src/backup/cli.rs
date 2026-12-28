@@ -217,8 +217,8 @@ async fn export(dir: &Path, with_files: bool, with_key: bool) -> Result<(), Stri
             dir.join("data").display()
         ),
         None => println!(
-            "Files: not copied. Copy {}/libraries and {}/spaces separately, or use --with-files.",
-            app.data_dir, app.data_dir
+            "Files: not copied. Copy {0}/libraries, {0}/spaces and {0}/blobs separately, or use --with-files.",
+            app.data_dir
         ),
     }
     if report.secret_key {

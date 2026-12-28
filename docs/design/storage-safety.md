@@ -250,6 +250,16 @@ blobs immutable on every backend:
 - **Defence in depth on S3:** bucket versioning with noncurrent versions kept
   30 days, so even a bug that deletes objects is recoverable.
 
+As built for end-to-end encrypted files (e2ee.md §7.7): `blobs` has
+`released_at`/`release_reason`, a blob is released only when no version,
+open upload or keyring row references it, and collection deletes it after
+7 days, checking the references again in the transaction that holds the
+write lock while the object is removed. A clock that's behind the newest
+release or trash time stops collection and purges. The store's marker holds
+the server's instance ID (`server_config.instance_id`). E2EE trash, version
+and blob tables follow this section; the server-encrypted path layout is
+unchanged.
+
 The local backend uses the same `blobs/` layout, so there is one code path.
 Moving existing installs from path layout to blob layout is the on-disk format
 change tracked in #45 and needs its own migration design (online, resumable,

@@ -1,5 +1,6 @@
 mod change_feed_cleanup;
 mod chunk_cleanup;
+pub mod e2ee_upkeep;
 mod integrity_scan;
 mod scheduled_backup;
 mod session_cleanup;
@@ -52,6 +53,8 @@ impl BackgroundRunner {
         ));
 
         tokio::spawn(change_feed_cleanup::change_feed_cleanup_loop(pool.clone()));
+
+        tokio::spawn(e2ee_upkeep::e2ee_upkeep_loop(pool.clone(), config.clone()));
 
         tokio::spawn(trash_cleanup::trash_cleanup_loop(
             pool,

@@ -82,7 +82,12 @@ pub async fn locate(
             .bind(id)
             .fetch_optional(pool)
             .await?;
-    // No entry row: it may still be the ID of a space (its root).
+    // No entry row: it may be the caller's end-to-end encrypted library or
+    // one of its entries, which these routes can't serve (they need names
+    // and server-side keys), or the ID of a space (its root).
+    if row.is_none() && is_own_e2ee(pool, user_id, id).await? {
+        return Err(e2ee_space());
+    }
     let (kind, target_id, path, is_dir) = match row {
         Some((t, target, path, is_dir)) => (
             TargetKind::parse(&t).ok_or(AppError::NotFound)?,
@@ -113,6 +118,32 @@ pub async fn locate(
         is_dir,
         space_permission,
     })
+}
+
+/// `409 e2ee_space`: the ID is in an end-to-end encrypted library or space,
+/// which only the E2EE ID routes (`/api/v1/e2ee/…`) serve (e2ee.md §7).
+pub fn e2ee_space() -> AppError {
+    AppError::Coded {
+        status: rocket::http::Status::Conflict,
+        code: "e2ee_space",
+        message: "This is end-to-end encrypted. Open it with the IronDrive app.".into(),
+    }
+}
+
+/// Whether `id` is the caller's E2EE library or an entry in it. Other
+/// people's stay `404`.
+async fn is_own_e2ee(pool: &DbPool, user_id: &str, id: &str) -> Result<bool, AppError> {
+    let found: Option<i64> = sqlx::query_scalar(
+        "SELECT 1 FROM e2ee_libraries WHERE user_id = ?1 AND id = ?2
+         UNION ALL
+         SELECT 1 FROM e2ee_entries e JOIN e2ee_libraries l ON l.id = e.container_id
+         WHERE e.container_type = 'e2ee_library' AND l.user_id = ?1 AND e.id = ?2",
+    )
+    .bind(user_id)
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(found.is_some())
 }
 
 /// Like [`locate`], but the entry must be a folder (`validation` otherwise).

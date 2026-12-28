@@ -612,6 +612,10 @@ pub struct Exported {
 /// - `data/libraries`, `data/spaces` (`with_files`): the encrypted files,
 ///   copied *before* the database snapshot so every copied library and
 ///   space has its key in the snapshot.
+/// - `data/blobs` (`with_files`): the blob store of end-to-end encrypted
+///   files, copied *after* the snapshot. Blobs never change and are only
+///   deleted a grace period after nothing uses them, so every blob the
+///   snapshot uses is still there; the export fails if one isn't copied.
 /// - `data/.secret_key` (`with_secret_key`): `IRONDRIVE_SECRET_KEY`. With it
 ///   the export alone opens every server-tier file; store it accordingly.
 pub async fn export(
@@ -642,20 +646,31 @@ pub async fn export(
     create_private_dir(&dest.join("data")).await?;
 
     let mut report = Exported::default();
-    if with_files {
-        let mut copied = 0;
-        for sub in ["libraries", "spaces"] {
-            let from = Path::new(&app.data_dir).join(sub);
-            let to = dest.join("data").join(sub);
-            copied += tokio::task::spawn_blocking(move || copy_tree(&from, &to))
-                .await
-                .map_err(|e| BackupError::Failed(e.to_string()))??;
+    let copy = |sub: &str| {
+        let from = Path::new(&app.data_dir).join(sub);
+        let to = dest.join("data").join(sub);
+        async move {
+            match tokio::task::spawn_blocking(move || copy_tree(&from, &to)).await {
+                Ok(copied) => copied.map_err(BackupError::from),
+                Err(e) => Err(BackupError::Failed(e.to_string())),
+            }
         }
-        report.files = Some(copied);
+    };
+    let mut copied = 0;
+    if with_files {
+        for sub in ["libraries", "spaces"] {
+            copied += copy(sub).await?;
+        }
     }
 
     report.database = dest.join("db").join("irondrive.db");
     snapshot_to(pool, &report.database).await?;
+
+    if with_files {
+        copied += copy("blobs").await?;
+        check_blobs(&report.database, &dest.join("data").join("blobs")).await?;
+        report.files = Some(copied);
+    }
 
     if with_secret_key {
         let path = dest.join("data").join(".secret_key");
@@ -664,6 +679,44 @@ pub async fn export(
         report.secret_key = true;
     }
     Ok(report)
+}
+
+/// Every blob the snapshot at `db` uses (not released) is in the copied
+/// store at `blobs`, with its size. Otherwise the export would restore to
+/// versions without their data, so it fails, naming what's missing.
+async fn check_blobs(db: &Path, blobs: &Path) -> Result<(), BackupError> {
+    let mut conn = SqliteConnectOptions::new()
+        .filename(db)
+        .read_only(true)
+        .connect()
+        .await?;
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT key, size FROM blobs WHERE store = 'local' AND released_at IS NULL ORDER BY key",
+    )
+    .fetch_all(&mut conn)
+    .await?;
+    conn.close().await?;
+    let objects = blobs.join("objects");
+    let missing: Vec<String> = rows
+        .into_iter()
+        .filter(|(key, size)| {
+            let path = Path::new(key);
+            let inside = path
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)));
+            let copied = std::fs::metadata(objects.join(path))
+                .is_ok_and(|m| m.is_file() && i64::try_from(m.len()) == Ok(*size));
+            !(inside && copied)
+        })
+        .map(|(key, _)| key)
+        .collect();
+    match missing.first() {
+        None => Ok(()),
+        Some(first) => Err(BackupError::Failed(format!(
+            "{} blobs the database uses weren't copied (first: {first}). Is the data volume mounted?",
+            missing.len()
+        ))),
+    }
 }
 
 /// Copy a directory tree, skipping symlinks and in-progress `.part` files.
@@ -1083,5 +1136,51 @@ pub(crate) mod tests {
         assert_eq!(report.files, None);
         assert!(!plain.join("data/.secret_key").exists());
         assert!(plain.join("db/irondrive.db").exists());
+    }
+
+    #[tokio::test]
+    async fn export_has_every_blob_its_database_uses() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = test_app_config(tmp.path().to_str().unwrap());
+        let pool = test_pool(&app).await;
+        let objects = Path::new(&app.data_dir).join("blobs/objects/content/ab");
+        std::fs::create_dir_all(&objects).unwrap();
+        std::fs::write(objects.join("ab-used"), b"used").unwrap();
+        // In use with its object; released without one (it may be gone).
+        for (id, size, released) in [
+            ("ab-used", 4, None),
+            ("ab-gone", 9, Some("2000-01-01T00:00:00Z")),
+        ] {
+            sqlx::query(
+                "INSERT INTO blobs (id, store, key, kind, owner_type, owner_id, size, sha256, released_at)
+                 VALUES (?, 'local', ?, 'content', 'e2ee_library', 'lib', ?, '00', ?)",
+            )
+            .bind(id)
+            .bind(format!("content/ab/{id}"))
+            .bind(size)
+            .bind(released)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let dest = tmp.path().join("export");
+        let report = export(&pool, &app, &dest, true, false).await.unwrap();
+        assert_eq!(report.files, Some(1));
+        assert_eq!(
+            std::fs::read(dest.join("data/blobs/objects/content/ab/ab-used")).unwrap(),
+            b"used"
+        );
+
+        // The store isn't there (an unmounted volume): the export fails
+        // instead of leaving out what the database refers to.
+        std::fs::remove_dir_all(Path::new(&app.data_dir).join("blobs")).unwrap();
+        let err = export(&pool, &app, &tmp.path().join("export-2"), true, false)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("content/ab/ab-used"), "{err}");
+        // A database-only export doesn't need it.
+        export(&pool, &app, &tmp.path().join("export-3"), false, false)
+            .await
+            .unwrap();
     }
 }

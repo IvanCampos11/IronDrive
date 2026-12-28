@@ -101,11 +101,21 @@ Status codes follow these rules:
 | `device_required` | 409 | The password slot can only be turned off once a device can open the files. | |
 | `e2ee_not_set_up` | 404 | End-to-end encryption isn't on for this account. | |
 | `reauth_required` | 403 | Removing another device that can open the account's E2EE files needs the password or a recovery-key proof in the body. | |
+| `e2ee_space` | 409 | The ID is in an end-to-end encrypted library: use the [E2EE file routes](#end-to-end-encrypted-files-beta). | |
+| `e2ee_no_library` | 404 | The account has no end-to-end encrypted library yet. | |
+| `name_taken` | 409 | An E2EE entry with this name is already in the folder. | `existing_id` |
+| `stale_key` | 409 | An E2EE write used a key version that isn't on the entry's current path. | |
+| `in_trash` | 409 | The E2EE entry or its folder is in the trash. | |
+| `chunk_differs`, `upload_incomplete` | 409 | An E2EE upload chunk was sent again with other bytes; or chunks are missing at the commit. | `missing` |
+| `precondition_required` | 428 | A write to an E2EE entry needs `If-Match`. | |
+| `upload_closed` | 410 | The E2EE upload was committed, cancelled or has expired. | |
+| `digest_required` | 400 | An E2EE commit needs `Content-Digest: sha-256=:…:`. | |
 | `cursor_expired` | 410 | A change-feed cursor can't be continued (too old, or from before a server restore). List everything again and take a new cursor. See [Change feed](#change-feed). | |
 | `payload_too_large` | 413 | The body is larger than the route accepts. Use chunked upload for large files. | |
 | `validation` | 422 | The request was understood but a value is not acceptable (bad name, password too short, unknown tier...). | |
 | `recovery_not_available` | 422 | Recovery isn't possible for this account's encryption tier. | |
 | `bad_signature`, `bad_commitment`, `invalid_key`, `unsupported_kem`, `unsupported_sig_alg`, `unsupported_format`, `malformed` | 422 | An E2EE record in the request failed its check (the codes of `irondrive-crypto`). The message names the field. | |
+| `digest_mismatch`, `length_mismatch`, `invalid_layout`, `truncated`, `entry_id_mismatch`, `version_id_mismatch`, `metadata_mismatch`, `key_chain_mismatch` | 422 | An uploaded E2EE blob failed a check (see [E2EE uploads](#e2ee-uploads)). | |
 | `clock_skew` | 422 | A signed E2EE record's time is more than a day away from the server's clock. | |
 | `locked` | 423 | The account or space is locked; unlock it first. | |
 | `rate_limited` | 429 | Too many attempts; wait and retry. | |
@@ -202,11 +212,15 @@ No authentication, so apps can check a server address before signing in.
 listed while the server runs with `IRONDRIVE_E2EE_DEV=1`:
 
 ```json
-"e2ee": {"version": 1, "beta": true, "formats": ["IDE1"], "kems": [25722], "sig_algs": [1]}
+"e2ee": {"version": 1, "beta": true, "formats": ["IDE1"], "kems": [25722], "sig_algs": [1],
+         "files": {"version": 1, "chunk_size_bytes": 8388608, "max_bytes": 5370085392, "staged_hours": 24}}
 ```
 
 `kems` are HPKE KEM IDs (25722 = `0x647a`, X-Wing) and `sig_algs` the
-signature algorithms (1 = Ed25519) the server accepts.
+signature algorithms (1 = Ed25519) the server accepts. `files`: the
+[E2EE library](#end-to-end-encrypted-files-beta) with its upload chunk
+size, the largest blob an upload may declare, and how long an unfinished
+upload is kept.
 
 ## Auth
 
@@ -604,11 +618,15 @@ security log gets `device_added`. `200`: `{"message"}`.
 
 "Remove and secure my account" (`docs/design/e2ee.md` §10.4). Body:
 `{"password", "expected": {"ark_version", "key_version"}, "bundle",
-"enc_private": [{"key_version", "data"}], "slots": [...], "remove_device"?}`:
+"enc_private": [{"key_version", "data"}], "slots": [...], "remove_device"?,
+"library_keys"?}`:
 a bundle for the next key version with `continuity_signature` (the old key
 over the key-continuity record), every bundle's seeds wrapped under the new
 ARK, and the new ARK's slots: one for each device and recovery key that
-stays, and a password slot if wanted. In one transaction, with a
+stays, and a password slot if wanted. With an [E2EE library](#end-to-end-encrypted-files-beta),
+`library_keys` has every epoch of its root key wrapped under the new ARK
+(one root key record each); without them the rotation is `422 malformed`,
+since nothing could open the library afterwards. In one transaction, with a
 compare-and-swap on both versions, the ARK and key versions go up, the old
 slots are replaced, and `remove_device` is revoked. A slot missing for a
 device or recovery key that stays is `409 conflict`, also when that device
@@ -666,6 +684,247 @@ session and device is signed out, and a security notice is recorded (as for
 up. If the recovery key that signed it was replaced or removed since `open`,
 it's `403 bad_passphrase` and nothing changes. `200`: `{"message",
 "signed_out": {"sessions", "devices"}}`.
+
+## End-to-end encrypted files (beta)
+
+An account with [end-to-end encryption](#end-to-end-encrypted-accounts-beta)
+can have an end-to-end encrypted personal library next to its usual one
+(`docs/design/e2ee.md` §5–§7, §14). Clients encrypt everything; the server
+stores records and ciphertext and checks them without keys. Like the rest
+of E2EE, every route here answers `404` unless the server runs with
+`IRONDRIVE_E2EE_DEV=1`. `features.e2ee.files` gives the transport chunk
+size, the largest blob and how long unfinished uploads are kept.
+
+These are ID routes only: the server has no names. The ID of an E2EE
+library or entry on [`/api/v1/files/<id>`](#id-based-file-routes) answers
+`409 e2ee_space`.
+
+**Chain records** are the 117-byte key chain records of the `IDE1` format
+(§5.2), base64: `kind ‖ child_id ‖ child_key_version ‖ parent_id ‖
+parent_key_version ‖ wrap`. The library's root key is a kind 2 record with
+child = (library ID, epoch) and parent = (user ID, ARK version). Folder and
+file keys are kind 2 records under a key version of their parent (the
+library ID for the top level). A version key is a kind 1 record under a
+version of its file's key.
+
+**Current keys** (§4.4). A write must use key versions on the entry's
+current path: each record's parent is the node's current parent, every key
+version on the way was made in the library's current epoch, up to the root
+at that epoch. A key version made under a former parent (before a move)
+doesn't count: add a new one first
+([`POST …/keys`](#post-apiv1e2eeentriesidkeys)). Otherwise it's
+`409 stale_key`.
+
+**Names** are `{"enc_name", "name_key_version", "name_mac"}` (§6.1, §6.2):
+the name encrypted under a current key version of the parent folder, and
+its 32-byte MAC under the folder's name key. MACs are unique among the live
+entries of a folder (`409 name_taken`, `details.existing_id`). Entries never
+have a plaintext name.
+
+`E2eeEntry`: `{"id", "container_type": "e2ee_library", "container_id",
+"parent_id", "kind": "file" | "folder", "name": null, "enc_name",
+"name_key_version", "name_mac", "keys": [NodeKey], "etag", "version"?,
+"conflicts", "created_by", "created_at", "deleted_at"}`. `keys` are the
+entry's own key versions, `NodeKey`: `{"key_version", "parent_id",
+"parent_key_version", "epoch", "record"}`. A file's `etag` is its current
+version ID, a folder's changes whenever anything below it changes.
+`conflicts` counts conflict versions not yet set aside.
+
+`E2eeVersion`: `{"id", "entry_id", "size", "sha256", "enc_meta",
+"key_record", "file_key_version", "state": "ok" | "conflict", "current",
+"previous_version_id", "source_entry_id", "source_version_id",
+"author_id", "author_key_version", "device_id", "author_sig",
+"created_at", "deleted_at"}`. `size` and `sha256` are of the ciphertext, as
+the server counted and hashed it. A copy or restore has
+`source_entry_id`/`source_version_id`: the IDs its blob's header carries.
+`author_sig` is the author's account key over the version record (§7.6).
+
+**Writes** to an existing entry need `If-Match` with its etag: `428
+precondition_required` without one (`*` doesn't count), `412
+precondition_failed` on a mismatch. A version upload that doesn't match is
+kept as a conflict version instead (see below).
+
+### `GET /api/v1/e2ee/library`
+
+`200`: `{"id", "epoch", "etag", "root_keys": [{"epoch", "ark_version",
+"record"}], "stored_bytes", "created_at"}`. `stored_bytes` is the
+ciphertext held for it, old versions, conflicts and the trash included.
+`404 e2ee_no_library` before there is one.
+
+### `POST /api/v1/e2ee/library`
+
+Body: `{"id", "root_key"}`: a new random ID and epoch 1 of the root key
+under the current ARK. An account has one library (`409 conflict`). A root
+key under an older ARK is `409 conflict`. `200`: the library.
+
+### `GET /api/v1/e2ee/entries/<id>`
+
+`200`: an `E2eeEntry`, also for one in the trash.
+
+### `GET /api/v1/e2ee/entries/<id>/children`
+
+A folder's live entries; the library ID lists the top level. `200`:
+`{"id", "etag", "entries": [E2eeEntry]}`, folders first. A folder in the
+trash is `409 in_trash`.
+
+### `POST /api/v1/e2ee/entries/<id>/folders`
+
+Body: `{"id", "enc_name", "name_key_version", "name_mac", "key"}`: a new
+folder in `<id>` with key version 1 under the parent's key. `200`: the
+`E2eeEntry`. Errors: `name_taken`, `stale_key`, `in_trash`, `validation`
+(more than 61 levels deep).
+
+### `PATCH /api/v1/e2ee/entries/<id>`
+
+Rename or move, with `If-Match`. Body: `{"parent_id"?, "enc_name",
+"name_key_version", "name_mac", "key"?}`. A rename sends the name encrypted
+again; a move also sends `parent_id` and `key`, the entry's next key version
+under the new folder. A folder can't go inside itself (`validation`).
+`200`: the `E2eeEntry`.
+
+### `POST /api/v1/e2ee/entries/<id>/keys`
+
+Body: `{"keys": [record]}`: new key versions on the way to `<id>`,
+top-down, each the next version of its node under that node's current
+parent (after a folder above moved). `200`: the `E2eeEntry`.
+
+### `DELETE /api/v1/e2ee/entries/<id>?<permanent>`
+
+Moves the entry to the trash, with `If-Match`; what's below it goes with
+it and comes back with it. `permanent=true` deletes it and everything below
+it for good: its versions and keys go, and their blobs are released for
+garbage collection once nothing else uses them (a copy elsewhere keeps its
+blob). For an entry in the trash `If-Match` isn't needed. `200`:
+`{"trashed", "removed"}`.
+
+### `POST /api/v1/e2ee/entries/<id>/restore`
+
+Brings an entry back from the trash, optionally under a new name (body
+`{"enc_name", "name_key_version", "name_mac"}`) when its old one is taken
+(`409 name_taken`). Its folder must not be in the trash (`409 in_trash`).
+`200`: the `E2eeEntry`. The change feed reports it and everything below it.
+
+### `GET /api/v1/e2ee/entries/<id>/versions`
+
+`200`: `{"entry_id", "current_version_id", "versions": [E2eeVersion]}`,
+oldest first, conflicts and set-aside versions included.
+
+### `POST /api/v1/e2ee/entries/<id>/versions`
+
+Restore an older version, or "Use this one" on a conflict (§7.3), with
+`If-Match`: a new version that reuses an existing blob. Body:
+`{"version_id", "source_version_id", "key_record", "previous_version_id"?,
+"device_id"?, "author_sig", "keys"?}`. `source_version_id` must be an
+original version (not itself a copy). `key_record` wraps the source's
+version key again under a current key version of this file; the signed
+version record names the source. No upload, no extra quota. `200`: the
+`E2eeEntry`, now with the copy as current.
+
+### `POST /api/v1/e2ee/entries/<id>/files`
+
+"Keep both": a new file in folder `<id>` whose first version reuses an
+existing version's blob. Body: `{"id", "enc_name", "name_key_version",
+"name_mac", "key", "version": {…as above}}`. `200`: the new `E2eeEntry`.
+
+### `DELETE /api/v1/e2ee/versions/<id>`
+
+Sets a version that isn't current aside (a conflict the user doesn't want).
+It's purged after the trash retention period. The current version is `409
+conflict`. `200`: `{"message"}`.
+
+### `GET /api/v1/e2ee/versions/<id>/blob`
+
+The version's ciphertext as `application/octet-stream`, with `Range`
+(`206`, `416`), `Accept-Ranges`, `ETag` (the version ID) and `Repr-Digest:
+sha-256=:<base64>:` of the whole blob. Clients check the header names the
+version they asked for (§5.4) and that every chunk decrypts.
+
+### `GET /api/v1/e2ee/trash`
+
+`200`: `{"entries": [E2eeEntry]}`: the entries moved to the trash (not what
+is inside them), newest first.
+
+### `DELETE /api/v1/e2ee/trash`
+
+Empties the trash. `200`: `{"deleted"}`, the number of entries removed.
+
+### E2EE uploads
+
+1. `POST /api/v1/e2ee/uploads` with the entry (an existing file, or a new
+   ID for a new file), a new version ID and the ciphertext `size`. Quota is
+   reserved for it now (`507 quota_exceeded`).
+2. `PUT /api/v1/e2ee/uploads/<id>/chunks/<index>` for each transport chunk:
+   byte ranges of the blob, `chunk_size` each, the last one shorter. They
+   have nothing to do with the format's crypto chunks.
+3. `POST /api/v1/e2ee/uploads/<id>/commit` with `Content-Digest: sha-256=:<base64>:`
+   of the whole blob.
+
+The server counts the bytes itself and never takes a size on trust. At the
+commit it assembles the chunks into one blob and checks it (§5.5): the
+header parses and names this upload's entry and version, its metadata is
+the `enc_meta` sent, its length is the declared size and a valid chunk
+layout, its SHA-256 is the `Content-Digest`; the key chain equals the
+stored key versions and takes the entry's current path; and the author's
+signature over the version record verifies. Errors use the crate's codes:
+`digest_mismatch`, `length_mismatch`, `invalid_layout`, `truncated`,
+`entry_id_mismatch`, `version_id_mismatch`, `metadata_mismatch`,
+`key_chain_mismatch`, `bad_signature`, `unsupported_format`, `malformed`
+(all `422`), and `stale_key` (`409`).
+
+The blob is written durably before anything refers to it. If the commit is
+then refused, for example with `409 name_taken`, the session keeps the blob
+for `staged_hours`, and the commit can be sent again (with another name)
+without uploading again. A session that's never committed is released
+after that time: its chunks are removed and its quota is given back.
+
+### `POST /api/v1/e2ee/uploads`
+
+Body: `{"container_id", "entry_id", "version_id", "size"}` (`container_id`
+is the library ID). `200`: `E2eeUpload`: `{"upload_id", "container_id",
+"entry_id", "version_id", "size", "chunk_size", "total_chunks", "state",
+"received": [{"index", "size", "sha256"}], "expires_at"}`. Errors:
+`quota_exceeded`, `payload_too_large`, `conflict` (version or entry ID
+taken), `in_trash`.
+
+### `GET /api/v1/e2ee/uploads/<id>`
+
+`200`: the `E2eeUpload`, with the chunks the server has and the SHA-256 it
+computed for each, so a resuming client can compare them with what it
+encrypts again before sending more (§7.1). `state`: `uploading`,
+`assembled` (the blob is stored, the commit was refused), `committed` or
+`released`.
+
+### `PUT /api/v1/e2ee/uploads/<id>/chunks/<index>`
+
+The chunk's raw bytes. Its length must be what the declared size gives
+(`validation` otherwise). Sending a chunk again is fine if it's identical;
+different bytes are `409 chunk_differs`. `200`: `{"index", "size",
+"sha256"}`. A finished, cancelled or expired upload is `410 upload_closed`.
+
+### `POST /api/v1/e2ee/uploads/<id>/commit`
+
+Headers: `Content-Digest` (required, `400 digest_required`) and, for a new
+version of an existing file, `If-Match` with its etag. Body: `{"version":
+{"key_record", "enc_meta", "previous_version_id"?, "device_id"?,
+"author_sig"}, "entry"?: {"parent_id", "enc_name", "name_key_version",
+"name_mac", "key"}, "keys"?: [record]}`. `entry` creates a new file (its
+key version 1 in `key`); `keys` adds key versions on the path in the same
+commit. `device_id` is the device that wrote it, `null` for a browser
+session. `200`: `{"entry": E2eeEntry, "version": E2eeVersion}`.
+
+When `If-Match` doesn't match, the upload is still stored, as a version
+with `state: "conflict"` that isn't current, and the answer is `412
+precondition_failed` with `details`: `{"current_etag", "current_id",
+"current_version_id", "conflict_version_id"}`. Nothing is overwritten;
+pick one with [`POST …/versions`](#post-apiv1e2eeentriesidversions), keep
+both with [`POST …/files`](#post-apiv1e2eeentriesidfiles), or set it aside.
+Errors: see [E2EE uploads](#e2ee-uploads), plus `upload_incomplete` (`409`,
+`details.missing`), `name_taken`, `in_trash`, `precondition_required`.
+
+### `DELETE /api/v1/e2ee/uploads/<id>`
+
+Cancels the upload: it stops counting toward quota, and its chunks (and
+staged blob, if any) go. `200`: `{"upload_id", "message"}`.
 
 ## Personal library
 
@@ -906,7 +1165,13 @@ Admin only. Events for any library or space. `200`: `{"events": [...]}`.
 
 ### `POST /api/v1/admin/integrity/scan?<target_type>&<target_id>`
 
-Admin only. Verifies every file of a library or space now.
+Admin only. Verifies every file of a library or space now. With
+`target_type=blob_store&target_id=local` it checks the blob store of E2EE
+files without keys: every blob's size and SHA-256 against what was
+recorded when it was stored, objects the database doesn't know, and
+leftovers of interrupted writes. Problems are recorded as integrity events
+(`checksum_mismatch`, `file_truncated`, `blob_missing`, `unknown_blob`,
+`leftover`); nothing is deleted or repaired.
 `200`: `{"files_scanned", "failures_found", ..., "message"}`.
 
 ## Change feed
@@ -948,6 +1213,11 @@ before giving up on an unknown parent. Item types:
 - `space_added` (`space_id`, `name`): you can now see this space. List it.
 - `space_removed` (`space_id`): you can no longer see it (access removed,
   space deleted). Its changes stop appearing.
+- E2EE: `entry` items with `target_type: "e2ee_library"` carry an
+  [`E2eeEntry`](#end-to-end-encrypted-files-beta) (encrypted name, no path).
+  `keys` items (`scope`: `account` or `library`, `target_id`) say that key
+  material changed (slots, bundles, devices, the library's root keys):
+  fetch it again.
 
 Folder etags change when anything inside them changes, but the feed only
 reports the entries that changed themselves, not every folder above them.

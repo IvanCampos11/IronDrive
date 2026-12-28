@@ -12,8 +12,11 @@
 //! took the write lock: a device approved or a recovery key changed while
 //! the request was being checked makes it `409`, instead of being dropped.
 //!
-//! Spaces the user can read would be marked `rotation_pending` here; there
-//! are no E2EE spaces before slice 5.
+//! The E2EE library's root keys are wrapped under the ARK, so every epoch of
+//! them is wrapped again under the new ARK in the same transaction
+//! (`library_keys`). Spaces the user can read would be marked
+//! `rotation_pending` here; there are no E2EE spaces before slice 5, and the
+//! library gets a new epoch then too.
 
 use std::collections::HashSet;
 
@@ -22,6 +25,7 @@ use irondrive_crypto::slots::{SlotKind, SlotRecord};
 use serde::Deserialize;
 
 use super::account::{self, AccountRow};
+use super::library;
 use super::records::{self, BundleIn, SlotIn, ENC_PRIVATE_LEN};
 use super::slots::{self, KIND_DEVICE, KIND_RECOVERY};
 use super::{b64, changed_meanwhile, events, invalid, last_slot, malformed};
@@ -57,6 +61,10 @@ pub struct RotateRequest {
     /// The device to remove (revoked in the same transaction).
     #[serde(default)]
     pub remove_device: Option<String>,
+    /// Every epoch of the E2EE library's root key, wrapped under the new
+    /// ARK (base64 chain records; empty without a library).
+    #[serde(default)]
+    pub library_keys: Vec<String>,
 }
 
 /// Slots of the old ARK that must be sealed again: `(kind, recipient)`.
@@ -86,6 +94,8 @@ pub struct Checked {
     new_slots: Vec<(SlotRecord, Vec<u8>)>,
     /// The device and recovery slots the request seals again.
     resealed: HashSet<(i64, String)>,
+    /// The library's root keys under the new ARK.
+    library: Option<library::Rewrapped>,
 }
 
 pub async fn rotate(pool: &DbPool, user_id: &str, req: &RotateRequest) -> Result<(), AppError> {
@@ -172,12 +182,20 @@ pub async fn check(pool: &DbPool, user_id: &str, req: &RotateRequest) -> Result<
     if new_slots.is_empty() {
         return Err(last_slot());
     }
+    // The library's root keys must come along, or nothing could open it.
+    let wrapped: Vec<Vec<u8>> = req
+        .library_keys
+        .iter()
+        .map(|t| b64::decode(t).ok_or_else(|| malformed("library_keys")))
+        .collect::<Result<_, _>>()?;
+    let library = library::check_rewraps(pool, user_id, new_ark, &wrapped).await?;
     Ok(Checked {
         account,
         new_ark,
         new_kv,
         new_slots,
         resealed,
+        library,
     })
 }
 
@@ -195,6 +213,7 @@ pub async fn apply(
         new_kv,
         new_slots,
         resealed,
+        library,
     } = checked;
     let (old_ark, old_kv) = (new_ark - 1, new_kv - 1);
     let mut tx = pool.begin().await?;
@@ -216,6 +235,7 @@ pub async fn apply(
     if expected_recipients(&mut *tx, &account, req.remove_device.as_deref()).await? != resealed {
         return Err(changed_meanwhile());
     }
+    library::apply_rewraps(&mut tx, user_id, new_ark, library.as_ref()).await?;
     for e in &req.enc_private {
         if e.key_version == new_kv {
             records::insert_bundle(&mut tx, user_id, &req.bundle, new_ark, &e.data).await?;

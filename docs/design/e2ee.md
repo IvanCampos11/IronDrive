@@ -800,6 +800,44 @@ the server later presents an older one as current without a signed restore.
 Read-only members hold the key too, so they could produce valid ciphertext.
 The server enforces write permission, and the signatures show who wrote what.
 
+### 7.7 As built in slice 4
+
+- **Tables** (migration 024): `blobs`, `e2ee_libraries`,
+  `e2ee_library_keys` (the root key per epoch under the ARK),
+  `e2ee_entries`, `e2ee_node_keys`, `e2ee_versions`, `e2ee_uploads`,
+  `e2ee_upload_chunks`, `e2ee_keyrings`, and an instance ID in
+  `server_config`. Entries name their container (`e2ee_library` now,
+  `space` from slice 5), so spaces reuse every table.
+- **The library's root key** is a kind 2 chain record with child =
+  (library ID, epoch) and parent = (user ID, ARK version), wrapped under
+  the ARK. It's a new use of wrap kind 2, not a new byte format. "Secure
+  my account" (§10.4) wraps every epoch again under the new ARK in the
+  same transaction (`library_keys`); a new epoch on rotation comes with
+  slice 5.
+- **Blob store.** A `BlobStore` trait (`src/services/blobs`) with a local
+  backend under `data/blobs` (temp file, fsync, no-replace link, folder
+  fsync; it counts and hashes what it writes itself). S3 (#85) implements
+  the same trait. Each store holds a marker with the instance ID, checked
+  at startup like #107.
+- **Uploads** have their own sessions instead of #110's: transport chunks
+  are staged on local disk with the SHA-256 the server computed (returned
+  for resuming), the commit assembles them through `BlobChecker` and into
+  the store, then runs the database checks in one transaction. The
+  current-path rule of §4.4 is enforced from stored columns: a key version
+  made under a former parent doesn't count, and `POST …/keys` adds new
+  versions after a move.
+- **`If-Match`** is required for every write to an existing entry; `*`
+  doesn't count. File etags are the current version ID, folder etags a
+  revision that changes with anything below them. A mismatching version
+  upload is stored as a conflict version (`412` with both IDs).
+- **Copies** (restore, "Use this one", "Keep both") name an original
+  version as their source; the version row keeps `source_entry_id` and
+  `source_version_id`, the IDs the blob header carries, even after the
+  source is purged.
+- **Not yet:** renditions (slice 9), version retention by count and age
+  (#52; until then every version is kept and counts toward quota), and
+  `[e2ee] enabled` for admins (still `IRONDRIVE_E2EE_DEV=1`).
+
 ## 8. Spaces, members and groups
 
 E2EE spaces work like today's `members` spaces (#103/#104), except that
@@ -1848,13 +1886,28 @@ Old ones are released through GC. With them, a blob store whose database is
 entirely lost, plus a user's recovery key or device, is enough to get files
 back.
 
+As built in slice 4: the object is JSON (`"format": "irondrive-keyring"`,
+`version` 1) with the account row (login mode, KDF version and salt, ARK
+and key versions), every bundle with its `enc_private`, the slots, device
+certificates, the recovery key's salt and public keys, and the library's
+root key records. Requests that change key rows refresh it, and a sweep
+every 15 minutes writes any that are behind; nothing is written when the
+rows didn't change. The newest 10 are kept, and each new one adds a `keys`
+item to the account's change feed. The integrity scan (admin
+`blob_store` scan, and the background scan) rehashes every blob, and lists
+objects the database doesn't know and leftovers of interrupted writes
+without deleting them.
+
 **A restorable backup contains:**
 
 - the database: accounts, public bundles, slots, recovery rows, contacts,
   devices (public keys and certificates), spaces, epochs, envelopes, group
   keys, entries (encrypted names, name MACs), versions (wraps, metadata,
   hashes, signatures), renditions, node keys and links;
-- the blob store: file blobs, renditions and keyring objects.
+- the blob store: file blobs, renditions and keyring objects, copied after
+  the database (blobs never change and are deleted only a grace period
+  after nothing uses them, so a later copy has everything the database
+  refers to; `irondrive backup --with-files` checks it).
 
 No backup contains passwords, recovery keys, device private keys, link
 secrets or plaintext. That's by design. After a restore, people open their

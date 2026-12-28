@@ -11,14 +11,23 @@
 //! Request types that carry a password or an auth key don't derive `Debug`,
 //! so they can't end up in a log line by accident.
 //!
-//! Until slice 4 (e2ee.md §19.1) it's all off unless the server runs with
-//! `IRONDRIVE_E2EE_DEV=1`: the routes answer 404 and the capability isn't
-//! listed.
+//! Files (slice 4) live in an E2EE library on the entries/versions/blobs
+//! model: `library`, `tree` (the keyless checks), `uploads` and `commit`,
+//! `entries` (folders, moves, trash), `versions`, `keyring`, `scan` and
+//! `feed`.
+//!
+//! It's all off unless the server runs with `IRONDRIVE_E2EE_DEV=1`: the
+//! routes answer 404 and the capability isn't listed.
 
 pub mod account;
 pub mod b64;
+pub mod commit;
 pub mod devices;
+pub mod entries;
 pub mod events;
+pub mod feed;
+pub mod keyring;
+pub mod library;
 pub mod login;
 pub mod pairing;
 pub mod password;
@@ -26,7 +35,12 @@ pub mod reauth;
 pub mod records;
 pub mod recovery;
 pub mod rotate;
+pub mod scan;
 pub mod slots;
+pub mod tree;
+pub mod uploads;
+pub mod versions;
+pub mod views;
 
 use irondrive_crypto::Id;
 use rocket::http::Status;
