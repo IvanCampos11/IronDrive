@@ -83,12 +83,13 @@ async function recordBlobs(page) {
 // What browsers log about the sandbox doing its job, and nothing else:
 // - every browser: Playwright's own init script can't run in a frame
 //   without allow-scripts;
-// - Chromium: its image documents style the image inline, which the
-//   inherited CSP (style-src 'self') refuses;
+// - Chromium and WebKit: their image and text documents come with inline
+//   style, which the inherited CSP (style-src 'self') refuses;
 // - WebKit: the probe below that tries to reach into the frame.
 const SANDBOX_NOISE = [
   /^console: Blocked script execution in 'blob:[^']+' because the document's frame is sandboxed and the 'allow-scripts' permission is not set\.$/,
   /^console: Applying inline style violates the following Content Security Policy directive 'style-src 'self''/,
+  /^console: Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline' does not appear in the style-src directive of the Content Security Policy\.$/,
   /^console: Sandbox access violation: Blocked a frame at "[^"]+" from accessing a frame at "[^"]+"\.\s+The frame being accessed is sandboxed and lacks the "allow-same-origin" flag\.$/,
 ];
 
