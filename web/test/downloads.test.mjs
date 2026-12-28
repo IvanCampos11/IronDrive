@@ -56,7 +56,8 @@ suite(browserNames, "downloads", [
     async ({ page, browserName }) => {
       const big = data(2 * MiB + 5, 11);
       await upload(page, [{ name: "big.bin", buffer: big }]);
-      // Chromium and Firefox stream it from the Service Worker; WebKit
+      // Chromium and Firefox stream it from the Service Worker (this failed
+      // in Chromium while the link had a `download` attribute); WebKit
       // doesn't send download links there, so it decrypts into a Blob.
       const download = await browserDownload(page, "big.bin");
       assert.equal(download.suggestedFilename(), "big.bin");
@@ -69,9 +70,12 @@ suite(browserNames, "downloads", [
         rmSync(dir, { recursive: true, force: true });
       }
       const url = await page.getByTestId("retry-download").getAttribute("href");
-      const got = await fetchInPage(page, url);
-      assert.equal(got.sha256, sha256(big));
       if (browserName !== "webkit") {
+        // The "Retry" link is the same Service Worker URL, without a
+        // `download` attribute: Chromium sends those past the Service Worker.
+        assert.equal(await page.getByTestId("retry-download").getAttribute("download"), null);
+        const got = await fetchInPage(page, url);
+        assert.equal(got.sha256, sha256(big));
         assert.match(new URL(url, "http://x").pathname, /\/dl\/[0-9a-f]{32}\/big\.bin$/);
         assert.equal(got.status, 200);
         assert.equal(got.headers["content-length"], String(big.length));

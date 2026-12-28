@@ -168,6 +168,18 @@ export async function decryptToBlob(entry: Entry, version: Version, mime: string
   }
 }
 
+/** A link to `url` (from `download`) that saves it as `name`. Chromium
+ * sends a link with a `download` attribute straight to the server, past the
+ * Service Worker, so Service Worker URLs go without one: their answer is an
+ * attachment, so the browser saves it and the page stays. A `blob:` URL
+ * needs the attribute for the name. */
+export function downloadLink(url: string, name: string): HTMLAnchorElement {
+  const a = document.createElement("a");
+  a.href = url;
+  if (url.startsWith("blob:")) a.download = name;
+  return a;
+}
+
 /** Start a download of `version` of `entry` as `name`. Returns the URL the
  * download came from (offered again as "Retry"). */
 export async function download(entry: Entry, version: Version, name: string): Promise<string> {
@@ -176,9 +188,7 @@ export async function download(entry: Entry, version: Version, name: string): Pr
     if (version.size > BLOB_LIMIT + (1 << 20)) throw new CodedError("too_large");
     url = URL.createObjectURL(await decryptToBlob(entry, version, "application/octet-stream"));
   }
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
+  const a = downloadLink(url, name);
   a.hidden = true;
   document.body.appendChild(a);
   a.click();

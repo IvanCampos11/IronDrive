@@ -3,7 +3,7 @@
 // text. Files open as downloads; audio and video play from the Service
 // Worker, which decrypts only the ranges the player asks for.
 import { button, h, input, link, replace, status } from "../lib/dom";
-import { download } from "../lib/downloads";
+import { download, downloadLink } from "../lib/downloads";
 import { entry, list, newFolder, path, rename, rootId, trash, type Item } from "../lib/files";
 import { go, returnLater } from "../lib/router";
 import { current as signedIn } from "../lib/api";
@@ -118,7 +118,11 @@ export async function filesPage(params: URLSearchParams): Promise<Node> {
     const e = entry(it.id);
     if (!e?.version || !it.name) return;
     const url = await download(e, e.version, it.name);
-    const again = h("a", { class: "link", attrs: { href: url, download: it.name, "data-testid": "retry-download" } }, "Retry");
+    const again = downloadLink(url, it.name);
+    again.className = "link";
+    again.dataset.testid = "retry-download";
+    again.dataset.name = it.name;
+    again.textContent = "Retry";
     msg.show("", "note");
     replace(msg, `Downloading “${it.name}”. If it doesn't start or stops, `, again, ".");
   }
