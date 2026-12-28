@@ -4,29 +4,9 @@
 import assert from "node:assert/strict";
 import { browserNames } from "./helpers.mjs";
 import { button } from "./flows.mjs";
-import { data, fetchDownload, goHash, newFolder, openFiles, openFolder, row, sha256, suite, upload, waitRow } from "./drive.mjs";
+import { data, fetchDownload, goHash, newFolder, openFolder, reloadFiles, row, secondPage, sha256, suite, upload, waitRow } from "./drive.mjs";
 
 const versionRows = (page) => page.getByTestId("version");
-
-/** Hold the next upload commit until `release()`, so another write can
- * land first (a conflict). */
-async function holdNextCommit(page) {
-  let release;
-  const held = new Promise((r) => (release = r));
-  let first = true;
-  const pattern = "**/api/v1/e2ee/uploads/*/commit";
-  await page.route(pattern, async (route) => {
-    if (first) {
-      first = false;
-      await held;
-    }
-    await route.continue();
-  });
-  return async () => {
-    release();
-    await page.unroute(pattern);
-  };
-}
 
 suite(
   browserNames,
@@ -84,11 +64,8 @@ suite(
 
         // After a reload (this browser is remembered), Old isn't opened on
         // the way, and names made under Docs' first key version still open.
-        await page.reload();
-        await page.getByText("Your files are end-to-end encrypted").waitFor({ timeout: 60_000 });
-        await openFiles(page);
-        await openFolder(page, "Photos");
-        await openFolder(page, "Docs");
+        await reloadFiles(page);
+        await waitRow(page, "notes.txt");
         assert.equal((await fetchDownload(page, "notes.txt")).sha256, sha256(text2));
 
         // Trash and restore.
@@ -116,23 +93,26 @@ suite(
     ],
     [
       "versions, and conflict versions kept, used or kept as a copy",
-      async ({ page }) => {
+      async ({ page, browser, server, user }) => {
         const a = data(5000, 1);
         const b = data(6000, 2);
         const c = data(7000, 3);
         const d = data(8000, 4);
         await upload(page, [{ name: "report.txt", buffer: a }]);
 
-        // Two writes based on the same version: the second is kept as a
-        // conflict version, never as an overwrite.
-        let release = await holdNextCommit(page);
-        await page.getByTestId("upload-input").setInputFiles([{ name: "report.txt", buffer: c }]);
-        await page.locator('[data-testid=upload][data-name="report.txt"][data-state="committing"]').waitFor({ timeout: 60_000 });
-        await page.getByTestId("upload-input").setInputFiles([{ name: "report.txt", buffer: b }]);
-        await page.locator('[data-testid=upload][data-name="report.txt"][data-state="done"]').nth(1).waitFor({ timeout: 60_000 });
-        await release();
-        await page.locator('[data-testid=upload][data-name="report.txt"][data-state="conflict"]').waitFor({ timeout: 60_000 });
-
+        // Another page of the same account still shows the first version.
+        // A write from here lands first, so its upload (based on what it
+        // saw) is kept as a conflict version, never as an overwrite.
+        const other = await secondPage(browser, server, user);
+        try {
+          await waitRow(other.page, "report.txt");
+          await upload(page, [{ name: "report.txt", buffer: b }]);
+          await upload(other.page, [{ name: "report.txt", buffer: c }], "conflict");
+          await other.assertClean();
+        } finally {
+          await other.close();
+        }
+        await goHash(page, "#/files?again=1");
         await row(page, "report.txt").getByRole("link", { name: "1 conflict" }).click();
         await versionRows(page).nth(2).waitFor();
         assert.deepEqual(await versionRows(page).evaluateAll((rows) => rows.map((r) => r.dataset.state).sort()), ["conflict", "current", "earlier version"]);
@@ -156,13 +136,16 @@ suite(
         assert.equal((await fetchDownload(page, "report.txt")).sha256, sha256(a));
 
         // Another conflict, and "Use this one".
-        release = await holdNextCommit(page);
-        await page.getByTestId("upload-input").setInputFiles([{ name: "report.txt", buffer: d }]);
-        await page.locator('[data-testid=upload][data-name="report.txt"][data-state="committing"]').waitFor({ timeout: 60_000 });
-        await page.getByTestId("upload-input").setInputFiles([{ name: "report.txt", buffer: b }]);
-        await page.locator('[data-testid=upload][data-name="report.txt"][data-state="done"]').nth(2).waitFor({ timeout: 60_000 });
-        await release();
-        await page.locator('[data-testid=upload][data-name="report.txt"][data-state="conflict"]').nth(1).waitFor({ timeout: 60_000 });
+        const third = await secondPage(browser, server, user);
+        try {
+          await waitRow(third.page, "report.txt");
+          await upload(page, [{ name: "report.txt", buffer: b }]);
+          await upload(third.page, [{ name: "report.txt", buffer: d }], "conflict");
+          await third.assertClean();
+        } finally {
+          await third.close();
+        }
+        await goHash(page, "#/files?again=2");
         await row(page, "report.txt").getByRole("link", { name: "1 conflict" }).click();
         await page.locator("[data-testid=version][data-state=conflict]").getByRole("button", { name: "Use this one" }).click();
         await page.locator("[data-testid=version][data-state=conflict]").waitFor({ state: "detached" });

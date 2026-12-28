@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { browserNames } from "./helpers.mjs";
-import { corruptNewestBlob, data, fetchDownload, goHash, openFiles, row, sha256, suite, upload, waitRow } from "./drive.mjs";
+import { corruptNewestBlob, data, fetchDownload, goHash, reloadFiles, row, sha256, suite, upload, waitRow } from "./drive.mjs";
 
 const MiB = 1 << 20;
 
@@ -38,9 +38,7 @@ async function interrupted(page, path) {
   const [stored] = await sessions(page);
   assert.ok(stored, "the session is kept");
   await page.unroute("**/api/v1/e2ee/uploads/*/chunks/2");
-  await page.reload();
-  await page.getByText("Your files are end-to-end encrypted").waitFor({ timeout: 60_000 });
-  await openFiles(page);
+  await reloadFiles(page);
   return stored;
 }
 

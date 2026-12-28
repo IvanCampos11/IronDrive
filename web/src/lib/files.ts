@@ -277,6 +277,16 @@ export function pathNames(folder: string): string[] {
   return names;
 }
 
+/** The live entry called `name` in `folder`, as last listed here. */
+export function childNamed(folder: string, name: string): { entry: Entry; item: Item } | undefined {
+  if (!opened) return undefined;
+  for (const [id, it] of opened.items) {
+    const e = opened.entries.get(id);
+    if (e && it.name === name && e.parent_id === folder && !e.deleted_at) return { entry: e, item: it };
+  }
+  return undefined;
+}
+
 /** Remember an entry the server sent back (after an upload). */
 export async function keep(e: Entry): Promise<Item> {
   const o = await library();

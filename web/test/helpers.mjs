@@ -153,6 +153,10 @@ export async function openPage(browser) {
       for (let i = problems.length - 1; i >= 0; i--) if (aboutPolicy.test(problems[i])) problems.splice(i, 1);
       return v;
     },
+    /** Drop console errors a test causes on purpose (a broken download). */
+    allowConsole(re) {
+      for (let i = problems.length - 1; i >= 0; i--) if (re.test(problems[i])) problems.splice(i, 1);
+    },
     async assertClean() {
       const all = [...(await violations()).map((v) => `violation: ${v}`), ...problems.splice(0)];
       assert.deepEqual(all, [], `unexpected CSP violations or errors:\n${all.join("\n")}`);

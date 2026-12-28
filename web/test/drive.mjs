@@ -5,7 +5,7 @@ import { chmodSync, readdirSync, readFileSync, statSync, writeFileSync } from "n
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { launch, makeUser, openPage, startServer } from "./helpers.mjs";
-import { button, setUp } from "./flows.mjs";
+import { button, setUp, signIn } from "./flows.mjs";
 
 export const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
@@ -80,6 +80,21 @@ export async function screen(page) {
 export async function openFiles(page) {
   await page.getByRole("link", { name: "Open your files" }).click();
   await page.getByRole("heading", { name: "Your files" }).waitFor({ timeout: 60_000 });
+}
+
+/** Reload the tab: a remembered browser opens again on its own and comes
+ * back to the page it was on. */
+export async function reloadFiles(page) {
+  await page.reload();
+  await page.getByRole("heading", { name: "Your files" }).waitFor({ timeout: 60_000 });
+}
+
+/** Sign the same account in on a second page (its own context, a session). */
+export async function secondPage(browser, server, user) {
+  const p = await openPage(browser);
+  await signIn(p.page, server, user);
+  await openFiles(p.page);
+  return p;
 }
 
 /** Go to a page of the app without a reload (a reload locks a session). */

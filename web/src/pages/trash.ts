@@ -3,13 +3,16 @@
 // leaves it on its own before the server's retention period.
 import { button, h, link, replace, status } from "../lib/dom";
 import { deleteForever, emptyTrash, restore, trashed, type Item } from "../lib/files";
-import { go } from "../lib/router";
+import { go, returnLater } from "../lib/router";
+import { current as signedIn } from "../lib/api";
 import { isUnlocked } from "../lib/session";
 import { dateText, filesMessage } from "./files";
 
 export async function trashPage(): Promise<Node> {
   if (!isUnlocked()) {
-    go("locked");
+    // After a reload: unlock (a remembered browser opens on its own), then come back.
+    returnLater();
+    go(signedIn() ? "locked" : "");
     return h("p", { class: "loading" }, "…");
   }
   const msg = status();

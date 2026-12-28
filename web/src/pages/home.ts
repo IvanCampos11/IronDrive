@@ -1,7 +1,7 @@
 // The unlocked account: what protects it, this browser, and Lock / Sign out.
 import { current, SLOT_PASSWORD, type AccountState } from "../lib/api";
 import { button, h, link, replace, status } from "../lib/dom";
-import { go } from "../lib/router";
+import { go, goBack } from "../lib/router";
 import { account, isUnlocked, lock, rememberedDevice, signOut, unlockWithPassword } from "../lib/session";
 import { resumeApproval } from "./approve";
 import { devicesSection } from "./devices";
@@ -115,7 +115,7 @@ export function lockedPage(): Node {
             submit.disabled = true;
             try {
               await unlockWithPassword(pass.value);
-              go("home");
+              goBack();
             } catch (err) {
               const er = err as { code?: string; message?: string };
               msg.show(er.code === "decrypt_failed" ? "Wrong password." : message(er.code, er.message));

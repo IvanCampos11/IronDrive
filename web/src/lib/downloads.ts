@@ -108,6 +108,11 @@ function tell(sw: ServiceWorker, msg: unknown): Promise<void> {
   });
 }
 
+/** WebKit (Safari, and every browser on iOS) doesn't send a `download`
+ * link through the Service Worker: the server would answer instead. Its
+ * downloads go through a Blob; its media still streams. */
+export const WEBKIT = /AppleWebKit\//.test(navigator.userAgent) && !/(Chrome|Chromium)\//.test(navigator.userAgent);
+
 /** Files up to this size open without a Service Worker. */
 export const BLOB_LIMIT = /Android|iPhone|iPad/.test(navigator.userAgent) ? 64 << 20 : 256 << 20;
 
@@ -166,8 +171,11 @@ export async function decryptToBlob(entry: Entry, version: Version, mime: string
 /** Start a download of `version` of `entry` as `name`. Returns the URL the
  * download came from (offered again as "Retry"). */
 export async function download(entry: Entry, version: Version, name: string): Promise<string> {
-  let url = await streamUrl(entry, version, name);
-  if (!url) url = URL.createObjectURL(await decryptToBlob(entry, version, "application/octet-stream"));
+  let url = WEBKIT ? null : await streamUrl(entry, version, name);
+  if (!url) {
+    if (version.size > BLOB_LIMIT + (1 << 20)) throw new CodedError("too_large");
+    url = URL.createObjectURL(await decryptToBlob(entry, version, "application/octet-stream"));
+  }
   const a = document.createElement("a");
   a.href = url;
   a.download = name;

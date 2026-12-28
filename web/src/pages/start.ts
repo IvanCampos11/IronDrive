@@ -2,16 +2,16 @@
 // open its device slot. A locked tab → the lock screen. Otherwise → sign in.
 import { current } from "../lib/api";
 import { h } from "../lib/dom";
-import { go } from "../lib/router";
+import { go, goBack } from "../lib/router";
 import { forgetLocally, hasRemembered, isUnlocked, rememberedDevice, unlockRemembered } from "../lib/session";
 
 export async function startPage(): Promise<Node> {
   if (isUnlocked()) {
-    go("home");
+    goBack();
   } else if (rememberedDevice() || (await hasRemembered())) {
     try {
       await unlockRemembered();
-      go("home");
+      goBack();
     } catch (err) {
       const code = (err as { code?: string }).code ?? "internal";
       if (code === "token_revoked" || code === "unauthorized" || code === "account_key_changed" || code === "no_slot") {

@@ -9,7 +9,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { browserNames } from "./helpers.mjs";
-import { corruptNewestBlob, data, fetchDownload, fetchInPage, row, sha256, suite, upload, waitRow } from "./drive.mjs";
+import { corruptNewestBlob, data, fetchDownload, fetchInPage, goHash, row, sha256, suite, upload, waitRow } from "./drive.mjs";
 
 const MiB = 1 << 20;
 const repo = resolve(fileURLToPath(new URL("../..", import.meta.url)));
@@ -35,35 +35,30 @@ function wav(seconds = 1, rate = 8000) {
   return b;
 }
 
+/** Click "Download" on `name` and wait for the browser's own download:
+ * the first one in a page (Chromium blocks later automatic ones). */
+async function browserDownload(page, name) {
+  const [download] = await Promise.all([page.waitForEvent("download"), row(page, name).getByRole("button", { name: "Download", exact: true }).click()]);
+  return download;
+}
+
+/** The player's Service Worker URL for a media file. */
+async function playerUrl(page, name) {
+  await row(page, name).getByRole("button", { name }).click();
+  const player = page.getByTestId("player");
+  await player.waitFor();
+  return { player, url: await player.evaluate((el) => el.src) };
+}
+
 suite(browserNames, "downloads", [
   [
-    "downloads stream through the Service Worker, with ranges",
-    async ({ page }) => {
+    "downloads stream through the Service Worker, media with ranges",
+    async ({ page, browserName }) => {
       const big = data(2 * MiB + 5, 11);
       await upload(page, [{ name: "big.bin", buffer: big }]);
-      const got = await fetchDownload(page, "big.bin");
-      assert.equal(got.status, 200);
-      assert.equal(got.sha256, sha256(big));
-      assert.equal(got.headers["content-length"], String(big.length));
-      assert.match(got.headers["content-disposition"], /^attachment; filename="big\.bin"; filename\*=UTF-8''big\.bin$/);
-      assert.equal(got.headers["accept-ranges"], "bytes");
-
-      // A range across the first chunk boundary, the end, and one past it.
-      const across = await fetchInPage(page, got.url, { range: "bytes=1048570-1048590" });
-      assert.equal(across.status, 206);
-      assert.equal(across.headers["content-range"], `bytes 1048570-1048590/${big.length}`);
-      assert.equal(across.sha256, sha256(big.subarray(1048570, 1048591)));
-      const tail = await fetchInPage(page, got.url, { range: "bytes=-7" });
-      assert.equal(tail.status, 206);
-      assert.equal(tail.sha256, sha256(big.subarray(big.length - 7)));
-      const open = await fetchInPage(page, got.url, { range: "bytes=2097150-" });
-      assert.equal(open.sha256, sha256(big.subarray(2097150)));
-      const past = await fetchInPage(page, got.url, { range: `bytes=${big.length}-` });
-      assert.equal(past.status, 416);
-      assert.equal(past.headers["content-range"], `bytes */${big.length}`);
-
-      // The browser's own download of the same file.
-      const [download] = await Promise.all([page.waitForEvent("download"), row(page, "big.bin").getByRole("button", { name: "Download", exact: true }).click()]);
+      // Chromium and Firefox stream it from the Service Worker; WebKit
+      // doesn't send download links there, so it decrypts into a Blob.
+      const download = await browserDownload(page, "big.bin");
       assert.equal(download.suggestedFilename(), "big.bin");
       const dir = mkdtempSync(join(tmpdir(), "irondrive-dl-"));
       try {
@@ -73,23 +68,67 @@ suite(browserNames, "downloads", [
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
+      const url = await page.getByTestId("retry-download").getAttribute("href");
+      const got = await fetchInPage(page, url);
+      assert.equal(got.sha256, sha256(big));
+      if (browserName !== "webkit") {
+        assert.match(new URL(url, "http://x").pathname, /\/dl\/[0-9a-f]{32}\/big\.bin$/);
+        assert.equal(got.status, 200);
+        assert.equal(got.headers["content-length"], String(big.length));
+        assert.match(got.headers["content-disposition"], /^attachment; filename="big\.bin"; filename\*=UTF-8''big\.bin$/);
+        assert.equal(got.headers["accept-ranges"], "bytes");
+        assert.equal(got.headers["x-content-type-options"], "nosniff");
+        assert.match(got.headers["content-security-policy"], /sandbox/);
+      } else {
+        assert.match(url, /^blob:/);
+      }
+
+      // Ranges, in every browser: a long tone, so it spans chunks.
+      const tone = wav(70);
+      await upload(page, [{ name: "long.wav", buffer: tone }]);
+      const { url: media } = await playerUrl(page, "long.wav");
+      assert.match(new URL(media).pathname, /\/dl\/[0-9a-f]{32}\/long\.wav$/);
+      const across = await fetchInPage(page, media, { range: "bytes=1048570-1048590" });
+      assert.equal(across.status, 206);
+      assert.equal(across.headers["content-range"], `bytes 1048570-1048590/${tone.length}`);
+      assert.equal(across.sha256, sha256(tone.subarray(1048570, 1048591)));
+      const tail = await fetchInPage(page, media, { range: "bytes=-7" });
+      assert.equal(tail.status, 206);
+      assert.equal(tail.sha256, sha256(tone.subarray(tone.length - 7)));
+      const open = await fetchInPage(page, media, { range: "bytes=1048000-" });
+      assert.equal(open.sha256, sha256(tone.subarray(1048000)));
+      const whole = await fetchInPage(page, media);
+      assert.equal(whole.status, 200);
+      assert.equal(whole.sha256, sha256(tone));
+      const past = await fetchInPage(page, media, { range: `bytes=${tone.length}-` });
+      assert.equal(past.status, 416);
+      assert.equal(past.headers["content-range"], `bytes */${tone.length}`);
+      await page.getByRole("button", { name: "Close" }).click();
     },
   ],
   [
     "a corrupted chunk fails the download and never completes it",
-    async ({ page, server }) => {
+    async ({ p, page, server, browserName }) => {
       const big = data(3 * MiB, 12);
       await upload(page, [{ name: "broken.bin", buffer: big }]);
       corruptNewestBlob(server, MiB + 5);
-      const got = await fetchDownload(page, "broken.bin");
-      assert.ok(got.error, `the stream fails: ${JSON.stringify(got)}`);
-      // The chunks before the broken one still open; asking for those works.
-      const start = await fetchInPage(page, got.url, { range: "bytes=0-999" });
-      assert.equal(start.status, 206);
-      assert.equal(start.sha256, sha256(big.subarray(0, 1000)));
-
-      const [download] = await Promise.all([page.waitForEvent("download"), row(page, "broken.bin").getByRole("button", { name: "Download", exact: true }).click()]);
-      assert.ok(await download.failure(), "the browser marks the download as failed");
+      if (browserName === "webkit") {
+        // Decrypting into a Blob stops at the broken chunk: no download.
+        await row(page, "broken.bin").getByRole("button", { name: "Download", exact: true }).click();
+        await page.getByText("Something went wrong (decrypt_failed).").waitFor();
+      } else {
+        const download = await browserDownload(page, "broken.bin");
+        assert.ok(await download.failure(), "the browser marks the download as failed");
+        const url = await page.getByTestId("retry-download").getAttribute("href");
+        const got = await fetchInPage(page, url);
+        assert.ok(got.error, `the stream fails: ${JSON.stringify(got)}`);
+        // The chunks before the broken one still open.
+        const start = await fetchInPage(page, url, { range: "bytes=0-999" });
+        assert.equal(start.status, 206);
+        assert.equal(start.sha256, sha256(big.subarray(0, 1000)));
+      }
+      // What browsers log about a stream that failed on purpose.
+      p.allowConsole(/ServiceWorker intercepted the request and encountered an unexpected error|respondWith received an error|decrypt_failed/);
     },
   ],
   [
@@ -97,10 +136,7 @@ suite(browserNames, "downloads", [
     async ({ page, browserName }) => {
       const tone = wav();
       await upload(page, [{ name: "tone.wav", buffer: tone }]);
-      await row(page, "tone.wav").getByRole("button", { name: "tone.wav" }).click();
-      const player = page.getByTestId("player");
-      await player.waitFor();
-      const src = await player.evaluate((el) => el.src);
+      const { player, url: src } = await playerUrl(page, "tone.wav");
       assert.match(new URL(src).pathname, /\/dl\/[0-9a-f]{32}\/tone\.wav$/);
       const part = await fetchInPage(page, src, { range: "bytes=0-99" });
       assert.equal(part.status, 206);
@@ -142,7 +178,7 @@ suite(browserNames, "downloads", [
         const input = join(dir, "in.bin");
         writeFileSync(input, fromNative);
         await run(client, [server.url, user.name, user.password, "put", "from-native.bin", input], { timeout: 120_000 });
-        await page.locator(".crumbs").getByRole("link", { name: "Your files" }).click();
+        await goHash(page, "#/files?again=1");
         await waitRow(page, "from-native.bin");
         const got = await fetchDownload(page, "from-native.bin");
         assert.equal(got.sha256, sha256(fromNative));

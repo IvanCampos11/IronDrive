@@ -1,11 +1,11 @@
 // A file's versions (e2ee.md §7.2, §7.3): download any of them, restore an
 // older one, and for a conflict version "Use this one", "Keep both" or set
 // it aside.
-import { api } from "../lib/api";
 import { button, h, link, replace, status } from "../lib/dom";
 import { download } from "../lib/downloads";
 import { item, library, list, type Entry, type Version } from "../lib/files";
-import { go } from "../lib/router";
+import { go, returnLater } from "../lib/router";
+import { api, current as signedIn } from "../lib/api";
 import { isUnlocked } from "../lib/session";
 import { history, keepBoth, makeCurrent, setAside } from "../lib/versions";
 import { dateText, filesMessage, sizeText } from "./files";
@@ -18,7 +18,9 @@ function conflictName(name: string, when: string): string {
 
 export async function versionsPage(params: URLSearchParams): Promise<Node> {
   if (!isUnlocked()) {
-    go("locked");
+    // After a reload: unlock (a remembered browser opens on its own), then come back.
+    returnLater();
+    go(signedIn() ? "locked" : "");
     return h("p", { class: "loading" }, "…");
   }
   const id = params.get("e") ?? "";

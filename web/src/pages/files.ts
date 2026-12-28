@@ -5,7 +5,8 @@
 import { button, h, input, link, replace, status } from "../lib/dom";
 import { download } from "../lib/downloads";
 import { entry, list, newFolder, path, rename, rootId, trash, type Item } from "../lib/files";
-import { go } from "../lib/router";
+import { go, returnLater } from "../lib/router";
+import { current as signedIn } from "../lib/api";
 import { isUnlocked } from "../lib/session";
 import { uploadFiles } from "../lib/uploads";
 import { movePicker } from "./move";
@@ -59,7 +60,9 @@ const loading = () => h("p", { class: "loading" }, "…");
 
 export async function filesPage(params: URLSearchParams): Promise<Node> {
   if (!isUnlocked()) {
-    go("locked");
+    // After a reload: unlock (a remembered browser opens on its own), then come back.
+    returnLater();
+    go(signedIn() ? "locked" : "");
     return loading();
   }
   const root = await rootId();

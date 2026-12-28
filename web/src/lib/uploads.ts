@@ -16,7 +16,7 @@ import { b64, hex, unb64 } from "./bytes";
 import { blobSize } from "./chunks";
 import { cryptoWorker, WorkerClient } from "./client";
 import { openVersion } from "./downloads";
-import { entry, freshen, keep, library, list, pathNames, type Entry, type Version } from "./files";
+import { childNamed, entry, freshen, keep, library, list, pathNames, type Entry, type Version } from "./files";
 import { startWorker, wasmModule } from "./loader";
 import { CodedError, codeOf } from "./rpc";
 import { dropUpload, saveUpload, storedUploads, type StoredUpload } from "./upload-store";
@@ -24,10 +24,19 @@ import { rollBack } from "./versions";
 
 export type UploadState = "waiting" | "hashing" | "sending" | "committing" | "checking" | "done" | "conflict" | "failed";
 
+/** The file an upload replaces, as the user saw it when picking: a write
+ * that lands after that makes this upload a conflict version. */
+interface Base {
+  id: string;
+  etag: string;
+  versionId: string | null;
+}
+
 export interface Upload {
   key: number;
   name: string;
   folder: string;
+  base?: Base;
   size: number;
   state: UploadState;
   paused: boolean;
@@ -111,6 +120,8 @@ export function pause(u: Upload, paused: boolean): void {
 export function uploadFiles(folder: string, files: File[]): void {
   for (const file of files) {
     const u = track(file.name.normalize("NFC"), folder, file.size);
+    const seen = childNamed(folder, u.name);
+    if (seen?.item.kind === "file") u.base = { id: seen.entry.id, etag: seen.entry.etag, versionId: seen.entry.version?.id ?? null };
     schedule(() => run(u, file));
   }
 }
@@ -169,7 +180,10 @@ async function prepare(u: Upload, file: File, sha: string): Promise<Ready> {
   const listing = await list(u.folder);
   const same = listing.items.find((i) => i.name === u.name);
   if (same?.kind === "folder") throw new CodedError("name_taken");
-  const existing = same ? entry(same.id) : undefined;
+  // A new version of the file the user saw; if none was there when they
+  // picked it, a new file (a name taken meanwhile gets " (2)" at commit).
+  const existing = same && u.base?.id === same.id ? entry(same.id) : undefined;
+  const base = existing ? u.base : undefined;
   await freshen(u.folder, existing?.id);
   const req = {
     entry_id: existing?.id,
@@ -210,8 +224,8 @@ async function prepare(u: Upload, file: File, sha: string): Promise<Ready> {
     enc_meta: p.enc_meta,
     blob_size: size,
     new_entry: p.file_key && p.name ? { parent_id: u.folder, ...p.name, key: p.file_key } : undefined,
-    if_match: existing?.etag,
-    previous_version_id: existing?.version?.id ?? null,
+    if_match: base?.etag,
+    previous_version_id: base?.versionId ?? null,
     created_at: Date.now(),
   };
   await saveUpload(session);
