@@ -76,6 +76,16 @@ pub async fn scan(
     store: &dyn BlobStore,
     detected_by: &str,
 ) -> Result<StoreScan, AppError> {
+    // A store that isn't there (an unmounted volume) would show every blob
+    // as missing: stop instead of recording that.
+    if let Err(e) = crate::services::blobs::usable(pool, store).await {
+        tracing::error!(error = %e, "Integrity scan: the blob store can't be used; skipped");
+        return Err(super::coded(
+            rocket::http::Status::ServiceUnavailable,
+            "blob_store_unavailable",
+            format!("The blob store wasn't scanned: {e}."),
+        ));
+    }
     let mut out = StoreScan::default();
     let rows = sqlx::query_as::<_, BlobRow>(
         "SELECT id, key, owner_type, owner_id, size, sha256 FROM blobs

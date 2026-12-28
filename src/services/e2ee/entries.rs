@@ -451,6 +451,35 @@ pub async fn delete_forever(
     Ok(n)
 }
 
+/// Purge `id` if it's still in the trash, and with `before`, was put there
+/// no later than that time. What to purge is listed before each
+/// transaction, so this checks again: an entry restored (or trashed again)
+/// meanwhile stays. The check is a write, so it takes the write lock and
+/// nothing can restore the entry between it and the purge.
+pub async fn purge_if_trashed(
+    conn: &mut SqliteConnection,
+    container: &Container,
+    id: &str,
+    before: Option<&str>,
+    reason: &str,
+) -> Result<u64, AppError> {
+    let still = sqlx::query(
+        "UPDATE e2ee_entries SET deleted_at = deleted_at
+         WHERE id = ?1 AND container_type = ?2 AND container_id = ?3 AND deleted_at IS NOT NULL
+           AND (?4 IS NULL OR deleted_at <= ?4)",
+    )
+    .bind(id)
+    .bind(CONTAINER)
+    .bind(&container.id)
+    .bind(before)
+    .execute(&mut *conn)
+    .await?;
+    if still.rows_affected() != 1 {
+        return Ok(0);
+    }
+    purge_in(conn, container, id, reason).await
+}
+
 /// Empty the trash. Returns how many entries went.
 pub async fn empty_trash(pool: &DbPool, container: &Container) -> Result<u64, AppError> {
     let ids: Vec<String> = sqlx::query_scalar(
@@ -464,11 +493,9 @@ pub async fn empty_trash(pool: &DbPool, container: &Container) -> Result<u64, Ap
     let mut total = 0;
     for id in ids {
         let mut tx = pool.begin().await?;
-        // Gone already if it was inside another trashed folder.
-        if tree::entry(&mut *tx, &id).await?.is_none() {
-            continue;
-        }
-        total += purge_in(&mut tx, container, &id, "trash_emptied").await?;
+        // Gone already if it was inside another trashed folder; kept if it
+        // was restored meanwhile.
+        total += purge_if_trashed(&mut tx, container, &id, None, "trash_emptied").await?;
         tx.commit().await?;
     }
     Ok(total)
@@ -490,12 +517,16 @@ pub async fn purge_expired(pool: &DbPool, retention_days: u64) -> Result<u64, Ap
         );
         return Ok(0);
     }
+    let cutoff: String = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)")
+        .bind(format!("-{retention_days} days"))
+        .fetch_one(pool)
+        .await?;
     let due: Vec<(String, String)> = sqlx::query_as(
         "SELECT e.id, e.container_id FROM e2ee_entries e
          WHERE e.container_type = 'e2ee_library' AND e.deleted_at IS NOT NULL
-           AND e.deleted_at <= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)",
+           AND e.deleted_at <= ?",
     )
-    .bind(format!("-{retention_days} days"))
+    .bind(&cutoff)
     .fetch_all(pool)
     .await?;
     let mut total = 0;
@@ -505,10 +536,18 @@ pub async fn purge_expired(pool: &DbPool, retention_days: u64) -> Result<u64, Ap
         };
         let container = Container::library(&lib);
         let mut tx = pool.begin().await?;
-        if tree::entry(&mut *tx, &id).await?.is_none() {
+        let n = purge_if_trashed(
+            &mut tx,
+            &container,
+            &id,
+            Some(cutoff.as_str()),
+            "trash_expired",
+        )
+        .await?;
+        if n == 0 {
             continue;
         }
-        total += purge_in(&mut tx, &container, &id, "trash_expired").await?;
+        total += n;
         changes::record_target(&mut tx, CONTAINER, &container.id, &id, changes::DELETED).await?;
         tx.commit().await?;
     }

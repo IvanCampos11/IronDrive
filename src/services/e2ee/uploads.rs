@@ -444,23 +444,33 @@ pub async fn chunk_files(
 
 /// End a session that wasn't committed: it stops counting toward quota,
 /// and its staged blob, if any, is released.
+///
+/// `row` may be older than the session: a commit can have assembled it
+/// since. The blob is taken from the session as the update leaves it, under
+/// the write lock, so it's never left unreleased (and counting toward
+/// quota) without a session pointing at it.
 pub async fn release_in(
     conn: &mut SqliteConnection,
     row: &UploadRow,
     reason: &str,
 ) -> Result<bool, AppError> {
-    let done = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "UPDATE e2ee_uploads SET state = '{RELEASED}', blob_id = NULL
-         WHERE id = ? AND state IN ('{UPLOADING}', '{ASSEMBLED}')"
+    let blob: Option<Option<String>> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "UPDATE e2ee_uploads SET state = '{RELEASED}'
+         WHERE id = ? AND state IN ('{UPLOADING}', '{ASSEMBLED}')
+         RETURNING blob_id"
     )))
     .bind(&row.id)
-    .execute(&mut *conn)
+    .fetch_optional(&mut *conn)
     .await?;
-    if done.rows_affected() != 1 {
+    let Some(blob) = blob else {
         return Ok(false);
-    }
-    if let Some(blob) = &row.blob_id {
-        gc::release_in(conn, blob, reason).await?;
+    };
+    sqlx::query("UPDATE e2ee_uploads SET blob_id = NULL WHERE id = ?")
+        .bind(&row.id)
+        .execute(&mut *conn)
+        .await?;
+    if let Some(blob) = blob {
+        gc::release_in(conn, &blob, reason).await?;
     }
     Ok(true)
 }

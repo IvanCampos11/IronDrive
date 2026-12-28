@@ -11,6 +11,7 @@ mod pairing;
 mod reauth;
 mod recovery;
 mod safety;
+mod store_safety;
 mod uploads;
 
 use rocket::http::{ContentType, Status};

@@ -159,6 +159,31 @@ pub async fn instance_id(pool: &DbPool) -> Result<String, sqlx::Error> {
     Ok(String::from_utf8_lossy(&value).into_owned())
 }
 
+/// Whether `store` can be used now, without writing anything: its marker
+/// names this server, or it has none and the database lists no blobs in
+/// it. Background work (upkeep, the integrity scan, exports) checks this
+/// first, so an unmounted volume is never read as "every blob is gone".
+pub async fn usable(pool: &DbPool, store: &dyn BlobStore) -> Result<(), String> {
+    let id = instance_id(pool).await.map_err(|e| e.to_string())?;
+    match store.marker().await {
+        Ok(Some(found)) if found == id => Ok(()),
+        Ok(Some(found)) => Err(Mismatch::OtherServer { found }.to_string()),
+        Ok(None) => {
+            let blobs: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM blobs WHERE store = ?")
+                .bind(store.name())
+                .fetch_one(pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            if blobs > 0 {
+                Err(Mismatch::MissingMarker { blobs }.to_string())
+            } else {
+                Ok(())
+            }
+        }
+        Err(e) => Err(format!("the blob store's marker can't be read: {e}")),
+    }
+}
+
 /// Check that `store` belongs to this server, writing the marker into a
 /// store that has none and holds nothing the database knows about.
 pub async fn check_identity(

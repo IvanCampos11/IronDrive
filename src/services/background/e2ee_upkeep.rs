@@ -28,24 +28,9 @@ pub async fn e2ee_upkeep_loop(pool: SqlitePool, config: AppConfig) {
 
 /// One round of upkeep.
 pub async fn run_once(pool: &SqlitePool, config: &AppConfig, store: &dyn BlobStore) {
-    match (blobs::instance_id(pool).await, store.marker().await) {
-        (Ok(id), Ok(Some(found))) if id == found => {}
-        (Ok(_), Ok(None)) => {
-            let known: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM blobs")
-                .fetch_one(pool)
-                .await
-                .unwrap_or(1);
-            if known > 0 {
-                tracing::error!("E2EE upkeep: the blob store has no marker; skipped");
-                return;
-            }
-        }
-        _ => {
-            tracing::error!(
-                "E2EE upkeep: the blob store isn't this server's or can't be read; skipped"
-            );
-            return;
-        }
+    if let Err(e) = blobs::usable(pool, store).await {
+        tracing::error!(error = %e, "E2EE upkeep: skipped, the blob store can't be used");
+        return;
     }
     match uploads::release_expired(pool, config).await {
         Ok(0) => {}

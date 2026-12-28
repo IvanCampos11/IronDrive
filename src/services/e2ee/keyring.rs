@@ -29,6 +29,10 @@ use crate::services::changes;
 /// Keyring objects kept per account.
 pub const KEEP: i64 = 10;
 
+/// Numbers taken by objects the database doesn't know that one refresh
+/// steps over before it gives up until the next sweep.
+const MAX_SKIPPED: u32 = 16;
+
 /// Change-feed target of an account's own keys.
 pub const ACCOUNT_TARGET: &str = "e2ee_account";
 
@@ -141,17 +145,40 @@ pub async fn refresh(
     if latest.as_ref().is_some_and(|(_, d)| *d == digest) {
         return Ok(false);
     }
-    let seq = latest.map_or(1, |(s, _)| s + 1);
+    let mut seq = latest.map_or(1, |(s, _)| s + 1);
     let blob_id = uuid::Uuid::new_v4().to_string();
-    let key = blobs::keyring_key(user_id, seq);
     let len = bytes.len() as u64;
-    let reader: Reader = Box::pin(std::io::Cursor::new(bytes));
-    match store.put(&key, reader, len, sha).await {
-        Ok(()) => {}
-        // Another refresh got this number first.
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
-        Err(e) => return Err(AppError::Internal(format!("Writing a keyring failed: {e}"))),
-    }
+    let mut skipped = 0;
+    let key = loop {
+        let key = blobs::keyring_key(user_id, seq);
+        let reader: Reader = Box::pin(std::io::Cursor::new(bytes.clone()));
+        match store.put(&key, reader, len, sha).await {
+            Ok(()) => break key,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let known: Option<i64> =
+                    sqlx::query_scalar("SELECT 1 FROM blobs WHERE store = ? AND key = ?")
+                        .bind(store.name())
+                        .bind(&key)
+                        .fetch_optional(pool)
+                        .await?;
+                // Another refresh got this number first.
+                if known.is_some() || skipped >= MAX_SKIPPED {
+                    return Ok(false);
+                }
+                // Left by a write that a crash cut short before its row
+                // was added. It's kept (the scan lists it); the next number
+                // is used, so the keyring doesn't stop being written.
+                tracing::warn!(
+                    user_id,
+                    seq,
+                    "Keyring: an unknown object has this number; using the next"
+                );
+                skipped += 1;
+                seq += 1;
+            }
+            Err(e) => return Err(AppError::Internal(format!("Writing a keyring failed: {e}"))),
+        }
+    };
     let mut tx = pool.begin().await?;
     let inserted = sqlx::query(
         "INSERT INTO blobs (id, store, key, kind, owner_type, owner_id, size, sha256)

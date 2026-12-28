@@ -1904,7 +1904,10 @@ without deleting them.
   devices (public keys and certificates), spaces, epochs, envelopes, group
   keys, entries (encrypted names, name MACs), versions (wraps, metadata,
   hashes, signatures), renditions, node keys and links;
-- the blob store: file blobs, renditions and keyring objects.
+- the blob store: file blobs, renditions and keyring objects, copied after
+  the database (blobs never change and are deleted only a grace period
+  after nothing uses them, so a later copy has everything the database
+  refers to; `irondrive backup --with-files` checks it).
 
 No backup contains passwords, recovery keys, device private keys, link
 secrets or plaintext. That's by design. After a restore, people open their

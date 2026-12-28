@@ -93,7 +93,9 @@ empty folder, laid out like the container volumes:
 ```
 
 With `--with-files` the files are copied before the database snapshot, so
-every copied library and space has its key in the snapshot. With
+every copied library and space has its key in the snapshot, and `blobs/`
+after it, so every end-to-end encrypted file the snapshot lists is copied
+(the export fails otherwise). With
 `--with-secret-key` the folder alone opens every Standard account's files:
 store it like the secret key itself. Useful for moving servers.
 
@@ -103,11 +105,18 @@ docker exec irondrive irondrive backup /var/lib/irondrive/db/export --with-files
 
 ### Files
 
-Back up `libraries/`, `spaces/` and `blobs/` with your usual tool, then take a database
+Back up `libraries/` and `spaces/` with your usual tool, then take a database
 backup after the copy finishes, so every copied library and space has its key
 in the database backup. Files uploaded after the database backup are still
 readable after a restore as long as their library or space existed when the
 backup was taken.
+
+Copy `blobs/` the other way round: *after* the database backup. Blobs never
+change, and one is deleted only 7 days after nothing uses it, so a copy made
+after the database backup has every blob that backup refers to. A copy made
+before it misses files uploaded in between. `irondrive backup <folder>
+--with-files` does it in this order and fails if a blob the database uses
+wasn't copied.
 
 ### Before upgrades
 

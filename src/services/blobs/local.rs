@@ -4,6 +4,11 @@
 //! place without replacing anything (`no_replace`), and the folder is
 //! synced. Temp files of writes that a crash interrupted stay in `tmp/` and
 //! are listed by the integrity scan, never removed automatically.
+//!
+//! Writes need the store's marker. Only [`BlobStore::write_marker`] makes
+//! the store's folder: if the volume goes away while the server runs, a
+//! write fails instead of starting a new store on whatever disk is left
+//! under the mount point.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -91,6 +96,12 @@ impl BlobStore for LocalStore {
 
     async fn put(&self, key: &str, mut src: Reader, len: u64, sha256: [u8; 32]) -> io::Result<()> {
         let path = self.path(key)?;
+        if !tokio::fs::try_exists(self.root.join(MARKER)).await? {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "the blob store has no marker (is the data volume mounted?)",
+            ));
+        }
         if tokio::fs::try_exists(&path).await? {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
@@ -267,10 +278,16 @@ mod tests {
         Sha256::digest(bytes).into()
     }
 
+    async fn store(dir: &tempfile::TempDir) -> LocalStore {
+        let store = LocalStore::new(dir.path().join("blobs"));
+        store.write_marker("test").await.unwrap();
+        store
+    }
+
     #[tokio::test]
     async fn writes_reads_and_never_replaces() {
         let dir = tempfile::tempdir().unwrap();
-        let store = LocalStore::new(dir.path().join("blobs"));
+        let store = store(&dir).await;
         let key = "content/ab/ab-1";
         store
             .put(key, reader(b"hello"), 5, sha(b"hello"))
@@ -298,7 +315,7 @@ mod tests {
     #[tokio::test]
     async fn refuses_wrong_lengths_and_hashes_and_leaves_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        let store = LocalStore::new(dir.path().join("blobs"));
+        let store = store(&dir).await;
         for (bytes, len, hash) in [
             (&b"hello"[..], 4, sha(b"hello")),
             (&b"hello"[..], 6, sha(b"hello")),
@@ -319,6 +336,29 @@ mod tests {
         for key in ["", "../x", "a/../b", "/abs", "a//b", "a/b.c"] {
             assert!(store.size(key).await.is_err(), "{key:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn writes_need_the_marker_and_never_make_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        // A store whose volume isn't there: nothing is written, and no
+        // folder appears where the volume should be.
+        let store = LocalStore::new(dir.path().join("blobs"));
+        let err = store
+            .put("content/ab/ab-1", reader(b"hello"), 5, sha(b"hello"))
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        assert!(!dir.path().join("blobs").exists());
+
+        // The same once the marker is gone from a store that had one.
+        let store = self::store(&dir).await;
+        std::fs::remove_file(dir.path().join("blobs").join(MARKER)).unwrap();
+        assert!(store
+            .put("content/ab/ab-1", reader(b"hello"), 5, sha(b"hello"))
+            .await
+            .is_err());
+        assert!(store.list().await.unwrap().is_empty());
     }
 
     #[tokio::test]
