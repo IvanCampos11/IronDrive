@@ -1438,6 +1438,14 @@ Upload and download Workers only ever get the keys for one file version.
   those.
 - **Folders.** Zip streams in the Service Worker. Store-only zip (no
   compression), entry by entry, without buffering whole files.
+  As built in slice 4: the page walks the folder (names come from the
+  crypto Worker), opens each file's current version in the vault (header
+  IDs and key commitment) and hands the Service Worker that download's
+  content keys, one per file, for that download only. The zip has UTF-8
+  names, data descriptors with the CRC after each file, ZIP64 fields where a
+  size or offset needs them, and a known length. Name parts that can't be
+  unpacked safely (`.`, `..`, slashes) are replaced. Up to 50,000 entries,
+  and only with a Service Worker (no Blob fallback).
 - The browser can stop a Service Worker at any time. Keys are never persisted
   there, so a stopped download fails and the page offers "Retry".
 - Without Service Workers (some private-browsing modes): files up to 256 MiB
@@ -1508,6 +1516,17 @@ an opaque origin), fed from a `blob:` URL. HTML and SVG are always downloads,
 and so are PDFs, which show their client-made page previews instead (§16.1).
 Names and metadata go into the page as text only, which Trusted Types
 enforce.
+
+**As built in slice 4:** the iframe has `sandbox=""` (no `allow-` token at
+all: no scripts, forms, popups or navigation, and an opaque origin) and a
+`blob:` URL whose type the app picks from the file name's extension out of
+an allowlist: PNG, JPEG, GIF, WebP, AVIF and BMP images (up to 50 MiB), and
+plain-text formats as `text/plain; charset=utf-8` (up to 2 MiB). The file's
+own MIME type is never used. The content is decrypted in a Worker into the
+Blob, and the frame's document inherits the app's CSP. HTML, SVG, XML and
+PDF only download. A PDF viewer needs script: Chromium doesn't load its
+viewer in a sandboxed frame, and Firefox's viewer runs the PDF's own
+scripts. So PDFs stay downloads until clients make page previews (§16.1).
 
 #### 12.2.8 The server serves the code
 

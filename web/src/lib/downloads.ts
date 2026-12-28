@@ -4,13 +4,15 @@
 // ID. The page then opens `dl/<id>/<name>`, which the Service Worker answers
 // with the decrypted stream; media elements use the same URL with ranges.
 // Without a Service Worker, files up to a limit are decrypted into a Blob.
+// A folder downloads as a zip the Service Worker writes as it decrypts.
 import { current } from "./api";
 import { hex, random, unb64 } from "./bytes";
 import { headerLength, rangeFetcher, type Layout } from "./chunks";
 import { cryptoWorker, WorkerClient } from "./client";
-import { type Entry, type Version } from "./files";
+import { entry as cachedEntry, list, type Entry, type Version } from "./files";
 import { registerServiceWorker, startWorker, wasmModule } from "./loader";
 import { CodedError } from "./rpc";
+import { safePath, type ZipEntry } from "../workers/zip";
 
 /** A version opened in the vault. */
 export interface OpenedVersion {
@@ -60,7 +62,13 @@ export async function openVersion(entry: Entry, version: Version): Promise<Opene
 // The Service Worker of this build: registered once, `null` where there is
 // none (some private windows).
 let worker: Promise<ServiceWorker | null> | null = null;
-const factories = new Map<string, () => Promise<{ contentKey: Uint8Array }>>();
+// How to make each running download's job again (a stopped Service Worker
+// asks), and how to wipe the keys in it once it's posted.
+interface Factory {
+  make(): Promise<object>;
+  wipe(job: object): void;
+}
+const factories = new Map<string, Factory>();
 
 async function setUpWorker(): Promise<ServiceWorker | null> {
   if (!("serviceWorker" in navigator)) return null;
@@ -78,11 +86,11 @@ async function setUpWorker(): Promise<ServiceWorker | null> {
     const msg = e.data as { op?: string; id?: string };
     const port = e.ports[0];
     if (msg?.op !== "resend" || !port || !msg.id) return;
-    const make = factories.get(msg.id);
-    (make ? make() : Promise.resolve(null)).then(
+    const f = factories.get(msg.id);
+    (f ? f.make() : Promise.resolve(null)).then(
       (job) => {
         port.postMessage({ job });
-        job?.contentKey.fill(0);
+        if (job && f) f.wipe(job);
       },
       () => port.postMessage({ job: null }),
     );
@@ -127,13 +135,14 @@ export async function streamUrl(entry: Entry, version: Version, name: string, in
     const o = await openVersion(entry, version);
     return { kind: "file", id, versionId: version.id, token: token(), contentKey: o.contentKey, headerHash: o.headerHash, layout: o.layout, name, inline };
   };
+  const wipe = (job: object) => (job as { contentKey: Uint8Array }).contentKey.fill(0);
   const job = await make();
   try {
     await tell(sw, { op: "add", job });
   } finally {
-    job.contentKey.fill(0);
+    wipe(job);
   }
-  factories.set(id, make);
+  factories.set(id, { make, wipe });
   return new URL(`dl/${id}/${encodeURIComponent(name)}`, location.href).pathname;
 }
 
@@ -189,6 +198,52 @@ export async function download(entry: Entry, version: Version, name: string): Pr
     url = URL.createObjectURL(await decryptToBlob(entry, version, "application/octet-stream"));
   }
   const a = downloadLink(url, name);
+  a.hidden = true;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  return url;
+}
+
+/** Folders and files below a zip's top folder: names as paths, each file
+ * opened in the vault (header and key commitment checked). */
+async function zipEntries(folder: string, prefix: string[], out: ZipEntry[]): Promise<ZipEntry[]> {
+  if (out.length > 50_000 || prefix.length > 64) throw new CodedError("too_many");
+  out.push({ path: safePath(prefix), dir: true, mtime: Date.now() });
+  const listing = await list(folder);
+  for (const it of listing.items) {
+    if (it.error || it.name === undefined) throw new CodedError(it.error ?? "malformed");
+    const path = [...prefix, it.name];
+    if (it.kind === "folder") {
+      await zipEntries(it.id, path, out);
+      continue;
+    }
+    const e = cachedEntry(it.id);
+    if (!e?.version) continue;
+    const o = await openVersion(e, e.version);
+    out.push({ path: safePath(path), dir: false, mtime: o.metadata.mtime, versionId: e.version.id, contentKey: o.contentKey, headerHash: o.headerHash, layout: o.layout });
+  }
+  return out;
+}
+
+/** Download the folder `folderId` as `<name>.zip`. Needs a Service Worker. */
+export async function downloadZip(folderId: string, name: string): Promise<string> {
+  const sw = await serviceWorker();
+  if (!sw) throw new CodedError("no_service_worker");
+  const id = hex(random(16));
+  const make = async () => ({ kind: "zip", id, name: `${name}.zip`, token: token(), entries: await zipEntries(folderId, [name], []) });
+  const wipe = (job: object) => (job as { entries: ZipEntry[] }).entries.forEach((e) => e.contentKey?.fill(0));
+  const job = await make();
+  try {
+    await tell(sw, { op: "add", job });
+  } finally {
+    wipe(job);
+  }
+  factories.set(id, { make, wipe });
+  const url = new URL(`dl/${id}/${encodeURIComponent(name)}.zip`, location.href).pathname;
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${name}.zip`;
   a.hidden = true;
   document.body.appendChild(a);
   a.click();

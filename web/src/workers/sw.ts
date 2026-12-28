@@ -1,15 +1,16 @@
-// The Service Worker (e2ee.md §12.2.5): streams decrypted downloads and
-// media ranges. The page opens a version in the crypto Worker and hands
+// The Service Worker (e2ee.md §12.2.5): streams decrypted downloads, media
+// ranges and zips of folders. The page opens a version in the crypto Worker and hands
 // over its content key for one download ID; this worker answers
 // `<scope>dl/<id>/<name>` itself: it fetches the ciphertext with `Range`,
 // checks and decrypts it chunk by chunk, and streams the plaintext. Keys
 // are only ever in memory here, so a stopped worker forgets them; it then
 // asks the page that made the download to hand it over again.
 import { plaintext, rangeFetcher, type Layout } from "../lib/chunks";
+import { zipStream, type ZipJob } from "./zip";
 
 const sw = self as unknown as ServiceWorkerGlobalScope;
 
-/** One download: a file (one version). */
+/** One download: a file (one version) or a zip of a folder. */
 export interface FileJob {
   kind: "file";
   id: string;
@@ -23,11 +24,12 @@ export interface FileJob {
   inline?: string;
 }
 
-type Job = FileJob;
+type Job = FileJob | ZipJob;
 
 interface Ready {
   job: Job;
-  key: CryptoKey | null;
+  /** The file's key, or each zip entry's (`null` for folders). */
+  keys: (CryptoKey | null)[];
   expires: number;
 }
 
@@ -35,10 +37,16 @@ const jobs = new Map<string, Ready>();
 // Downloads that haven't started expire; media stays while it's used.
 const TTL_MS = 10 * 60 * 1000;
 
+async function importKey(raw: Uint8Array | undefined): Promise<CryptoKey | null> {
+  if (!raw) return null;
+  const key = await crypto.subtle.importKey("raw", raw as BufferSource, "AES-GCM", false, ["decrypt"]);
+  raw.fill(0);
+  return key;
+}
+
 async function keep(job: Job): Promise<void> {
-  const key = await crypto.subtle.importKey("raw", job.contentKey as BufferSource, "AES-GCM", false, ["decrypt"]);
-  job.contentKey.fill(0);
-  jobs.set(job.id, { job, key, expires: Date.now() + TTL_MS });
+  const keys = job.kind === "zip" ? await Promise.all(job.entries.map((e) => importKey(e.contentKey))) : [await importKey(job.contentKey)];
+  jobs.set(job.id, { job, keys, expires: Date.now() + TTL_MS });
 }
 
 sw.addEventListener("install", (e) => e.waitUntil(sw.skipWaiting()));
@@ -129,7 +137,7 @@ function serveFile(req: Request, ready: Ready, job: FileJob): Response {
   const range = parseRange(req.headers.get("range"), size);
   if (range === "bad") return text(416, "", { "content-range": `bytes */${size}` });
   const [from, to] = range ?? [0, size];
-  const key = ready.key as CryptoKey;
+  const key = ready.keys[0] as CryptoKey;
   const fetchRange = rangeFetcher(`/api/v1/e2ee/versions/${encodeURIComponent(job.versionId)}/blob`, job.token);
   const pieces = plaintext(job.layout, key, job.headerHash, fetchRange, from, to);
   const body = new ReadableStream<Uint8Array>({
@@ -167,7 +175,20 @@ async function respond(e: FetchEvent, id: string): Promise<Response> {
   ready ??= await ask(e.clientId || e.resultingClientId, id);
   if (!ready) return text(404, "This download has expired. Go back to IronDrive and start it again.");
   ready.expires = Date.now() + TTL_MS;
-  return serveFile(e.request, ready, ready.job);
+  const job = ready.job;
+  if (job.kind === "zip") {
+    const { stream, length } = zipStream(job, ready.keys);
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        ...SAFE_HEADERS,
+        "content-type": "application/zip",
+        "content-disposition": disposition("attachment", job.name),
+        "content-length": String(length),
+      },
+    });
+  }
+  return serveFile(e.request, ready, job);
 }
 
 sw.addEventListener("fetch", (e: FetchEvent) => {
