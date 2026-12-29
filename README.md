@@ -47,7 +47,7 @@ IronDrive is a web app that gives you personal libraries, shared spaces, groups,
 - Share links for people without an account ([#46](https://github.com/IvanCampos11/IronDrive/issues/46)).
 - Raising a tier or space protection re-wraps keys but doesn't re-encrypt files with a new data key ([#47](https://github.com/IvanCampos11/IronDrive/issues/47)).
 - Group-owned spaces don't count toward any quota ([#48](https://github.com/IvanCampos11/IronDrive/issues/48)).
-- No browser-side (end-to-end) encryption; encryption happens on the server ([#44](https://github.com/IvanCampos11/IronDrive/issues/44)).
+- End-to-end encryption is unfinished and off by default, so encryption normally happens on the server. Setting `IRONDRIVE_E2EE_DEV=1` turns on what exists so far, for testing only ([#44](https://github.com/IvanCampos11/IronDrive/issues/44)).
 
 The roadmap lives in [GitHub issues](https://github.com/IvanCampos11/IronDrive/issues), labelled by the version bump each change needs.
 
