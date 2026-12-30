@@ -72,9 +72,9 @@ async fn save(client: &Client, s3: &FakeS3, bucket: &str) {
     settings::save_bucket(pool(client), &saved).await.unwrap();
 }
 
-fn bucket_form(csrf: &str, password: &str, bucket: &str, secret: &str) -> String {
+fn bucket_form(csrf: &str, typed: &str, bucket: &str, secret: &str) -> String {
     format!(
-        "csrf_token={csrf}&password={password}&endpoint=https%3A%2F%2F127.0.0.1%3A1&region=\
+        "csrf_token={csrf}&password={typed}&endpoint=https%3A%2F%2F127.0.0.1%3A1&region=\
          &bucket={bucket}&prefix=&access_key_id={KEY_ID}&secret_access_key={secret}"
     )
 }
@@ -86,8 +86,8 @@ async fn saving_needs_the_password_and_never_shows_the_secret() {
     let csrf = signed_in_with_library(&client).await;
     let url = "/admin/backups/bucket";
 
-    for password in ["", "wrong-password"] {
-        let body = bucket_form(&csrf, password, "backups", SECRET);
+    for typed in ["", "wrong-password"] {
+        let body = bucket_form(&csrf, typed, "backups", SECRET);
         assert_eq!(form(&client, url, body).await, Status::SeeOther);
     }
     assert!(settings::saved_bucket(pool(&client))
@@ -277,24 +277,24 @@ async fn backup_settings_need_an_admin_and_a_csrf_token() {
     let client = page_test_client(&tmp).await;
     let csrf = signed_in_with_library(&client).await;
     let pw = alice_password();
-    let posts = |csrf: &str, password: &str| {
+    let posts = |csrf: &str, typed: &str| {
         [
             (
                 "/admin/backups/bucket",
-                bucket_form(csrf, password, "backups", SECRET),
+                bucket_form(csrf, typed, "backups", SECRET),
             ),
             (
                 "/admin/backups/bucket/remove",
-                format!("csrf_token={csrf}&password={password}"),
+                format!("csrf_token={csrf}&password={typed}"),
             ),
             ("/admin/backups/test", format!("csrf_token={csrf}")),
             (
                 "/admin/backups/schedule",
-                format!("csrf_token={csrf}&password={password}&interval_hours=1&keep=1"),
+                format!("csrf_token={csrf}&password={typed}&interval_hours=1&keep=1"),
             ),
             (
                 "/admin/backups/schedule/remove",
-                format!("csrf_token={csrf}&password={password}"),
+                format!("csrf_token={csrf}&password={typed}"),
             ),
         ]
     };
