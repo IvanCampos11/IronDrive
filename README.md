@@ -123,12 +123,17 @@ Most important variables:
 - `IRONDRIVE_DEFAULT_QUOTA`
 - `IRONDRIVE_CHUNK_SIZE`
 - `IRONDRIVE_INTEGRITY_SCAN_ENABLED`
+- `IRONDRIVE_REGISTRATION_ENABLED`
 - `IRONDRIVE_BACKUP_DIR`, `IRONDRIVE_BACKUP_KEEP`, `IRONDRIVE_BACKUP_PASSPHRASE`
 - `IRONDRIVE_BACKUP_INTERVAL_HOURS` (default 24, 0 = off)
 - Off-site copies: `IRONDRIVE_BACKUP_S3_BUCKET`, `IRONDRIVE_BACKUP_S3_ENDPOINT`,
   `IRONDRIVE_BACKUP_S3_REGION`, `IRONDRIVE_BACKUP_S3_PREFIX`,
   `IRONDRIVE_BACKUP_S3_ACCESS_KEY_ID`, `IRONDRIVE_BACKUP_S3_SECRET_ACCESS_KEY`,
   `IRONDRIVE_BACKUP_S3_ALLOW_HTTP`
+
+Sign-ups, the storage limit for new accounts and the largest upload can also be
+changed under **Admin → Settings**, without a restart. Once one is saved there,
+its environment variable is no longer used.
 
 ## Security Note
 

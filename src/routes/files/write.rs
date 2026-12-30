@@ -89,7 +89,7 @@ pub async fn upload(
 ) -> Result<Json<UploadResponse>, AppError> {
     let parent = locate_folder(pool, unlock_state, &user.0.id, id, SpaceNeed::Write).await?;
     let path = parent.child_path(&valid_name(&name)?);
-    let bytes = read_body(config, data).await?;
+    let bytes = read_body(pool, config, data).await?;
     write_file(
         pool,
         config,
@@ -125,7 +125,7 @@ pub async fn replace_content(
     if at.is_dir {
         return Err(AppError::BadRequest("Not a file.".into()));
     }
-    let bytes = read_body(config, data).await?;
+    let bytes = read_body(pool, config, data).await?;
     let path = at.path.clone();
     write_file(
         pool,
@@ -143,7 +143,8 @@ pub async fn replace_content(
 }
 
 /// The request body, up to the direct upload limit.
-async fn read_body(config: &AppConfig, data: Data<'_>) -> Result<Vec<u8>, AppError> {
+async fn read_body(pool: &DbPool, config: &AppConfig, data: Data<'_>) -> Result<Vec<u8>, AppError> {
+    let config = crate::services::settings::effective(pool, config).await?;
     let allowed = config.direct_upload_limit().bytes();
     let stream = data
         .open(allowed)

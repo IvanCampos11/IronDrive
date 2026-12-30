@@ -476,7 +476,9 @@ pub async fn admin_page(
 ) -> Result<Template, Status> {
     require_admin(&user.0)?;
     let pool = pool.inner();
-    let config = config.inner();
+    let config = &crate::services::settings::effective(pool, config.inner())
+        .await
+        .map_err(|_| Status::InternalServerError)?;
 
     let libraries: Vec<(String, String)> =
         sqlx::query_as("SELECT id, user_id FROM personal_libraries")
@@ -580,6 +582,7 @@ pub async fn admin_page(
             user: &user.0.username,
             csrf_token: ensure_csrf_token(cookies),
             current_path: "admin",
+            tab: "users",
             users: rows,
             user_count: users.len(),
             active_count: users.iter().filter(|u| u.is_active).count(),

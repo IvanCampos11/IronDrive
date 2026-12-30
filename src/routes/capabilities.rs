@@ -166,8 +166,13 @@ pub fn capabilities(config: &AppConfig, e2ee: bool) -> Capabilities {
 
 /// GET /api/v1/capabilities — server version, API version and features.
 #[get("/api/v1/capabilities")]
-pub fn get_capabilities(config: &State<AppConfig>, e2ee: E2eeFlag) -> Json<Capabilities> {
-    Json(capabilities(config.inner(), e2ee.0))
+pub async fn get_capabilities(
+    pool: &State<crate::db::DbPool>,
+    config: &State<AppConfig>,
+    e2ee: E2eeFlag,
+) -> Result<Json<Capabilities>, crate::errors::AppError> {
+    let config = crate::services::settings::effective(pool.inner(), config.inner()).await?;
+    Ok(Json(capabilities(&config, e2ee.0)))
 }
 
 pub fn routes() -> Vec<Route> {

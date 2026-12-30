@@ -1,0 +1,67 @@
+{% extends "base" %}
+{% block title %}Server settings – IronDrive{% endblock %}
+
+{% block content %}
+<div class="flex items-center h-16 px-6"><h1 class="page-title">Admin</h1></div>
+{% include "admin/tabs" %}
+
+<div class="px-4 sm:px-6 pb-8 max-w-3xl space-y-6">
+  <section class="section p-5" id="signups">
+    <h2 class="section-title">Sign-ups</h2>
+    <p class="mt-1">{% if registration_enabled %}Anyone who can reach this server can create an account.{% else %}Closed. Nobody can create an account.{% endif %}</p>
+    <p class="field-hint">{% if registration_set %}Set here. <code class="font-mono">IRONDRIVE_REGISTRATION_ENABLED</code> is no longer used.{% else %}From <code class="font-mono">IRONDRIVE_REGISTRATION_ENABLED</code> until you change it here.{% endif %}</p>
+    <form method="post" action="/admin/settings/signups" class="mt-4 flex flex-wrap items-end gap-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {% if registration_enabled %}
+      <input type="hidden" name="enabled" value="false">
+      <button type="submit" class="btn-tonal">Close sign-ups</button>
+      {% else %}
+      <input type="hidden" name="enabled" value="true">
+      <div class="w-full sm:w-72">
+        <label for="signups-password" class="field-label">Your password</label>
+        <input type="password" id="signups-password" name="password" class="field" required autocomplete="current-password">
+      </div>
+      <button type="submit" class="btn-tonal">Open sign-ups</button>
+      {% endif %}
+    </form>
+  </section>
+
+  <section class="section p-5" id="limits">
+    <h2 class="section-title">Limits</h2>
+    <form method="post" action="/admin/settings/default-quota" class="mt-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="default-quota" class="field-label">Storage limit for new accounts</label>
+      <div class="flex gap-3">
+        <input type="text" id="default-quota" name="size" class="field max-w-xs" required value="{{ default_quota }}" autocomplete="off" spellcheck="false">
+        <button type="submit" class="btn-tonal">Save</button>
+      </div>
+      <p class="field-hint">{% if default_quota_set %}Set here.{% else %}From <code class="font-mono">IRONDRIVE_DEFAULT_QUOTA</code>.{% endif %} Existing accounts keep their limit; change those under Users.</p>
+    </form>
+    <form method="post" action="/admin/settings/max-upload" class="mt-5">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="max-upload" class="field-label">Largest file that can be uploaded</label>
+      <div class="flex gap-3">
+        <input type="text" id="max-upload" name="size" class="field max-w-xs" required value="{{ max_upload }}" autocomplete="off" spellcheck="false">
+        <button type="submit" class="btn-tonal">Save</button>
+      </div>
+      <p class="field-hint">{% if max_upload_set %}Set here.{% else %}From <code class="font-mono">IRONDRIVE_MAX_UPLOAD</code>.{% endif %} Single-request uploads stop at {{ direct_limit }}; larger files are sent in chunks. Uploads already under way are not cancelled.</p>
+    </form>
+  </section>
+
+  <section class="section" id="environment">
+    <div class="h-14 px-5 flex items-center"><h2 class="section-title">Set by the environment</h2></div>
+    <ul class="border-t border-outline">
+      {% for s in fixed %}
+      <li class="flex flex-wrap items-baseline justify-between gap-x-4 px-5 py-3 border-b border-outline/70 last:border-b-0">
+        <div>
+          <p>{{ s.name }}</p>
+          <p class="text-xs text-subtle font-mono">{{ s.var }}</p>
+        </div>
+        <p class="text-muted break-all">{{ s.value }}</p>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="border-t border-outline px-5 py-3 text-[13px] text-muted">Change these in the server's environment and restart. Keys and passwords are never shown here.</p>
+  </section>
+</div>
+{% endblock %}

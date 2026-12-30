@@ -1825,6 +1825,7 @@ dependencies = [
  "rand 0.10.4",
  "rocket",
  "rocket_dyn_templates",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",

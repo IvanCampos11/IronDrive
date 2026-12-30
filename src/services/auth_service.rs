@@ -34,7 +34,8 @@ pub async fn register(
     password: &str,
 ) -> Result<RegisterResult, AppError> {
     // The first account can always be created (it becomes the admin);
-    // after that, self-service sign-up follows IRONDRIVE_REGISTRATION_ENABLED.
+    // after that, self-service sign-up follows the server setting.
+    let config = &crate::services::settings::effective(pool, config).await?;
     if !config.registration_enabled && !is_first_user(pool).await? {
         return Err(AppError::RegistrationClosed);
     }

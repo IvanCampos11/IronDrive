@@ -206,6 +206,7 @@ pub async fn start(
     if req.size < MIN_BLOB {
         return Err(malformed("size"));
     }
+    let config = &crate::services::settings::effective(pool, config).await?;
     if req.size > max_size(config) {
         return Err(AppError::PayloadTooLarge(
             "This file is larger than the server's upload limit.".into(),

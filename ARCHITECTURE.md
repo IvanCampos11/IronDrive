@@ -46,6 +46,11 @@ IronDrive is a Rust self-hosted file storage app with encrypted-at-rest file dat
   - Integrity scanning.
   - Expired session cleanup.
   - Expired chunked upload cleanup.
+- Administration
+  - Users, quotas, backups and integrity alerts.
+  - Sign-ups, default quota and upload limit changed at runtime
+    (`services::settings`, stored in `server_config`, over the environment).
+  - Overview of storage, sessions, devices, failed sign-ins and background jobs.
 - Frontend
   - Rocket + Tera pages for auth, setup, files, groups, spaces, settings.
   - HTMX interactions and progressive enhancement with vanilla JS.

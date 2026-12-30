@@ -317,6 +317,7 @@ pub async fn init_upload(
                 .into(),
         ));
     }
+    let config = &crate::services::settings::effective(pool, config).await?;
     if params.total_bytes > config.max_upload_bytes {
         return Err(AppError::Validation(format!(
             "File exceeds maximum allowed upload size of {}.",

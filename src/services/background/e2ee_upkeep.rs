@@ -14,6 +14,7 @@ use sqlx::SqlitePool;
 use crate::config::AppConfig;
 use crate::services::blobs::{self, gc, BlobStore, Blobs};
 use crate::services::e2ee::{entries, keyring, uploads, versions};
+use crate::services::job_status;
 
 const INTERVAL: Duration = Duration::from_secs(900);
 
@@ -22,31 +23,43 @@ pub async fn e2ee_upkeep_loop(pool: SqlitePool, config: AppConfig) {
     tracing::info!("E2EE upkeep: worker started (interval: 15m)");
     loop {
         tokio::time::sleep(INTERVAL).await;
-        run_once(&pool, &config, blobs.store()).await;
+        let ok = run_once(&pool, &config, blobs.store()).await;
+        let detail = if ok {
+            "Completed"
+        } else {
+            "See the server log"
+        };
+        job_status::record(&pool, job_status::E2EE_UPKEEP, ok, detail).await;
     }
 }
 
-/// One round of upkeep.
-pub async fn run_once(pool: &SqlitePool, config: &AppConfig, store: &dyn BlobStore) {
+/// Log a failed step. Returns `false`, the step's outcome.
+fn failed(step: &str, error: &dyn std::fmt::Display) -> bool {
+    tracing::error!(error = %error, "E2EE upkeep: {step}");
+    false
+}
+
+/// One round of upkeep. `false` if any step failed.
+pub async fn run_once(pool: &SqlitePool, config: &AppConfig, store: &dyn BlobStore) -> bool {
     if let Err(e) = blobs::usable(pool, store).await {
-        tracing::error!(error = %e, "E2EE upkeep: skipped, the blob store can't be used");
-        return;
+        return failed("skipped, the blob store can't be used", &e);
     }
+    let mut ok = true;
     match uploads::release_expired(pool, config).await {
         Ok(0) => {}
         Ok(n) => tracing::info!(released = n, "E2EE upkeep: released expired uploads"),
-        Err(e) => tracing::error!(error = %e, "E2EE upkeep: releasing uploads failed"),
+        Err(e) => ok = failed("releasing uploads failed", &e),
     }
     if config.trash_retention_days > 0 {
         match entries::purge_expired(pool, config.trash_retention_days).await {
             Ok(0) => {}
             Ok(n) => tracing::info!(removed = n, "E2EE upkeep: purged the trash"),
-            Err(e) => tracing::error!(error = %e, "E2EE upkeep: purging the trash failed"),
+            Err(e) => ok = failed("purging the trash failed", &e),
         }
         match versions::purge_dismissed(pool, config.trash_retention_days).await {
             Ok(0) => {}
             Ok(n) => tracing::info!(removed = n, "E2EE upkeep: purged set-aside versions"),
-            Err(e) => tracing::error!(error = %e, "E2EE upkeep: purging versions failed"),
+            Err(e) => ok = failed("purging versions failed", &e),
         }
     }
     match gc::collect(pool, store, gc::GRACE_DAYS).await {
@@ -58,9 +71,10 @@ pub async fn run_once(pool: &SqlitePool, config: &AppConfig, store: &dyn BlobSto
             )
         }
         Ok(_) => {}
-        Err(e) => tracing::error!(error = %e, "E2EE upkeep: blob collection stopped"),
+        Err(e) => ok = failed("blob collection stopped", &e),
     }
     if let Err(e) = keyring::sweep(pool, store).await {
-        tracing::error!(error = %e, "E2EE upkeep: keyring sweep failed");
+        ok = failed("keyring sweep failed", &e);
     }
+    ok
 }

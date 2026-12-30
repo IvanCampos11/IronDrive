@@ -4,7 +4,7 @@ use sqlx::SqlitePool;
 
 use crate::config::AppConfig;
 use crate::services::unlock_state::UnlockState;
-use crate::services::{deleted_spaces, trash_service};
+use crate::services::{deleted_spaces, job_status, trash_service};
 
 /// How often to look for trash items past the retention period.
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(3600);
@@ -22,18 +22,31 @@ pub async fn trash_cleanup_loop(pool: SqlitePool, config: AppConfig, unlock: Unl
     );
 
     loop {
+        let mut ok = true;
         match trash_service::purge_expired(&pool, &config, config.trash_retention_days).await {
             Ok(0) => {}
             Ok(count) => tracing::info!(removed = count, "Trash cleanup: removed expired items"),
-            Err(e) => tracing::error!(error = %e, "Trash cleanup: failed"),
+            Err(e) => {
+                ok = false;
+                tracing::error!(error = %e, "Trash cleanup: failed");
+            }
         }
         match deleted_spaces::purge_expired(&pool, &config, &unlock, config.trash_retention_days)
             .await
         {
             Ok(0) => {}
             Ok(count) => tracing::info!(removed = count, "Trash cleanup: removed deleted spaces"),
-            Err(e) => tracing::error!(error = %e, "Trash cleanup: deleted spaces failed"),
+            Err(e) => {
+                ok = false;
+                tracing::error!(error = %e, "Trash cleanup: deleted spaces failed");
+            }
         }
+        let detail = if ok {
+            "Completed"
+        } else {
+            "See the server log"
+        };
+        job_status::record(&pool, job_status::TRASH_CLEANUP, ok, detail).await;
         tokio::time::sleep(CLEANUP_INTERVAL).await;
     }
 }
