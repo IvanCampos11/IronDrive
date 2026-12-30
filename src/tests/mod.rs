@@ -1,5 +1,6 @@
 mod admin_settings;
 mod api_docs;
+mod backup_settings;
 mod backups;
 mod capabilities;
 mod change_feed;
@@ -12,6 +13,7 @@ mod devices;
 mod e2ee;
 mod encryption;
 mod entry_ids;
+mod fake_s3;
 mod fingerprints;
 mod group_spaces;
 mod groups;

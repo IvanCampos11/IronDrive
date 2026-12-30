@@ -43,6 +43,15 @@ pub async fn write(pool: &DbPool, key: &str, value: &[u8]) -> Result<(), AppErro
     Ok(())
 }
 
+/// Forget a stored value, so the environment's applies again.
+pub async fn remove(pool: &DbPool, key: &str) -> Result<(), AppError> {
+    sqlx::query("DELETE FROM server_config WHERE key = ?")
+        .bind(key)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 /// A stored setting parsed as `T`. A value that doesn't parse is an error:
 /// falling back to the environment could, say, reopen sign-ups.
 async fn stored<T: std::str::FromStr>(pool: &DbPool, key: &str) -> Result<Option<T>, AppError> {

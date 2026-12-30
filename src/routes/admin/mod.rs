@@ -1,5 +1,6 @@
 //! Admin pages beyond the users-and-backups page in `routes::ui`.
 
+mod backups;
 mod overview;
 mod settings;
 
@@ -18,6 +19,7 @@ fn require_admin(user: &User) -> Result<(), Status> {
 
 pub fn routes() -> Vec<Route> {
     let mut routes = overview::routes();
+    routes.extend(backups::routes());
     routes.extend(settings::routes());
     routes
 }

@@ -2,6 +2,7 @@
 //!
 //! They read the same environment (and `.env`) as the server, open the
 //! existing database without migrating it, and never create a secret key.
+//! Settings saved from the admin page apply when the database is there.
 //! Safe to run next to a running server (`docker exec <container> irondrive
 //! backup`): SQLite snapshots don't block it.
 
@@ -9,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 
-use super::{archive, BackupConfig};
+use super::{archive, settings, BackupConfig};
 use crate::config::AppConfig;
 use crate::db::DbPool;
 
@@ -18,7 +19,8 @@ Usage:
   irondrive                          Start the server
   irondrive backup                   Write an encrypted database backup to
                                      IRONDRIVE_BACKUP_DIR now (and copy it to
-                                     the IRONDRIVE_BACKUP_S3_* bucket)
+                                     the bucket set on the admin page or in
+                                     IRONDRIVE_BACKUP_S3_*)
   irondrive backup <dir> [--with-files] [--with-secret-key]
                                      Export a plain copy into a new or empty
                                      folder: db/irondrive.db, and with
@@ -137,9 +139,25 @@ async fn backup_now() -> Result<(), String> {
     }
 }
 
-fn bucket_config() -> Result<super::s3::S3Config, String> {
+/// The bucket saved from the admin page, or else the environment's. Without
+/// a database (rebuilding a lost server) only the environment is there.
+async fn bucket_config() -> Result<super::s3::S3Config, String> {
     let app = AppConfig::from_env_without_generating();
-    BackupConfig::from_env(&app)
+    let mut config = BackupConfig::from_env(&app);
+    if Path::new(&app.db_dir).join("irondrive.db").is_file() {
+        match open_existing(&app).await {
+            Ok(pool) => {
+                let effective = settings::effective(&pool, &app, &config).await;
+                pool.close().await;
+                if let Some(problem) = &effective.problem {
+                    eprintln!("warning: {problem}");
+                }
+                config = effective.config;
+            }
+            Err(e) => eprintln!("warning: {e}; using the environment's settings"),
+        }
+    }
+    config
         .s3
         .ok_or_else(|| "no bucket configured (set IRONDRIVE_BACKUP_S3_BUCKET and friends)".into())
 }
@@ -157,7 +175,7 @@ async fn remote_archives(config: &super::s3::S3Config) -> Result<Vec<String>, St
 }
 
 async fn list_remote() -> Result<(), String> {
-    let config = bucket_config()?;
+    let config = bucket_config().await?;
     let names = remote_archives(&config).await?;
     if names.is_empty() {
         println!("No archives in {}.", config.describe());
@@ -169,7 +187,7 @@ async fn list_remote() -> Result<(), String> {
 }
 
 async fn fetch(name: &str, dir: &Path) -> Result<(), String> {
-    let config = bucket_config()?;
+    let config = bucket_config().await?;
     let name = if name == "latest" {
         remote_archives(&config)
             .await?
