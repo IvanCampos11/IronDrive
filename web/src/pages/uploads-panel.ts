@@ -4,7 +4,7 @@
 import { api } from "../lib/api";
 import { button, h, replace } from "../lib/dom";
 import { cancel, onUploads, pause, resume, unfinished, uploads, type Upload } from "../lib/uploads";
-import { type StoredUpload } from "../lib/upload-store";
+import { type OpenUpload, type StoredUpload } from "../lib/upload-store";
 import { sizeText } from "./files";
 
 const STATE: Record<Upload["state"], string> = {
@@ -35,14 +35,18 @@ function uploadRow(u: Upload): HTMLElement {
   );
 }
 
-async function storedRow(s: StoredUpload, redraw: () => void): Promise<HTMLElement> {
+async function storedRow(s: OpenUpload | StoredUpload, redraw: () => void): Promise<HTMLElement> {
   const up = await api<{ state: string; received: { size: number }[] }>("GET", `/e2ee/uploads/${encodeURIComponent(s.upload_id)}`).catch(() => null);
   const sent = up?.received.reduce((n, c) => n + c.size, 0) ?? 0;
-  const li = h("li", { attrs: { "data-testid": "unfinished", "data-name": s.name } });
+  const li = h("li", { attrs: { "data-testid": "unfinished", "data-name": "name" in s ? s.name : "" } });
   const drop = button("Cancel", async () => {
     await cancel(s);
     redraw();
   }, "btn-text");
+  if (!("name" in s)) {
+    replace(li, h("span", { class: "entry-main" }, h("span", null, "An unfinished upload"), h("span", { class: "meta" }, "It can't be opened here right now.")), drop);
+    return li;
+  }
   if (up?.state === "committed") {
     replace(li, h("span", { class: "entry-main" }, h("span", null, s.name), h("span", { class: "meta" }, "Uploaded, not checked yet")), button("Check it", () => (resume(s, null), redraw())));
     return li;

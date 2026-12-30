@@ -27,6 +27,23 @@ function sessions(page) {
   );
 }
 
+/** Write `record` into the stored upload sessions. */
+function putSession(page, record) {
+  return page.evaluate(
+    (r) =>
+      new Promise((ok, fail) => {
+        const req = indexedDB.open("irondrive-uploads", 1);
+        req.onerror = () => fail(String(req.error));
+        req.onsuccess = () => {
+          const tx = req.result.transaction("sessions", "readwrite");
+          tx.objectStore("sessions").put(r);
+          tx.oncomplete = () => ok();
+        };
+      }),
+    record,
+  );
+}
+
 /** Upload `path` until the third transport chunk is about to go out, then
  * reload: two chunks are on the server, the session is in IndexedDB. */
 async function interrupted(page, path) {
@@ -45,6 +62,9 @@ async function interrupted(page, path) {
   await third;
   const [stored] = await sessions(page);
   assert.ok(stored, "the session is kept");
+  // Neither the name nor the plaintext's hash is kept in the clear.
+  assert.ok(!("name" in stored) && !("sha256" in stored), Object.keys(stored).join());
+  assert.ok(!JSON.stringify(stored).includes("big.bin"));
   await reloadFiles(page);
   await page.unroute(pattern);
   return stored;
@@ -104,6 +124,24 @@ suite(
           const versions = page.getByTestId("version");
           await versions.first().waitFor();
           assert.deepEqual(await versions.evaluateAll((r) => r.map((x) => x.dataset.version)), [stored.version_id]);
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      },
+    ],
+    [
+      "a session kept with its name and hash in the clear loses them",
+      async ({ page }) => {
+        const dir = tmp();
+        try {
+          const path = join(dir, "big.bin");
+          const bytes = data(5 * MiB, 4);
+          writeFileSync(path, bytes);
+          const stored = await interrupted(page, path);
+          await putSession(page, { ...stored, name: "big.bin", sha256: sha256(bytes) });
+          await reloadFiles(page);
+          await page.locator('[data-testid=unfinished][data-name="big.bin"]').waitFor();
+          assert.deepEqual(await sessions(page), [stored]);
         } finally {
           rmSync(dir, { recursive: true, force: true });
         }

@@ -1399,9 +1399,11 @@ Upload and download Workers only ever get the keys for one file version.
   while offline or by the user) and waits before asking for the next, so a
   Worker holds one transport chunk and a crypto chunk. Sessions live in
   IndexedDB (`irondrive-uploads`): the header, the version key wrapped
-  under the file key, a new file's key record and encrypted name, the
-  file's name, size and modification time, and its SHA-256. No key is
-  stored in the clear. After a reload the user picks the file again (no
+  under the file key, a new file's key record and encrypted name, and the
+  file's size and modification time. The file's name and SHA-256 are not
+  stored on their own: they are read from the header's encrypted metadata
+  once the app is unlocked. No key, name or plaintext hash is stored in the
+  clear. After a reload the user picks the file again (no
   saved File System Access handles yet, in Chromium either); a different
   size, time or SHA-256 drops the session and starts a new version with a
   new key before anything is encrypted, and otherwise every re-encrypted
