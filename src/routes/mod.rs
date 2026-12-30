@@ -1,3 +1,4 @@
+pub mod admin;
 pub mod app;
 pub mod auth;
 pub mod capabilities;
@@ -38,6 +39,7 @@ pub fn all_routes() -> Vec<Route> {
     routes.extend(spaces::routes());
     routes.extend(pages::routes());
     routes.extend(ui::routes());
+    routes.extend(admin::routes());
     routes.extend(trash::routes());
     routes.extend(deleted_spaces::routes());
     routes.extend(download::routes());

@@ -133,6 +133,12 @@ pub async fn register(
     }))
 }
 
+/// Record a refused sign-in, and hand its error back.
+async fn refused(pool: &DbPool, error: AppError, username: &str, ip: &ClientIp) -> AppError {
+    crate::services::failed_logins::note(pool, &error, username, &ip.0).await;
+    error
+}
+
 /// POST /api/v1/auth/login
 #[post("/api/v1/auth/login", format = "json", data = "<body>")]
 pub async fn login(
@@ -167,16 +173,23 @@ pub async fn login(
         ));
     }
     let (result, device) = match body.device_name.as_deref() {
-        None => (
-            auth_service::login_with(pool.inner(), config.inner(), &body.username, credential)
-                .await?,
-            None,
-        ),
+        None => {
+            match auth_service::login_with(pool.inner(), config.inner(), &body.username, credential)
+                .await
+            {
+                Ok(result) => (result, None),
+                Err(e) => return Err(refused(pool, e, &body.username, &client_ip).await),
+            }
+        }
         Some(name) => {
             // Check the name before the password, so a bad name costs nothing.
             devices::valid_name(name)?;
-            let user =
-                auth_service::check_credentials(pool.inner(), &body.username, credential).await?;
+            let checked =
+                auth_service::check_credentials(pool.inner(), &body.username, credential).await;
+            let user = match checked {
+                Ok(user) => user,
+                Err(e) => return Err(refused(pool, e, &body.username, &client_ip).await),
+            };
             let state = if body.pending {
                 e2ee::account::find(pool.inner(), &user.id)
                     .await?

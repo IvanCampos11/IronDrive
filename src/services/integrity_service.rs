@@ -453,14 +453,24 @@ pub async fn scan_everything(
     config: &AppConfig,
     unlock_state: &UnlockState,
 ) -> ScanResult {
+    // Targets that couldn't be listed or scanned.
+    let mut errors = 0u32;
     let libraries: Vec<(String,)> = sqlx::query_as("SELECT id FROM personal_libraries")
         .fetch_all(pool)
         .await
-        .unwrap_or_default();
+        .unwrap_or_else(|e| {
+            errors += 1;
+            tracing::error!(error = %e, "Integrity scan: couldn't list libraries");
+            Vec::new()
+        });
     let spaces: Vec<(String,)> = sqlx::query_as("SELECT id FROM spaces")
         .fetch_all(pool)
         .await
-        .unwrap_or_default();
+        .unwrap_or_else(|e| {
+            errors += 1;
+            tracing::error!(error = %e, "Integrity scan: couldn't list spaces");
+            Vec::new()
+        });
 
     tracing::info!(
         libraries = libraries.len(),
@@ -491,6 +501,7 @@ pub async fn scan_everything(
                 }
             }
             Err(e) => {
+                errors += 1;
                 tracing::error!(target_type = kind, target_id = %id, error = %e, "Integrity scan: error")
             }
         }
@@ -503,6 +514,21 @@ pub async fn scan_everything(
         failures = total.failures_found,
         "Integrity scan: complete"
     );
+    let mut detail = format!(
+        "{} files checked, {} problems",
+        total.files_scanned, total.failures_found
+    );
+    if errors > 0 {
+        detail.push_str(&format!(", {errors} areas couldn't be scanned"));
+    }
+    let ok = errors == 0 && total.failures_found == 0;
+    crate::services::job_status::record(
+        pool,
+        crate::services::job_status::INTEGRITY_SCAN,
+        ok,
+        detail,
+    )
+    .await;
     total
 }
 

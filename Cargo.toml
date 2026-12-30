@@ -48,6 +48,9 @@ async_zip = { version = "0.0.19", default-features = false, features = ["tokio"]
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }  # Off-site backups to S3-compatible buckets
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }  # TLS for ureq, with ring as the crypto provider
 
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", default-features = false, features = ["std", "fs"] }  # Free space of the data volume
+
 [dev-dependencies]
 tempfile = "3"
 # The native test client (src/tests/e2ee) makes keys, seals and signs like a

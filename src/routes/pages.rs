@@ -308,10 +308,14 @@ pub async fn login_submit(
                 Ok(Redirect::to(uri!(setup_page)))
             }
         }
-        Err(_) => Err(Flash::error(
-            Redirect::to(uri!(login_page)),
-            "Invalid username or password.",
-        )),
+        Err(e) => {
+            crate::services::failed_logins::note(pool.inner(), &e, &form.username, &client_ip.0)
+                .await;
+            Err(Flash::error(
+                Redirect::to(uri!(login_page)),
+                "Invalid username or password.",
+            ))
+        }
     }
 }
 
@@ -1065,6 +1069,7 @@ pub async fn upload_file(
         .await
         .map_err(|_| AppError::NotFound)?;
 
+    let config = &crate::services::settings::effective(pool.inner(), config.inner()).await?;
     let allowed = config.direct_upload_limit();
     let stream = data.open(allowed.bytes()).into_bytes().await?;
 
@@ -1149,7 +1154,6 @@ pub async fn chunked_init_upload(
             total_bytes = body.total_bytes,
             total_chunks = body.total_chunks,
             chunk_size_bytes = config.chunk_size_bytes,
-            max_upload_bytes = config.max_upload_bytes,
             error = %e,
             "chunked init rejected"
         );
@@ -3076,6 +3080,7 @@ pub async fn space_upload_file(
 ) -> Result<rocket::serde::json::Json<serde_json::Value>, AppError> {
     use rocket::data::ToByteUnit;
 
+    let config = &crate::services::settings::effective(pool.inner(), config.inner()).await?;
     let allowed = config.direct_upload_limit();
     let stream = data.open(allowed.bytes()).into_bytes().await?;
 

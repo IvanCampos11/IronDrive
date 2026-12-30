@@ -1,0 +1,105 @@
+{% extends "base" %}
+{% block title %}Server overview – IronDrive{% endblock %}
+
+{% block content %}
+<div class="flex items-center h-16 px-6"><h1 class="page-title">Admin</h1></div>
+{% include "admin/tabs" %}
+
+<div class="px-4 sm:px-6 pb-8 max-w-5xl space-y-6">
+  <div class="grid sm:grid-cols-3 gap-4">
+    <section class="section p-5" id="storage">
+      <p class="text-[13px] text-muted">Data volume</p>
+      {% if volume %}
+      <p class="mt-1 text-lg">{{ volume.free }} free</p>
+      <div class="progress mt-2"><span class="{% if volume.pct >= 90 %}!bg-danger{% elif volume.pct >= 75 %}!bg-warning{% endif %}" style="width: {{ volume.pct }}%"></span></div>
+      <p class="mt-1.5 text-xs text-muted">{{ volume.used }} of {{ volume.total }} used · {{ counted }} counted against user limits</p>
+      {% else %}
+      <p class="mt-1 text-lg">{{ counted }}</p>
+      <p class="text-xs text-muted">Counted against user limits. Free space isn't available.</p>
+      {% endif %}
+    </section>
+    <section class="section p-5" id="accounts">
+      <p class="text-[13px] text-muted">Users</p>
+      <p class="mt-1 text-[28px] leading-9">{{ user_count }}</p>
+      <p class="text-[13px] text-muted">{{ active_count }} active · {{ session_count }} signed-in session{% if session_count != 1 %}s{% endif %} · {{ device_count }} device{% if device_count != 1 %}s{% endif %}</p>
+    </section>
+    <section class="section p-5" id="version">
+      <p class="text-[13px] text-muted">Version</p>
+      <p class="mt-1 text-lg">IronDrive {{ version }}</p>
+    </section>
+  </div>
+
+  <div class="grid sm:grid-cols-2 gap-4">
+    <section class="section p-5" id="last-scan">
+      <p class="text-[13px] text-muted">Last integrity scan</p>
+      {% if scan %}
+      <p class="mt-1 text-lg {% if not scan.ok %}text-danger{% endif %}"><time datetime="{{ scan.at }}">{{ scan.at }}</time></p>
+      <p class="text-[13px] text-muted">{{ scan.detail }}</p>
+      {% else %}
+      <p class="mt-1 text-lg">None recorded</p>
+      {% endif %}
+    </section>
+    <section class="section p-5" id="last-backup">
+      <p class="text-[13px] text-muted">Last database backup</p>
+      {% if backup %}
+      <p class="mt-1 text-lg {% if not backup.ok %}text-danger{% endif %}"><time datetime="{{ backup.at }}">{{ backup.at }}</time></p>
+      <p class="text-[13px] text-muted">{% if backup.ok %}Succeeded{% if backup.size %} · {{ backup.size }}{% endif %}{% else %}Failed; see Users &amp; backups{% endif %}</p>
+      {% else %}
+      <p class="mt-1 text-lg">None yet</p>
+      {% endif %}
+    </section>
+  </div>
+
+  <section class="section" id="jobs">
+    <div class="h-14 px-5 flex items-center"><h2 class="section-title">Background jobs</h2></div>
+    <ul class="border-t border-outline">
+      {% for j in jobs %}
+      <li class="flex items-center gap-3 px-5 py-3 border-b border-outline/70 last:border-b-0">
+        <div class="flex-1 min-w-0">
+          <p>{{ j.name }}</p>
+          <p class="text-[13px] text-muted truncate">{% if j.at %}<time datetime="{{ j.at }}">{{ j.at }}</time> · {{ j.detail }}{% elif j.state == 'off' %}Switched off{% else %}No run recorded yet{% endif %}</p>
+        </div>
+        <span class="chip {% if j.state == 'failed' or j.state == 'overdue' %}text-danger{% endif %}">{% if j.state == 'ok' %}OK{% elif j.state == 'failed' %}Failed{% elif j.state == 'overdue' %}Overdue{% elif j.state == 'off' %}Off{% else %}Waiting{% endif %}</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  <section class="section" id="users">
+    <div class="h-14 px-5 flex items-center"><h2 class="section-title">Usage by user</h2></div>
+    <ul class="border-t border-outline">
+      {% for u in users %}
+      <li class="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3 border-b border-outline/70 last:border-b-0">
+        <div class="flex-1 min-w-[160px]">
+          <p class="truncate {% if not u.is_active %}text-muted{% endif %}">{{ u.username }}{% if not u.is_active %} (disabled){% endif %}</p>
+          <p class="text-[13px] text-muted">{{ u.sessions }} session{% if u.sessions != 1 %}s{% endif %} · {{ u.devices }} device{% if u.devices != 1 %}s{% endif %}</p>
+        </div>
+        <div class="w-full sm:w-56">
+          <div class="progress"><span class="{% if u.usage_pct >= 90 %}!bg-danger{% elif u.usage_pct >= 75 %}!bg-warning{% endif %}" style="width: {{ u.usage_pct }}%"></span></div>
+          <p class="mt-1.5 text-xs text-muted">{% if u.used %}{{ u.used }} of {{ u.quota }}{% else %}Couldn't measure · limit {{ u.quota }}{% endif %}</p>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  <section class="section" id="failed-logins">
+    <div class="h-14 px-5 flex items-center"><h2 class="section-title">Failed sign-ins <span class="text-muted font-normal">· {{ failed_day }} in the last day</span></h2></div>
+    <div class="border-t border-outline">
+      {% if failed | length == 0 %}
+      <p class="px-5 py-6 text-muted">None recorded.</p>
+      {% else %}
+      <ul>
+        {% for f in failed %}
+        <li class="flex flex-wrap justify-between gap-x-4 px-5 py-2.5 border-b border-outline/70 last:border-b-0">
+          <span>{% if f.username %}{{ f.username }}{% else %}<span class="text-muted">No such account</span>{% endif %} <span class="text-[13px] text-muted">from {{ f.ip }}</span></span>
+          <time class="text-[13px] text-muted" datetime="{{ f.at }}">{{ f.at }}</time>
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+    <p class="border-t border-outline px-5 py-3 text-[13px] text-muted">Kept for up to 30 days. Behind a reverse proxy, set <code class="font-mono text-xs">ROCKET_IP_HEADER</code> to see client addresses.</p>
+  </section>
+</div>
+{% endblock %}

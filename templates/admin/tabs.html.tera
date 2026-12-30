@@ -1,0 +1,5 @@
+<nav class="flex flex-wrap gap-2 px-4 sm:px-6 pb-4" aria-label="Admin pages">
+  <a href="/admin" class="{% if tab == 'users' %}btn-tonal{% else %}btn-text{% endif %} btn-sm" {% if tab == 'users' %}aria-current="page"{% endif %}>Users &amp; backups</a>
+  <a href="/admin/overview" class="{% if tab == 'overview' %}btn-tonal{% else %}btn-text{% endif %} btn-sm" {% if tab == 'overview' %}aria-current="page"{% endif %}>Overview</a>
+  <a href="/admin/settings" class="{% if tab == 'settings' %}btn-tonal{% else %}btn-text{% endif %} btn-sm" {% if tab == 'settings' %}aria-current="page"{% endif %}>Settings</a>
+</nav>

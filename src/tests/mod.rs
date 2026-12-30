@@ -1,3 +1,4 @@
+mod admin_settings;
 mod api_docs;
 mod backups;
 mod capabilities;

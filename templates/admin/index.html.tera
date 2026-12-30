@@ -3,6 +3,7 @@
 
 {% block content %}
 <div class="flex items-center h-16 px-6"><h1 class="page-title">Admin</h1></div>
+{% include "admin/tabs" %}
 
 <div class="px-4 sm:px-6 pb-8 max-w-5xl space-y-6">
   {# Overview #}
@@ -15,7 +16,7 @@
     <section class="section p-5">
       <p class="text-[13px] text-muted">Sign-ups</p>
       <p class="mt-1 text-lg">{% if registration_enabled %}Open to anyone{% else %}Closed{% endif %}</p>
-      <p class="text-[13px] text-muted">Set <code class="font-mono text-xs">IRONDRIVE_REGISTRATION_ENABLED</code> to change. New accounts get {{ default_quota }}.</p>
+      <p class="text-[13px] text-muted">New accounts get {{ default_quota }}. <a href="/admin/settings" class="text-primary hover:underline">Change</a></p>
     </section>
     <section class="section p-5 flex flex-col">
       <p class="text-[13px] text-muted">Integrity scans</p>
