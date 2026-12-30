@@ -1,9 +1,10 @@
 // The end-to-end encrypted library, one folder at a time (e2ee.md §12.2).
 // Names come from the crypto Worker and only ever go into the page as
-// text. Files open as downloads; audio and video play from the Service
-// Worker, which decrypts only the ranges the player asks for.
+// text. Images and text open in a sandboxed preview, audio and video play
+// from the Service Worker (which decrypts only the ranges the player asks
+// for), everything else downloads; folders download as a zip.
 import { button, h, input, link, replace, status } from "../lib/dom";
-import { download, downloadLink } from "../lib/downloads";
+import { download, downloadLink, downloadZip } from "../lib/downloads";
 import { entry, list, newFolder, path, rename, rootId, trash, type Item } from "../lib/files";
 import { go, returnLater } from "../lib/router";
 import { current as signedIn } from "../lib/api";
@@ -11,6 +12,7 @@ import { isUnlocked } from "../lib/session";
 import { uploadFiles } from "../lib/uploads";
 import { movePicker } from "./move";
 import { mediaType, player } from "./player";
+import { preview, previewType } from "./preview";
 import { uploadsPanel } from "./uploads-panel";
 
 export function sizeText(n?: number): string {
@@ -51,6 +53,14 @@ export function filesMessage(code?: string, fallback?: string): string {
       return "That name can't be used.";
     case "too_large":
       return "This file is too big to open in this window. Use a normal window or the desktop app.";
+    case "too_large_preview":
+      return "This file is too big to preview. Download it instead.";
+    case "no_service_worker":
+      return "Folders download as a zip only in a normal window, not in this one.";
+    case "too_many":
+      return "This folder has too much in it to download as one zip.";
+    case "missing_file":
+      return "A file in this folder can't be read right now, so no zip was made. Download its files one by one, or check their versions.";
     default:
       return fallback && fallback !== code ? fallback : `Something went wrong (${code ?? "unknown"}).`;
   }
@@ -112,27 +122,40 @@ export async function filesPage(params: URLSearchParams): Promise<Node> {
     name.focus();
   }
 
-  /** Download, and offer the same URL again ("Retry", §12.2.5). */
+  /** Download a file, or a folder as a zip, and offer the same URL again
+   * ("Retry", §12.2.5). */
   async function startDownload(it: Item): Promise<void> {
     msg.clear();
-    const e = entry(it.id);
-    if (!e?.version || !it.name) return;
-    const url = await download(e, e.version, it.name);
-    const again = downloadLink(url, it.name);
+    if (!it.name) return;
+    let url: string;
+    let as = it.name;
+    if (it.kind === "folder") {
+      msg.show(`Preparing “${it.name}.zip”…`, "note");
+      url = await downloadZip(it.id, it.name);
+      as = `${it.name}.zip`;
+    } else {
+      const e = entry(it.id);
+      if (!e?.version) return;
+      url = await download(e, e.version, it.name);
+    }
+    const again = downloadLink(url, as);
     again.className = "link";
     again.dataset.testid = "retry-download";
-    again.dataset.name = it.name;
+    again.dataset.name = as;
     again.textContent = "Retry";
     msg.show("", "note");
-    replace(msg, `Downloading “${it.name}”. If it doesn't start or stops, `, again, ".");
+    replace(msg, `Downloading “${as}”. If it doesn't start or stops, `, again, ".");
   }
 
   async function open(it: Item): Promise<void> {
     const e = entry(it.id);
     if (!e?.version || !it.name) return;
+    const done = () => replace(extra);
     const media = mediaType(it.name);
-    if (!media) return startDownload(it);
-    replace(extra, await player(e, e.version, it.name, media, () => replace(extra)));
+    if (media) return replace(extra, await player(e, e.version, it.name, media, done));
+    const shown = previewType(it.name);
+    if (shown) return replace(extra, await preview(e, e.version, it.name, shown, done));
+    return startDownload(it);
   }
 
   function row(it: Item): HTMLElement {
@@ -150,7 +173,7 @@ export async function filesPage(params: URLSearchParams): Promise<Node> {
     const actions = h(
       "span",
       { class: "row-actions" },
-      it.kind === "file" ? button("Download", () => void startDownload(it).catch(fail), "btn-text") : null,
+      button(it.kind === "folder" ? "Download as zip" : "Download", () => void startDownload(it).catch(fail), "btn-text"),
       button("Rename", () => renameForm(li, it), "btn-text"),
       button("Move", () => movePicker(it, root, act), "btn-text"),
       it.kind === "file" ? link(`#/versions?e=${encodeURIComponent(it.id)}`, "Versions", "btn-text") : null,

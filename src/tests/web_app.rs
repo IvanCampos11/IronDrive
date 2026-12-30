@@ -9,7 +9,7 @@ use rocket::serde::json::serde_json::{self, Value};
 use sha2::{Digest, Sha384};
 
 use crate::services::e2ee::E2eeSettings;
-use crate::services::web_app::{build_id, WebApp, CSP};
+use crate::services::web_app::{build_id, WebApp, CSP, PREVIEW_CSP};
 
 const MANIFEST: &[u8] = br#"{"files":{}}"#;
 const FILES: &[(&str, &[u8])] = &[
@@ -18,6 +18,7 @@ const FILES: &[(&str, &[u8])] = &[
     ("app.js", b"console.log(1)"),
     ("app.js.br", b"brotli bytes"),
     ("app.js.gz", b"gzip bytes"),
+    ("preview.html", b"<!doctype html><iframe sandbox></iframe>"),
 ];
 
 async fn server(e2ee: bool) -> Client {
@@ -110,6 +111,46 @@ async fn app_files_carry_the_strict_headers() {
         .dispatch()
         .await;
     assert_ne!(r.status(), Status::Ok);
+}
+
+#[tokio::test]
+async fn only_the_preview_document_can_be_framed_and_only_by_the_app() {
+    let client = server(true).await;
+    let build = build_id(MANIFEST);
+    assert!(CSP.contains("frame-ancestors 'none';"));
+    assert!(
+        CSP.contains("frame-src 'self';"),
+        "the app frames only its own documents"
+    );
+    for url in [
+        "/app/".to_string(),
+        format!("/app/{build}/"),
+        format!("/app/{build}/index.html"),
+        format!("/app/{build}/app.js"),
+    ] {
+        let r = client.get(url.clone()).dispatch().await;
+        assert_eq!(header(&r, "Content-Security-Policy"), CSP, "{url}");
+        assert_eq!(header(&r, "X-Frame-Options"), "DENY", "{url}");
+    }
+
+    let r = client
+        .get(format!("/app/{build}/preview.html"))
+        .dispatch()
+        .await;
+    assert_eq!(r.status(), Status::Ok);
+    assert_eq!(header(&r, "Content-Type"), "text/html; charset=utf-8");
+    assert_eq!(header(&r, "Content-Security-Policy"), PREVIEW_CSP);
+    assert_eq!(header(&r, "X-Frame-Options"), "SAMEORIGIN");
+    assert_eq!(header(&r, "Cross-Origin-Opener-Policy"), "same-origin");
+    assert_eq!(header(&r, "Cross-Origin-Resource-Policy"), "same-origin");
+    assert_eq!(header(&r, "Referrer-Policy"), "no-referrer");
+    assert_eq!(header(&r, "X-Content-Type-Options"), "nosniff");
+    // Framed by the app only; it runs nothing and frames only the preview.
+    assert!(PREVIEW_CSP.starts_with("default-src 'none';"));
+    assert!(PREVIEW_CSP.contains("frame-ancestors 'self';"));
+    assert!(PREVIEW_CSP.contains("frame-src blob:;"));
+    assert!(!PREVIEW_CSP.contains("script-src") && !PREVIEW_CSP.contains("unsafe"));
+    assert!(PREVIEW_CSP.contains("require-trusted-types-for 'script'"));
 }
 
 #[tokio::test]
