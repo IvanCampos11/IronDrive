@@ -7,7 +7,8 @@
 //!   keep the newest
 //!   `IRONDRIVE_BACKUP_KEEP` in both places. Runs every
 //!   `IRONDRIVE_BACKUP_INTERVAL_HOURS` ([`schedule`]), from the admin page
-//!   and from `irondrive backup`.
+//!   and from `irondrive backup`. [`settings`] saved from the admin page
+//!   replace the environment's.
 //! - [`export`]: `irondrive backup <dir>`, a plain copy laid out like the
 //!   server's volumes (`db/irondrive.db`, optionally `data/`).
 //! - [`upgrade`]: a plain snapshot before new migrations run.
@@ -20,8 +21,10 @@
 
 pub mod archive;
 pub mod cli;
+pub mod probe;
 pub mod s3;
 pub mod schedule;
+pub mod settings;
 pub mod upgrade;
 
 use std::path::{Path, PathBuf};
@@ -40,8 +43,9 @@ use archive::ArchiveKeys;
 const ARCHIVE_PREFIX: &str = "irondrive-";
 const ARCHIVE_SUFFIX: &str = ".db.enc";
 const STATUS_KEY: &str = "backup_status";
+const OFFSITE_STATUS_KEY: &str = "backup_offsite_status";
 /// Longest schedule accepted: a year.
-const MAX_INTERVAL_HOURS: u64 = 24 * 366;
+pub const MAX_INTERVAL_HOURS: u64 = 24 * 366;
 
 /// Backup settings, from `IRONDRIVE_BACKUP_*` environment variables.
 #[derive(Clone)]
@@ -56,6 +60,9 @@ pub struct BackupConfig {
     pub interval_hours: u64,
     /// Bucket that receives a copy of every archive.
     pub s3: Option<s3::S3Config>,
+    /// `IRONDRIVE_BACKUP_S3_ALLOW_HTTP`, which also governs an endpoint
+    /// saved from the admin page.
+    pub s3_allow_http: bool,
 }
 
 impl std::fmt::Debug for BackupConfig {
@@ -131,6 +138,7 @@ impl BackupConfig {
             passphrase: var("IRONDRIVE_BACKUP_PASSPHRASE"),
             interval_hours,
             s3: s3::S3Config::from_vars(&var)?,
+            s3_allow_http: s3::allow_http(&var)?,
         })
     }
 
@@ -142,6 +150,7 @@ impl BackupConfig {
             passphrase: None,
             interval_hours: 0,
             s3: None,
+            s3_allow_http: false,
         }
     }
 
@@ -169,6 +178,17 @@ pub struct BackupStatus {
 pub struct OffsiteStatus {
     pub ok: bool,
     /// Bucket and folder on success, error message on failure.
+    pub detail: String,
+}
+
+/// The last attempt to copy an archive off-site, kept apart from
+/// [`BackupStatus`] so a later local failure doesn't hide it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LastOffsite {
+    pub at: DateTime<Utc>,
+    /// The archive it tried to copy.
+    pub archive: String,
+    pub ok: bool,
     pub detail: String,
 }
 
@@ -224,6 +244,7 @@ pub fn is_running() -> bool {
 }
 
 /// Take an encrypted backup now, prune old ones and record the outcome.
+/// `config` is the environment's; saved [`settings`] are applied here.
 pub async fn run(
     pool: &DbPool,
     app: &AppConfig,
@@ -234,7 +255,27 @@ pub async fn run(
     }
     let _guard = RunGuard;
 
-    let result = run_inner(pool, app, config).await;
+    let effective = settings::effective(pool, app, config).await;
+    if let Some(problem) = &effective.problem {
+        tracing::error!(problem = %problem, "Saved backup settings can't be used");
+    }
+    let result = run_inner(pool, app, &effective).await;
+    if let Ok(Archive {
+        path,
+        offsite: Some(offsite),
+        ..
+    }) = &result
+    {
+        let last = LastOffsite {
+            at: Utc::now(),
+            archive: file_name(path),
+            ok: offsite.ok,
+            detail: offsite.detail.clone(),
+        };
+        if let Err(e) = save_json(pool, OFFSITE_STATUS_KEY, &last).await {
+            tracing::warn!(error = %e, "Could not record the off-site result");
+        }
+    }
     let status = match &result {
         Ok(archive) => BackupStatus {
             at: Utc::now(),
@@ -259,7 +300,7 @@ pub async fn run(
         ),
         Err(e) => tracing::error!(error = %e, "Backup failed"),
     }
-    if let Err(e) = save_status(pool, &status).await {
+    if let Err(e) = save_json(pool, STATUS_KEY, &status).await {
         tracing::warn!(error = %e, "Could not record the backup result");
     }
     result
@@ -268,8 +309,9 @@ pub async fn run(
 async fn run_inner(
     pool: &DbPool,
     app: &AppConfig,
-    config: &BackupConfig,
+    effective: &settings::Effective,
 ) -> Result<Archive, BackupError> {
+    let config = &effective.config;
     create_private_dir(&config.dir).await?;
     let name = archive_name(Utc::now());
     let dest = config.dir.join(&name);
@@ -309,14 +351,33 @@ async fn run_inner(
     }
 
     let size_bytes = tokio::fs::metadata(&dest).await?.len();
-    if let Err(e) = prune(&config.dir, ARCHIVE_PREFIX, ARCHIVE_SUFFIX, config.keep).await {
+    let pruned = prune_except(
+        &config.dir,
+        ARCHIVE_PREFIX,
+        ARCHIVE_SUFFIX,
+        config.keep,
+        Some(&name),
+    );
+    if let Err(e) = pruned.await {
         tracing::warn!(error = %e, "Could not remove old backups");
     }
 
-    let offsite = match &config.s3 {
+    let mut offsite = match &config.s3 {
         Some(bucket) => Some(copy_offsite(bucket, &name, &dest, config.keep).await),
         None => None,
     };
+    if let Some(problem) = &effective.problem {
+        // Reported as a failure even when the environment's bucket took the
+        // copy, so that it gets noticed.
+        offsite = Some(OffsiteStatus {
+            ok: false,
+            detail: match offsite {
+                Some(copy) if copy.ok => format!("copy went to {}, but {problem}", copy.detail),
+                Some(copy) => format!("{}; {problem}", copy.detail),
+                None => format!("copy was not made: {problem}"),
+            },
+        });
+    }
     Ok(Archive {
         path: dest,
         size_bytes,
@@ -404,7 +465,12 @@ pub fn upload_and_prune(
     }
     store.put_file(name, path)?;
     let mut removed = Vec::new();
-    for old in old_archives(store.list()?, keep) {
+    // Never the archive just uploaded, even when the folder holds names that
+    // sort after it (another server's, or a clock that moved back).
+    for old in old_archives(store.list()?, keep)
+        .into_iter()
+        .filter(|old| old != name)
+    {
         match store.delete(&old) {
             Ok(()) => removed.push(old),
             Err(e) => {
@@ -523,6 +589,17 @@ pub async fn prune(
     suffix: &str,
     keep: usize,
 ) -> std::io::Result<Vec<String>> {
+    prune_except(dir, prefix, suffix, keep, None).await
+}
+
+/// [`prune`], never removing `protect`.
+async fn prune_except(
+    dir: &Path,
+    prefix: &str,
+    suffix: &str,
+    keep: usize,
+    protect: Option<&str>,
+) -> std::io::Result<Vec<String>> {
     if keep == 0 {
         return Ok(Vec::new());
     }
@@ -531,6 +608,7 @@ pub async fn prune(
         .await?
         .into_iter()
         .skip(keep)
+        .filter(|name| Some(name.as_str()) != protect)
     {
         tokio::fs::remove_file(dir.join(&name)).await?;
         removed.push(name);
@@ -540,9 +618,18 @@ pub async fn prune(
 
 /// The last recorded backup outcome, if any.
 pub async fn last_status(pool: &DbPool) -> Option<BackupStatus> {
+    load_json(pool, STATUS_KEY).await
+}
+
+/// The last recorded off-site copy, if any.
+pub async fn last_offsite(pool: &DbPool) -> Option<LastOffsite> {
+    load_json(pool, OFFSITE_STATUS_KEY).await
+}
+
+async fn load_json<T: serde::de::DeserializeOwned>(pool: &DbPool, key: &str) -> Option<T> {
     let value: Option<Vec<u8>> =
         sqlx::query_scalar("SELECT value FROM server_config WHERE key = ?")
-            .bind(STATUS_KEY)
+            .bind(key)
             .fetch_optional(pool)
             .await
             .ok()
@@ -550,13 +637,13 @@ pub async fn last_status(pool: &DbPool) -> Option<BackupStatus> {
     value.and_then(|v| serde_json::from_slice(&v).ok())
 }
 
-async fn save_status(pool: &DbPool, status: &BackupStatus) -> Result<(), BackupError> {
-    let json = serde_json::to_vec(status).map_err(|e| BackupError::Failed(e.to_string()))?;
+async fn save_json(pool: &DbPool, key: &str, value: &impl Serialize) -> Result<(), BackupError> {
+    let json = serde_json::to_vec(value).map_err(|e| BackupError::Failed(e.to_string()))?;
     sqlx::query(
         "INSERT INTO server_config (key, value) VALUES (?, ?)
          ON CONFLICT (key) DO UPDATE SET value = excluded.value",
     )
-    .bind(STATUS_KEY)
+    .bind(key)
     .bind(json)
     .execute(pool)
     .await?;
@@ -807,6 +894,7 @@ pub(crate) mod tests {
             passphrase: passphrase.map(str::to_string),
             interval_hours: 0,
             s3: None,
+            s3_allow_http: false,
         }
     }
 
@@ -1015,6 +1103,24 @@ pub(crate) mod tests {
             .unwrap()
             .is_empty());
         assert_eq!(stubborn.list().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn the_uploaded_archive_is_never_pruned() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("a.db.enc");
+        std::fs::write(&file, b"IDBK\x01").unwrap();
+        let store = MemoryStore::default();
+        for n in 5..=6 {
+            store
+                .objects
+                .lock()
+                .unwrap()
+                .insert(day(n), b"newer".to_vec());
+        }
+        let removed = upload_and_prune(&store, &day(1), &file, 1).unwrap();
+        assert!(!removed.contains(&day(1)));
+        assert!(store.list().unwrap().contains(&day(1)));
     }
 
     #[test]

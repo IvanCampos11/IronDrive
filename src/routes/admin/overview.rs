@@ -129,6 +129,10 @@ async fn overview(
     )
     .await?;
 
+    let backups = &backup::settings::effective(pool, config, backups)
+        .await
+        .config;
+
     let users = User::list_all(pool).await?;
     let mut rows = Vec::with_capacity(users.len());
     let mut counted = 0u64;

@@ -101,6 +101,16 @@ impl Endpoint {
     }
 }
 
+/// `IRONDRIVE_BACKUP_S3_ALLOW_HTTP`, off unless set.
+pub fn allow_http(var: impl Fn(&str) -> Option<String>) -> Result<bool, String> {
+    match var("IRONDRIVE_BACKUP_S3_ALLOW_HTTP") {
+        Some(v) => v.parse::<bool>().map_err(|e| {
+            format!("IRONDRIVE_BACKUP_S3_ALLOW_HTTP is set but could not be parsed: {e}")
+        }),
+        None => Ok(false),
+    }
+}
+
 impl S3Config {
     /// Read the `IRONDRIVE_BACKUP_S3_*` settings through `var`. `Ok(None)`
     /// when no bucket is set.
@@ -113,12 +123,7 @@ impl S3Config {
                 "IRONDRIVE_BACKUP_S3_BUCKET must be a bucket name, not a path: {bucket}"
             ));
         }
-        let allow_http = match var("IRONDRIVE_BACKUP_S3_ALLOW_HTTP") {
-            Some(v) => v.parse::<bool>().map_err(|e| {
-                format!("IRONDRIVE_BACKUP_S3_ALLOW_HTTP is set but could not be parsed: {e}")
-            })?,
-            None => false,
-        };
+        let allow_http = allow_http(&var)?;
         let endpoint = var("IRONDRIVE_BACKUP_S3_ENDPOINT")
             .map(|e| {
                 Endpoint::parse(&e, allow_http)

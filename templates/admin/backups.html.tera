@@ -1,0 +1,124 @@
+{% extends "base" %}
+{% block title %}Backup settings – IronDrive{% endblock %}
+
+{% block content %}
+<div class="flex items-center h-16 px-6"><h1 class="page-title">Admin</h1></div>
+{% include "admin/tabs" %}
+
+<div class="px-4 sm:px-6 pb-8 max-w-3xl space-y-6">
+  <section class="section p-5" id="warnings">
+    <h2 class="section-title">Before you rely on these</h2>
+    <p class="mt-2 text-warning">File contents are not included. These backups hold the database (accounts, sharing and wrapped keys); copy the data folder separately.</p>
+    {% if passphrase %}
+    <p class="mt-2">Archives open with <code class="font-mono text-xs">IRONDRIVE_BACKUP_PASSPHRASE</code>. Keep a copy of it somewhere other than this server.</p>
+    {% else %}
+    <p class="mt-2 text-warning">No backup passphrase is set: archives open with <code class="font-mono text-xs">IRONDRIVE_SECRET_KEY</code>. Lose it with the server and the off-site copies are useless.</p>
+    {% endif %}
+    <p class="mt-2">Keep a copy of <code class="font-mono text-xs">IRONDRIVE_SECRET_KEY</code> off this server, and never in the backup bucket. Your files need it too.</p>
+    <p class="mt-2">Settings saved here are inside the database. To restore after losing the server you need the endpoint, bucket, folder and access keys written down elsewhere.</p>
+  </section>
+
+  {% if problem %}
+  <section class="section p-5" id="problem">
+    <p class="text-danger">Saved settings can't be used: {{ problem }}.</p>
+  </section>
+  {% endif %}
+
+  <section class="section p-5" id="offsite">
+    <h2 class="section-title">Off-site copies</h2>
+    <p class="mt-1">{% if destination %}Each backup is copied to <code class="font-mono text-xs">{{ destination }}</code>.{% else %}Off. Backups stay on this server.{% endif %}</p>
+    <p class="field-hint">{% if has_saved and not problem %}Set here. The <code class="font-mono">IRONDRIVE_BACKUP_S3_*</code> bucket settings are not used.{% elif from_environment %}From <code class="font-mono">IRONDRIVE_BACKUP_S3_*</code> until you save settings here.{% else %}Any S3-compatible service works.{% endif %}</p>
+    <p class="mt-3" id="last-offsite">
+      {% if last_offsite %}<span class="{% if last_offsite.ok %}text-success{% else %}text-danger{% endif %}">{% if last_offsite.ok %}Last copy succeeded{% else %}Last copy failed{% endif %}</span> <time datetime="{{ last_offsite.at }}">{{ last_offsite.at }}</time> · {{ last_offsite.archive }} · {{ last_offsite.detail }}
+      {% else %}<span class="text-muted">No off-site copy recorded yet.</span>{% endif %}
+    </p>
+    {% if destination %}
+    <form method="post" action="/admin/backups/test" class="mt-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn-tonal">Test connection</button>
+      <p class="field-hint">Uploads a small object of its own, reads it back and deletes it. Nothing else is touched.</p>
+    </form>
+    {% endif %}
+
+    <form method="post" action="/admin/backups/bucket" class="mt-5 space-y-4" autocomplete="off">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div>
+        <label for="s3-endpoint" class="field-label">Endpoint</label>
+        <input type="text" id="s3-endpoint" name="endpoint" class="field" value="{{ form.endpoint | default(value='') }}" spellcheck="false" placeholder="https://s3.example.com">
+        <p class="field-hint">Leave empty for AWS S3. {% if allow_http %}Plain HTTP is allowed by the environment.{% else %}HTTPS only.{% endif %}</p>
+      </div>
+      <div>
+        <label for="s3-region" class="field-label">Region</label>
+        <input type="text" id="s3-region" name="region" class="field" value="{{ form.region | default(value='') }}" spellcheck="false" placeholder="us-east-1">
+      </div>
+      <div>
+        <label for="s3-bucket" class="field-label">Bucket</label>
+        <input type="text" id="s3-bucket" name="bucket" class="field" required value="{{ form.bucket | default(value='') }}" spellcheck="false">
+      </div>
+      <div>
+        <label for="s3-prefix" class="field-label">Folder in the bucket</label>
+        <input type="text" id="s3-prefix" name="prefix" class="field" value="{{ form.prefix | default(value='') }}" spellcheck="false" placeholder="irondrive">
+        <p class="field-hint">Give each server its own folder: old archives in it are removed.</p>
+      </div>
+      <div>
+        <label for="s3-key-id" class="field-label">Access key ID</label>
+        <input type="text" id="s3-key-id" name="access_key_id" class="field" required value="{{ form.access_key_id | default(value='') }}" spellcheck="false">
+      </div>
+      <div>
+        <label for="s3-secret" class="field-label">Secret access key</label>
+        <input type="password" id="s3-secret" name="secret_access_key" class="field" autocomplete="new-password" {% if not secret_saved %}required{% endif %}>
+        <p class="field-hint">{% if secret_saved %}Saved and not shown. Leave empty to keep it.{% else %}Stored encrypted and not shown again.{% endif %}</p>
+      </div>
+      <div class="sm:w-72">
+        <label for="s3-password" class="field-label">Your password</label>
+        <input type="password" id="s3-password" name="password" class="field" required autocomplete="current-password">
+      </div>
+      <button type="submit" class="btn-tonal">Save and test</button>
+    </form>
+
+    {% if has_saved %}
+    <form method="post" action="/admin/backups/bucket/remove" class="mt-5 flex flex-wrap items-end gap-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="w-full sm:w-72">
+        <label for="s3-remove-password" class="field-label">Your password</label>
+        <input type="password" id="s3-remove-password" name="password" class="field" required autocomplete="current-password">
+      </div>
+      <button type="submit" class="btn-text">Remove saved bucket</button>
+    </form>
+    {% endif %}
+  </section>
+
+  <section class="section p-5" id="schedule">
+    <h2 class="section-title">Schedule</h2>
+    <p class="field-hint">{% if schedule_saved %}Set here.{% else %}From <code class="font-mono">IRONDRIVE_BACKUP_INTERVAL_HOURS</code> and <code class="font-mono">IRONDRIVE_BACKUP_KEEP</code>.{% endif %}</p>
+    <form method="post" action="/admin/backups/schedule" class="mt-4 space-y-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="sm:w-72">
+        <label for="backup-interval" class="field-label">Hours between backups</label>
+        <input type="number" id="backup-interval" name="interval_hours" class="field" min="0" required value="{{ interval_hours }}">
+        <p class="field-hint">0 turns scheduled backups off.</p>
+      </div>
+      <div class="sm:w-72">
+        <label for="backup-keep" class="field-label">Backups to keep</label>
+        <input type="number" id="backup-keep" name="keep" class="field" min="0" required value="{{ keep }}">
+        <p class="field-hint">Here and in the bucket; 0 keeps all. After a lower number, older archives are removed once the next backup has succeeded.</p>
+      </div>
+      <div class="sm:w-72">
+        <label for="schedule-password" class="field-label">Your password</label>
+        <input type="password" id="schedule-password" name="password" class="field" required autocomplete="current-password">
+      </div>
+      <button type="submit" class="btn-tonal">Save schedule</button>
+    </form>
+    {% if schedule_saved %}
+    <form method="post" action="/admin/backups/schedule/remove" class="mt-5 flex flex-wrap items-end gap-3">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="w-full sm:w-72">
+        <label for="schedule-remove-password" class="field-label">Your password</label>
+        <input type="password" id="schedule-remove-password" name="password" class="field" required autocomplete="current-password">
+      </div>
+      <button type="submit" class="btn-text">Use the environment's schedule</button>
+    </form>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

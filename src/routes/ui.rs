@@ -558,6 +558,10 @@ pub async fn admin_page(
         }));
     }
 
+    let backups = &backup::settings::effective(pool, config, backups.inner())
+        .await
+        .config;
+
     let last_backup = backup::last_status(pool).await.map(|b| {
         json!({
             "at": b.at.to_rfc3339(),

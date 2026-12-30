@@ -24,7 +24,8 @@ Each backup is a consistent snapshot of the database (`VACUUM INTO`, safe
 while the server runs), checked with `PRAGMA integrity_check`, then encrypted
 into `irondrive-YYYYMMDD-HHMMSS.db.enc` in `IRONDRIVE_BACKUP_DIR` (default
 `$IRONDRIVE_DB_DIR/backups`). The newest `IRONDRIVE_BACKUP_KEEP` (default 7)
-are kept.
+are kept. The interval and the number kept can also be set under **Admin →
+Backup settings**; saved values replace the two variables without a restart.
 
 - **On a schedule**, every `IRONDRIVE_BACKUP_INTERVAL_HOURS` (default 24;
   `0` turns it off). The schedule counts from the last backup, whoever
@@ -64,6 +65,25 @@ Cloudflare R2, Wasabi, MinIO, Garage.
 | `IRONDRIVE_BACKUP_S3_REGION` | Default `us-east-1`. Cloudflare R2 uses `auto`. |
 | `IRONDRIVE_BACKUP_S3_PREFIX` | Folder inside the bucket, e.g. `irondrive`. |
 | `IRONDRIVE_BACKUP_S3_ALLOW_HTTP` | `true` to allow an `http://` endpoint (a MinIO on the same private network). |
+
+The bucket can also be set under **Admin → Backup settings** (your password is
+needed to change it). A saved bucket replaces every variable above except
+`IRONDRIVE_BACKUP_S3_ALLOW_HTTP`, which only the environment can turn on, and
+applies to the next scheduled, manual or command-line backup. **Remove saved
+bucket** returns to the environment. **Test connection** lists the folder, then
+uploads, downloads and deletes an object of its own.
+
+The secret access key is stored encrypted with a key derived from
+`IRONDRIVE_SECRET_KEY` and is never shown again. If that key is missing or has
+changed, the saved bucket can't be used: the admin page says so, and the copy
+goes to the environment's bucket if there is one, otherwise it isn't made. The
+local archive is written either way.
+
+**Saved settings are inside the database you are backing up.** Write the
+endpoint, region, bucket, folder and access keys down somewhere off the
+server: after losing it you give them as `IRONDRIVE_BACKUP_S3_*` variables to
+get an archive back. Give each server its own folder, because pruning removes
+old archives in it whoever wrote them.
 
 Custom endpoints are addressed path-style (`<endpoint>/<bucket>/<key>`).
 HTTPS certificates are checked against the Mozilla root list built into
@@ -156,8 +176,9 @@ integrity scan as `unknown_blob` and kept.
 
 1. **Get the pieces:** the newest database archive (or export), the secret
    key, the backup passphrase if archives use one, and your file backup.
-   To get an archive from the bucket, set the same `IRONDRIVE_BACKUP_S3_*`
-   variables and run:
+   To get an archive from the bucket, set the `IRONDRIVE_BACKUP_S3_*`
+   variables for it (also when the bucket was set on the admin page: those
+   settings were in the lost database) and run:
    ```sh
    irondrive backup remote                      # list archives, newest first
    irondrive backup fetch latest                # or fetch irondrive-YYYYMMDD-HHMMSS.db.enc [<dir>]
@@ -204,6 +225,12 @@ integrity scan as `unknown_blob` and kept.
    - Admin → **Scan all files now**: no new alerts (missing files from a
      stale file backup show up here);
    - Admin → **Back up now** succeeds.
+   A restored database brings its saved backup settings with it, and they
+   replace the environment. For a drill or a copy, run it without network
+   access to the bucket, or it writes to, and prunes, the real folder: open
+   **Admin → Backup settings** straight after starting (the first scheduled
+   backup waits about two minutes), set the hours between backups to 0 and
+   remove the saved bucket.
 7. Users on Protected/Maximum protection sign in with their own passwords as
    before. Anything done after the database backup (new accounts, new
    libraries or spaces, sharing changes) is missing.

@@ -130,6 +130,8 @@ Most important variables:
   `IRONDRIVE_BACKUP_S3_REGION`, `IRONDRIVE_BACKUP_S3_PREFIX`,
   `IRONDRIVE_BACKUP_S3_ACCESS_KEY_ID`, `IRONDRIVE_BACKUP_S3_SECRET_ACCESS_KEY`,
   `IRONDRIVE_BACKUP_S3_ALLOW_HTTP`
+- The bucket, interval and number kept can also be set under Admin → Backup
+  settings; saved values replace the variables
 
 Sign-ups, the storage limit for new accounts and the largest upload can also be
 changed under **Admin → Settings**, without a restart. Once one is saved there,
