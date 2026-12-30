@@ -16,10 +16,10 @@ import { b64, hex, unb64 } from "./bytes";
 import { blobSize } from "./chunks";
 import { cryptoWorker, WorkerClient } from "./client";
 import { openVersion } from "./downloads";
-import { childNamed, entry, freshen, keep, library, list, pathNames, type Entry, type Version } from "./files";
+import { childNamed, entry, freshen, keep, library, list, path, pathNames, type Entry, type Version } from "./files";
 import { startWorker, wasmModule } from "./loader";
 import { CodedError, codeOf } from "./rpc";
-import { dropUpload, saveUpload, storedUploads, type StoredUpload } from "./upload-store";
+import { dropUpload, saveUpload, storedUploads, type OpenUpload, type StoredUpload } from "./upload-store";
 import { rollBack } from "./versions";
 
 export type UploadState = "waiting" | "hashing" | "sending" | "committing" | "checking" | "done" | "conflict" | "failed";
@@ -44,6 +44,7 @@ export interface Upload {
   total: number;
   message?: string;
   entryId?: string;
+  uploadId?: string;
 }
 
 interface ServerUpload {
@@ -55,7 +56,7 @@ interface ServerUpload {
 }
 
 interface Ready {
-  session: StoredUpload;
+  session: OpenUpload;
   contentKey: Uint8Array;
   headerHash: Uint8Array;
   chunkSize: number;
@@ -126,18 +127,40 @@ export function uploadFiles(folder: string, files: File[]): void {
   }
 }
 
-/** Uploads a reload interrupted, for the signed-in user. */
-export async function unfinished(): Promise<StoredUpload[]> {
+/** `s` with the name and hash from its header, opened in the vault. */
+async function describe(s: StoredUpload): Promise<OpenUpload> {
+  const o = await library();
+  const header = unb64(s.header);
+  const open = () =>
+    o.worker.call<{ metadata: { name: string; sha256: string } }>("openVersion", [{ id: s.entry_id }, { id: s.version_id, key_record: s.key_record }, header]);
+  await list(s.folder_id).catch(() => {});
+  // A new file's key isn't in the folder's listing yet.
+  if (s.new_entry) await reopen(s).then((r) => r.contentKey.fill(0)).catch(() => {});
+  const { metadata } = await open().catch(async () => {
+    // Committed, then moved: its key comes with the entry where it is now.
+    const e = await api<Entry>("GET", `/e2ee/entries/${encodeURIComponent(s.entry_id)}`);
+    await path(e.parent_id);
+    await keep(e);
+    return open();
+  });
+  return { ...s, name: metadata.name, sha256: hex(unb64(metadata.sha256)) };
+}
+
+/** Uploads a reload interrupted, for the signed-in user. One that can't be
+ * opened any more (its folder is gone, say) comes without a name and can
+ * only be cancelled. */
+export async function unfinished(): Promise<(OpenUpload | StoredUpload)[]> {
   const s = current();
   if (!s) return [];
   const mine = await storedUploads(s.userId);
-  const busy = new Set(all.filter((u) => !["done", "failed", "conflict"].includes(u.state)).map((u) => u.name));
-  return mine.filter((m) => !busy.has(m.name));
+  const busy = new Set(all.filter((u) => !["done", "failed", "conflict"].includes(u.state)).map((u) => u.uploadId));
+  return Promise.all(mine.filter((m) => !busy.has(m.upload_id)).map((m) => describe(m).catch(() => m)));
 }
 
 /** Resume `stored` with `file`, which must be the same file. */
-export function resume(stored: StoredUpload, file: File | null): void {
+export function resume(stored: OpenUpload, file: File | null): void {
   const u = track(stored.name, stored.folder_id, stored.size);
+  u.uploadId = stored.upload_id;
   schedule(() => run(u, file, stored));
 }
 
@@ -209,7 +232,8 @@ async function prepare(u: Upload, file: File, sha: string): Promise<Ready> {
   }>("prepareUpload", [req]);
   const size = blobSize(unb64(p.header).length, file.size, p.chunk_size);
   const up = await api<ServerUpload>("POST", "/e2ee/uploads", { container_id: o.library.id, entry_id: p.entry_id, version_id: p.version_id, size });
-  const session: StoredUpload = {
+  u.uploadId = up.upload_id;
+  const session: OpenUpload = {
     upload_id: up.upload_id,
     user_id: current()?.userId ?? "",
     folder_id: u.folder,
@@ -233,13 +257,13 @@ async function prepare(u: Upload, file: File, sha: string): Promise<Ready> {
 }
 
 /** Open a kept session again in the vault (after a reload). */
-async function reopen(s: StoredUpload): Promise<Ready> {
+async function reopen(s: StoredUpload): Promise<Omit<Ready, "session">> {
   const o = await library();
   await list(s.folder_id);
   const r = await o.worker.call<{ content_key: string; header_hash: string; chunk_size: number }>("resumeUpload", [
     { entry_id: s.entry_id, version_id: s.version_id, header: s.header, key_record: s.key_record, file_key: s.new_entry?.key },
   ]);
-  return { session: s, contentKey: unb64(r.content_key), headerHash: unb64(r.header_hash), chunkSize: r.chunk_size };
+  return { contentKey: unb64(r.content_key), headerHash: unb64(r.header_hash), chunkSize: r.chunk_size };
 }
 
 /** PUT one transport chunk, retrying with backoff; waits while paused or offline. */
@@ -309,7 +333,7 @@ async function versionOf(entryId: string, versionId: string): Promise<Committed>
   return { entry: e, version, conflict: version.state === "conflict" };
 }
 
-async function commit(s: StoredUpload, digest: string): Promise<Committed> {
+async function commit(s: OpenUpload, digest: string): Promise<Committed> {
   const keys = await cryptoWorker();
   const device = current()?.deviceId ?? null;
   const author_sig = await keys.call<string>("signVersion", [
@@ -349,7 +373,7 @@ function hexBytes(h: string): Uint8Array {
 const UNREACHABLE = /^(offline|unauthorized|locked|worker_failed|worker_stopped|http_(5\d\d|429))$/;
 
 /** Download what the server stored and check that it opens to the file. */
-async function readBack(u: Upload, w: WorkerClient, s: StoredUpload, c: Committed, digest: string | null): Promise<void> {
+async function readBack(u: Upload, w: WorkerClient, s: OpenUpload, c: Committed, digest: string | null): Promise<void> {
   set(u, "checking");
   u.done = 0;
   u.total = s.size;
@@ -390,7 +414,7 @@ async function readBack(u: Upload, w: WorkerClient, s: StoredUpload, c: Committe
   else set(u, "done", "Uploaded and checked.");
 }
 
-async function run(u: Upload, file: File | null, stored?: StoredUpload): Promise<void> {
+async function run(u: Upload, file: File | null, stored?: OpenUpload): Promise<void> {
   let w: WorkerClient | null = null;
   try {
     w = await uploadWorker();
@@ -419,7 +443,7 @@ async function run(u: Upload, file: File | null, stored?: StoredUpload): Promise
       s = undefined;
     }
     for (let attempt = 0; ; attempt++) {
-      const ready = s ? await reopen(s) : await prepare(u, file, sha);
+      const ready: Ready = s ? { session: s, ...(await reopen(s)) } : await prepare(u, file, sha);
       const up = await api<ServerUpload>("GET", `/e2ee/uploads/${encodeURIComponent(ready.session.upload_id)}`);
       try {
         const digest = await send(u, worker, file, ready, up);

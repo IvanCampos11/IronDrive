@@ -1,10 +1,11 @@
 // Unfinished uploads, kept in IndexedDB so they resume after a reload
 // (e2ee.md §7.1, §12.2.4). A session holds what the commit needs and what
 // proves the file is the same one: the header (which the server stores
-// anyway), the version key wrapped under the file key, a new file's key
-// wrapped under its folder and its encrypted name, the file's identity and
-// its SHA-256. No key is stored in the clear; resuming needs the app
-// unlocked.
+// anyway, and whose encrypted metadata has the file's name and SHA-256), the
+// version key wrapped under the file key, a new file's key wrapped under its
+// folder and its encrypted name, and the file's size and modification time.
+// No key, file name or plaintext hash is stored in the clear; showing or
+// resuming a session needs the app unlocked.
 
 export interface StoredUpload {
   upload_id: string;
@@ -12,12 +13,8 @@ export interface StoredUpload {
   folder_id: string;
   entry_id: string;
   version_id: string;
-  /** Shown in the list; it's the user's own file name on this browser. */
-  name: string;
   size: number;
   last_modified: number;
-  /** Plaintext SHA-256, hex. */
-  sha256: string;
   header: string;
   key_record: string;
   enc_meta: string;
@@ -28,6 +25,13 @@ export interface StoredUpload {
   if_match?: string;
   previous_version_id?: string | null;
   created_at: number;
+}
+
+/** A session with what its header's encrypted metadata says, in memory only. */
+export interface OpenUpload extends StoredUpload {
+  name: string;
+  /** Plaintext SHA-256, hex. */
+  sha256: string;
 }
 
 const DB = "irondrive-uploads";
@@ -57,8 +61,10 @@ async function run<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBReq
   }
 }
 
-export function saveUpload(s: StoredUpload): Promise<IDBValidKey> {
-  return run("readwrite", (store) => store.put(s));
+/** Keep a session, without the name and hash an open one carries. */
+export function saveUpload(s: StoredUpload | OpenUpload): Promise<IDBValidKey> {
+  const { name: _name, sha256: _sha256, ...kept } = s as OpenUpload;
+  return run("readwrite", (store) => store.put(kept));
 }
 
 export function dropUpload(uploadId: string): Promise<undefined> {
@@ -67,6 +73,8 @@ export function dropUpload(uploadId: string): Promise<undefined> {
 
 export async function storedUploads(userId: string): Promise<StoredUpload[]> {
   const all = (await run("readonly", (store) => store.getAll())) as StoredUpload[];
+  // Sessions from earlier versions have the name and hash in the clear.
+  for (const s of all) if ("name" in s || "sha256" in s) await saveUpload(s);
   return all.filter((s) => s.user_id === userId).sort((a, b) => a.created_at - b.created_at);
 }
 
