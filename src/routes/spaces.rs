@@ -531,8 +531,8 @@ pub async fn upload(
 ) -> Result<Json<UploadResponse>, AppError> {
     let write_verify = verify.unwrap_or(false);
 
-    let config = &crate::services::settings::effective(pool.inner(), config.inner()).await?;
-    let allowed_bytes = config.direct_upload_limit().bytes();
+    let limits = crate::services::settings::effective(pool.inner(), config.inner()).await?;
+    let allowed_bytes = limits.direct_upload_limit().bytes();
     let stream = data
         .open(allowed_bytes)
         .into_bytes()

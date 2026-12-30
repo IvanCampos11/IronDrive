@@ -1069,8 +1069,8 @@ pub async fn upload_file(
         .await
         .map_err(|_| AppError::NotFound)?;
 
-    let config = &crate::services::settings::effective(pool.inner(), config.inner()).await?;
-    let allowed = config.direct_upload_limit();
+    let limits = crate::services::settings::effective(pool.inner(), config.inner()).await?;
+    let allowed = limits.direct_upload_limit();
     let stream = data.open(allowed.bytes()).into_bytes().await?;
 
     if !stream.is_complete() {
@@ -3080,8 +3080,8 @@ pub async fn space_upload_file(
 ) -> Result<rocket::serde::json::Json<serde_json::Value>, AppError> {
     use rocket::data::ToByteUnit;
 
-    let config = &crate::services::settings::effective(pool.inner(), config.inner()).await?;
-    let allowed = config.direct_upload_limit();
+    let limits = crate::services::settings::effective(pool.inner(), config.inner()).await?;
+    let allowed = limits.direct_upload_limit();
     let stream = data.open(allowed.bytes()).into_bytes().await?;
 
     if !stream.is_complete() {
