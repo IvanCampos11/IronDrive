@@ -23,11 +23,12 @@ async fn admin_can_back_up_from_the_admin_page() {
     // The first account is the admin.
     let csrf = signed_in_with_library(&client).await;
 
+    // The button reads "Backing up…" while any test's backup is running.
+    let _turn = crate::backup::tests::RUN_LOCK.lock().await;
     let html = page(&client).await;
     assert!(html.contains("Back up now"));
     assert!(html.contains("No backup yet."));
 
-    let _turn = crate::backup::tests::RUN_LOCK.lock().await;
     let (status, body) = xhr_json(&client, &csrf, "/admin/backup", serde_json::json!({})).await;
     assert_eq!(status, Status::Ok);
     assert_eq!(body["ok"], true, "{body}");
