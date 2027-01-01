@@ -14,6 +14,7 @@ mod e2ee;
 mod encryption;
 mod entry_ids;
 mod fake_s3;
+mod file_backup;
 mod fingerprints;
 mod group_spaces;
 mod groups;

@@ -138,6 +138,35 @@ before it misses files uploaded in between. `irondrive backup <folder>
 --with-files` does it in this order and fails if a blob the database uses
 wasn't copied.
 
+### File backups to the bucket
+
+`irondrive backup files` copies the files of libraries, spaces and end-to-end
+encrypted libraries to the bucket used for database backups, in the layout of
+[design/file-backups.md](design/file-backups.md):
+
+```sh
+docker exec irondrive irondrive backup files
+```
+
+**There is no restore command for these sets yet.** Keep another copy of the
+files (above) until there is one.
+
+- The first run uploads everything. Later runs upload only new and changed
+  files. Each run adds a *set* (a database copy and an encrypted list of the
+  files) under `<folder>/files/<instance id>/sets/`.
+- Files are uploaded as they are on disk, already encrypted, under the hash of
+  their contents. File and folder names are only in the encrypted list.
+- Nothing is run on a schedule, and nothing in the bucket is deleted: storage
+  grows with every change until retention is added.
+- A run makes no set, and exits with an error, if a library or space folder is
+  missing, an upload fails, an end-to-end encrypted file doesn't match the
+  database, or a file is over 5 GiB.
+- A damaged file is reported and not uploaded. The set keeps the last good
+  copy of it, if there is one.
+- Only one installation writes to a bucket folder. A restored or copied server
+  is refused until you run `irondrive backup files --take-over` on it. Do that
+  only when the other server is no longer running.
+
 ### Before upgrades
 
 When a new version has database migrations to apply, IronDrive first writes

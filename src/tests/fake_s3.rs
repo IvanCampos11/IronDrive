@@ -7,15 +7,21 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 
+use sha2::{Digest, Sha256};
+
 /// The only access key id accepted.
 pub const KEY_ID: &str = "test-key-id";
 
 type Objects = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
 
+/// Uploads to a name holding this are refused.
+type Refused = Arc<Mutex<Option<String>>>;
+
 pub struct FakeS3 {
     pub endpoint: String,
     /// Keyed by `bucket/key`.
     objects: Objects,
+    refused: Refused,
 }
 
 impl FakeS3 {
@@ -24,15 +30,26 @@ impl FakeS3 {
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let objects = Objects::default();
         let shared = objects.clone();
+        let refused = Refused::default();
+        let refusing = refused.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let objects = shared.clone();
+                let refused = refusing.clone();
                 std::thread::spawn(move || {
-                    let _ = serve(stream, &objects);
+                    let _ = serve(stream, &objects, &refused);
                 });
             }
         });
-        Self { endpoint, objects }
+        Self {
+            endpoint,
+            objects,
+            refused,
+        }
+    }
+
+    pub fn refuse_uploads_of(&self, part: Option<&str>) {
+        *self.refused.lock().unwrap() = part.map(str::to_string);
     }
 
     pub fn names(&self) -> Vec<String> {
@@ -51,7 +68,7 @@ impl FakeS3 {
     }
 }
 
-fn serve(stream: TcpStream, objects: &Objects) -> std::io::Result<()> {
+fn serve(stream: TcpStream, objects: &Objects, refused: &Refused) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
     reader.read_line(&mut line)?;
@@ -60,6 +77,7 @@ fn serve(stream: TcpStream, objects: &Objects) -> std::io::Result<()> {
     let target = parts.next().unwrap_or_default().to_string();
 
     let (mut length, mut chunked, mut allowed) = (0usize, false, false);
+    let mut declared = String::new();
     loop {
         let mut header = String::new();
         if reader.read_line(&mut header)? == 0 || header.trim().is_empty() {
@@ -72,6 +90,7 @@ fn serve(stream: TcpStream, objects: &Objects) -> std::io::Result<()> {
         match name.to_ascii_lowercase().as_str() {
             "content-length" => length = value.parse().unwrap_or(0),
             "transfer-encoding" => chunked = value.contains("chunked"),
+            "x-amz-content-sha256" => declared = value.to_string(),
             "authorization" => allowed = value.contains(&format!("Credential={KEY_ID}/")),
             _ => {}
         }
@@ -105,6 +124,19 @@ fn serve(stream: TcpStream, objects: &Objects) -> std::io::Result<()> {
     } else {
         let mut objects = objects.lock().unwrap();
         match method.as_str() {
+            "PUT" if hex::encode(Sha256::digest(&body)) != declared => (
+                "400 Bad Request",
+                b"<Error><Code>XAmzContentSHA256Mismatch</Code></Error>".to_vec(),
+            ),
+            "PUT"
+                if refused
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .is_some_and(|part| path.contains(part.as_str())) =>
+            {
+                ("500 Internal Server Error", Vec::new())
+            }
             "PUT" => {
                 objects.insert(path, body);
                 ("200 OK", Vec::new())
@@ -117,9 +149,15 @@ fn serve(stream: TcpStream, objects: &Objects) -> std::io::Result<()> {
                     .unwrap_or_default();
                 let bucket = format!("{}/", path.trim_end_matches('/'));
                 let mut xml = String::from("<ListBucketResult><IsTruncated>false</IsTruncated>");
-                for key in objects.keys().filter_map(|k| k.strip_prefix(&bucket)) {
+                for (name, bytes) in objects.iter() {
+                    let Some(key) = name.strip_prefix(&bucket) else {
+                        continue;
+                    };
                     if key.starts_with(&prefix) {
-                        xml.push_str(&format!("<Contents><Key>{key}</Key></Contents>"));
+                        let size = bytes.len();
+                        xml.push_str(&format!(
+                            "<Contents><Key>{key}</Key><Size>{size}</Size></Contents>"
+                        ));
                     }
                 }
                 xml.push_str("</ListBucketResult>");

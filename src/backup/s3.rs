@@ -8,6 +8,8 @@
 //!
 //! Calls block; run them from `spawn_blocking`.
 
+pub mod objects;
+
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::sync::Arc;

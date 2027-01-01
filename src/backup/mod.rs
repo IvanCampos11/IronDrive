@@ -13,14 +13,18 @@
 //!   server's volumes (`db/irondrive.db`, optionally `data/`).
 //! - [`upgrade`]: a plain snapshot before new migrations run.
 //!
+//! - [`files`]: `irondrive backup files`, an incremental copy of the file
+//!   contents in the bucket.
+//!
 //! The database holds every wrapped key (master key envelope, account key
 //! pairs, library and space keys) but no file contents. File contents live
-//! in `data/libraries` and `data/spaces`, already encrypted; they aren't
-//! copied by scheduled backups. `IRONDRIVE_SECRET_KEY` is never written into
+//! in `data/libraries`, `data/spaces` and `data/blobs`, already encrypted;
+//! they aren't copied by scheduled backups. `IRONDRIVE_SECRET_KEY` is never written into
 //! a backup unless an export asks for it.
 
 pub mod archive;
 pub mod cli;
+pub mod files;
 pub mod probe;
 pub mod s3;
 pub mod schedule;
