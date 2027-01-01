@@ -1,7 +1,14 @@
 # Off-site backup of file contents
 
-Status: design. Tracked in #114; storage rules in
-[storage-safety.md](storage-safety.md) (§1) apply.
+Status: slice 1 of §9 is built (`irondrive backup files`), the rest is
+design. Tracked in #114; storage rules in [storage-safety.md](storage-safety.md)
+(§1) apply.
+
+As built in slice 1: the writer object also holds a random stamp that changes
+every run, so that two copies of a server with equal counters can't both keep
+writing. A writer object that is missing (an empty folder, or another bucket)
+is claimed. A library or space folder may itself be a symlink; symlinks below
+it are reported.
 
 Scheduled backups copy the database to the bucket, but not the files. This adds
 the files of libraries, spaces and end-to-end encrypted (E2EE) libraries, in

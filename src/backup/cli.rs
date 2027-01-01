@@ -27,6 +27,11 @@ Usage:
                                      --with-files the encrypted files under
                                      data/; --with-secret-key adds
                                      data/.secret_key
+  irondrive backup files [--take-over]
+                                     Copy the files, and the database, to the
+                                     bucket; only what's new is uploaded.
+                                     --take-over claims a bucket folder another
+                                     installation wrote to (after a restore)
   irondrive backup remote            List the archives in the bucket
   irondrive backup fetch <archive|latest> [<dir>]
                                      Download an archive from the bucket
@@ -53,6 +58,9 @@ pub async fn main(args: &[String]) -> i32 {
             return 0;
         }
         ["backup"] => backup_now().await,
+        ["backup", "files"] => backup_files(false).await,
+        ["backup", "files", "--take-over"] => backup_files(true).await,
+        ["backup", "files", ..] => Err("usage: irondrive backup files [--take-over]".into()),
         ["backup", "decrypt", archive, output] => {
             decrypt(Path::new(archive), Path::new(output)).await
         }
@@ -137,6 +145,55 @@ async fn backup_now() -> Result<(), String> {
         Some(offsite) => Err(format!("off-site {}", offsite.detail)),
         None => Ok(()),
     }
+}
+
+async fn backup_files(take_over: bool) -> Result<(), String> {
+    let app = AppConfig::from_env_without_generating();
+    let config = BackupConfig::from_env(&app);
+    let pool = open_existing(&app).await?;
+    let effective = settings::effective(&pool, &app, &config).await;
+    // Files never go to a bucket other than the one that was chosen.
+    let result = match effective.problem {
+        Some(problem) => Err(problem),
+        None => super::files::make_set(&pool, &app, &effective.config, take_over)
+            .await
+            .map_err(|e| e.to_string()),
+    };
+    pool.close().await;
+    let report = result?;
+    println!(
+        "Wrote {}: {} files ({}), uploaded {} new ({}).",
+        report.set,
+        report.files,
+        crate::utils::format_bytes(report.bytes),
+        report.uploaded,
+        crate::utils::format_bytes(report.uploaded_bytes),
+    );
+    if !report.skipped.is_empty() {
+        let earlier = report
+            .skipped
+            .iter()
+            .filter(|s| s.kept_earlier_copy)
+            .count();
+        eprintln!(
+            "warning: {} files couldn't be backed up as they are ({earlier} of them are in the \
+             set as an earlier copy):",
+            report.skipped.len()
+        );
+        // The folder is enough to find them; names stay out of cron logs.
+        let mut folders = std::collections::BTreeMap::new();
+        for skipped in &report.skipped {
+            let folder: Vec<&str> = skipped.path.split('/').take(2).collect();
+            *folders
+                .entry((folder.join("/"), skipped.reason.as_str()))
+                .or_insert(0usize) += 1;
+        }
+        for ((folder, reason), count) in folders {
+            eprintln!("  {folder}: {count}, {reason}");
+        }
+        eprintln!("Run a data check from the admin page to see which files are damaged.");
+    }
+    Ok(())
 }
 
 /// The bucket saved from the admin page, or else the environment's. Without
