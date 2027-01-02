@@ -14,8 +14,8 @@ pub const KEY_ID: &str = "test-key-id";
 
 type Objects = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
 
-/// Uploads to a name holding this are refused.
-type Refused = Arc<Mutex<Option<String>>>;
+/// Requests with this method, for a name holding this text, are refused.
+type Refused = Arc<Mutex<Option<(&'static str, String)>>>;
 
 pub struct FakeS3 {
     pub endpoint: String,
@@ -49,7 +49,15 @@ impl FakeS3 {
     }
 
     pub fn refuse_uploads_of(&self, part: Option<&str>) {
-        *self.refused.lock().unwrap() = part.map(str::to_string);
+        *self.refused.lock().unwrap() = part.map(|p| ("PUT", p.to_string()));
+    }
+
+    pub fn refuse_downloads_of(&self, part: Option<&str>) {
+        *self.refused.lock().unwrap() = part.map(|p| ("GET", p.to_string()));
+    }
+
+    pub fn remove(&self, name: &str) {
+        self.objects.lock().unwrap().remove(name);
     }
 
     pub fn names(&self) -> Vec<String> {
@@ -128,12 +136,11 @@ fn serve(stream: TcpStream, objects: &Objects, refused: &Refused) -> std::io::Re
                 "400 Bad Request",
                 b"<Error><Code>XAmzContentSHA256Mismatch</Code></Error>".to_vec(),
             ),
-            "PUT"
-                if refused
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .is_some_and(|part| path.contains(part.as_str())) =>
+            _ if refused
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|(m, part)| *m == method && path.contains(part.as_str())) =>
             {
                 ("500 Internal Server Error", Vec::new())
             }

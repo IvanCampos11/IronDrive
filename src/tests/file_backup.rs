@@ -11,16 +11,16 @@ use crate::config::AppConfig;
 use crate::db::DbPool;
 use crate::services::blobs::{self, BlobStore, LocalStore};
 
-struct Server {
-    tmp: tempfile::TempDir,
-    app: AppConfig,
-    config: BackupConfig,
-    pool: DbPool,
-    s3: FakeS3,
+pub(super) struct Server {
+    pub(super) tmp: tempfile::TempDir,
+    pub(super) app: AppConfig,
+    pub(super) config: BackupConfig,
+    pub(super) pool: DbPool,
+    pub(super) s3: FakeS3,
 }
 
 /// A server with one space, `s1`, and a bucket.
-async fn server() -> Server {
+pub(super) async fn server() -> Server {
     let tmp = tempfile::tempdir().unwrap();
     let app = crate::backup::tests::test_app_config(tmp.path().to_str().unwrap());
     std::fs::create_dir_all(&app.db_dir).unwrap();
@@ -55,7 +55,7 @@ async fn server() -> Server {
 }
 
 /// Bytes in the shape of a server-encrypted file.
-fn sealed(content: &str) -> Vec<u8> {
+pub(super) fn sealed(content: &str) -> Vec<u8> {
     let mut bytes = b"ID\x02".to_vec();
     bytes.extend_from_slice(content.as_bytes());
     let trailer = Sha256::digest(&bytes);
@@ -63,16 +63,16 @@ fn sealed(content: &str) -> Vec<u8> {
     bytes
 }
 
-fn sha(bytes: &[u8]) -> String {
+pub(super) fn sha(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
 impl Server {
-    fn path(&self, relative: &str) -> PathBuf {
+    pub(super) fn path(&self, relative: &str) -> PathBuf {
         Path::new(&self.app.data_dir).join(relative)
     }
 
-    fn write(&self, relative: &str, bytes: &[u8]) {
+    pub(super) fn write(&self, relative: &str, bytes: &[u8]) {
         let path = self.path(relative);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         // By rename, as the server replaces files.
@@ -81,7 +81,7 @@ impl Server {
         std::fs::rename(temp, path).unwrap();
     }
 
-    async fn run(&self) -> Result<Report, String> {
+    pub(super) async fn run(&self) -> Result<Report, String> {
         files::make_set(&self.pool, &self.app, &self.config, false)
             .await
             .map_err(|e| e.to_string())
@@ -89,7 +89,7 @@ impl Server {
 
     /// Objects under the server's folder in the bucket whose name holds
     /// `part`, by name.
-    fn remote(&self, part: &str) -> Vec<String> {
+    pub(super) fn remote(&self, part: &str) -> Vec<String> {
         self.s3
             .names()
             .into_iter()

@@ -3,7 +3,10 @@
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::Path;
+
+use sha2::{Digest, Sha256};
 
 use super::{check, parse_list, to_io, xml_text, Bucket, EMPTY_SHA256, MAX_LIST_BODY};
 
@@ -29,6 +32,39 @@ impl Bucket {
             .send(ureq::SendBody::from_reader(&mut body))
             .map_err(to_io)?;
         check(response).map(|_| ())
+    }
+
+    /// Download `name` into `dest`, which must not exist, and return the
+    /// SHA-256 and size of what arrived. Reading stops one byte past
+    /// `limit`, so a longer object never matches an expected size and can't
+    /// fill the disk. A missing object is `NotFound`.
+    pub fn get_hashed(&self, name: &str, dest: &Path, limit: u64) -> io::Result<(String, u64)> {
+        let (url, headers) = self.request("GET", &self.object_path(name), &[], EMPTY_SHA256);
+        let mut request = self.agent.get(&url);
+        for (k, v) in &headers {
+            request = request.header(k, v);
+        }
+        let response = check(request.call().map_err(to_io)?)?;
+        let mut body = response
+            .into_body()
+            .into_reader()
+            .take(limit.saturating_add(1));
+        let mut out = File::create_new(dest)?;
+        let (mut hasher, mut size) = (Sha256::new(), 0u64);
+        let mut buffer = vec![0u8; 256 * 1024];
+        loop {
+            let read = match body.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => read,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            };
+            hasher.update(&buffer[..read]);
+            out.write_all(&buffer[..read])?;
+            size += read as u64;
+        }
+        out.sync_all()?;
+        Ok((hex::encode(hasher.finalize()), size))
     }
 
     /// The contents of `name`, `None` if there's no such object. For small

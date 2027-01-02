@@ -148,8 +148,9 @@ encrypted libraries to the bucket used for database backups, in the layout of
 docker exec irondrive irondrive backup files
 ```
 
-**There is no restore command for these sets yet.** Keep another copy of the
-files (above) until there is one.
+Restoring one is described under [Restoring a file backup
+set](#restoring-a-file-backup-set). This is new: keep another copy of the
+files (above) until you have tried a restore of your own.
 
 - The first run uploads everything. Later runs upload only new and changed
   files. Each run adds a *set* (a database copy and an encrypted list of the
@@ -200,6 +201,36 @@ IronDrive also refuses to start when the marker names another server, or
 when it's missing while the database lists blobs. Blobs the database doesn't
 know (for example after restoring an older database) are listed by the
 integrity scan as `unknown_blob` and kept.
+
+## Restoring a file backup set
+
+If you used `irondrive backup files`, one command brings back the database and
+the files, in place of steps 1 to 3 below. It needs the bucket, as
+`IRONDRIVE_BACKUP_S3_*` variables, and the secret key (also the backup
+passphrase, if the sets were made with one):
+
+```sh
+docker run --rm --env-file .env -v "$PWD":/work -w /work \
+  ghcr.io/ivancampos11/irondrive:<tag> backup sets       # newest first
+docker run --rm --env-file .env -v "$PWD":/work -w /work \
+  ghcr.io/ivancampos11/irondrive:<tag> backup restore latest restored
+```
+
+This writes `restored/db/` and `restored/data/`. Then `chown` them as in step 3
+and carry on from **Configure**.
+
+- The folder must be new or empty. A restore that stops (network, full disk)
+  keeps what it has in `restored/.restore-partial`; run the same command again
+  to continue. Make sure there is room for all the files.
+- Every downloaded file is checked against its hash. Files that are missing
+  from the bucket or damaged there are listed, everything else is restored,
+  and the command exits with an error. An older set may still have them:
+  restore it into another folder with `backup restore <set> <folder>`.
+- If several servers have sets in the bucket folder, name the set as
+  `<instance id>/<time>`, as `backup sets` prints it.
+- The bucket is only read. The restored server is refused by `backup files`
+  until you run it with `--take-over`. Database backups are not held back like
+  that, so see the note under **Verify** when restoring for a drill.
 
 ## Restoring from scratch
 
@@ -264,8 +295,9 @@ integrity scan as `unknown_blob` and kept.
    before. Anything done after the database backup (new accounts, new
    libraries or spaces, sharing changes) is missing.
 
-Off-site copies cover the database only. Copy the files themselves with a
-file-level tool (they are already encrypted).
+Scheduled off-site copies cover the database only. Files are copied when you
+run `irondrive backup files`, or with a file-level tool of your own (they are
+already encrypted).
 
 ## Drill log
 

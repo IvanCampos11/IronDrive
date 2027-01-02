@@ -1,7 +1,7 @@
 # Off-site backup of file contents
 
-Status: slice 1 of §9 is built (`irondrive backup files`), the rest is
-design. Tracked in #114; storage rules in [storage-safety.md](storage-safety.md)
+Status: slices 1 and 2 of §9 are built (`irondrive backup files`, `sets` and
+`restore`), the rest is design. Tracked in #114; storage rules in [storage-safety.md](storage-safety.md)
 (§1) apply.
 
 As built in slice 1: the writer object also holds a random stamp that changes
@@ -9,6 +9,11 @@ every run, so that two copies of a server with equal counters can't both keep
 writing. A writer object that is missing (an empty folder, or another bucket)
 is claimed. A library or space folder may itself be a symlink; symlinks below
 it are reported.
+
+As built in slice 2: an unfinished restore lives in `.restore-partial` inside
+the destination and is moved into place at the end; `latest` there means the
+set already being restored. A set name that fits the sets of more than one
+server needs the `<instance>/` prefix. Free disk space isn't checked first.
 
 Scheduled backups copy the database to the bucket, but not the files. This adds
 the files of libraries, spaces and end-to-end encrypted (E2EE) libraries, in

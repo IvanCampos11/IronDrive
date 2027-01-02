@@ -32,6 +32,11 @@ Usage:
                                      bucket; only what's new is uploaded.
                                      --take-over claims a bucket folder another
                                      installation wrote to (after a restore)
+  irondrive backup sets              List the file backup sets in the bucket
+  irondrive backup restore <latest|set> <dir>
+                                     Restore a set (database and files) into
+                                     a new or empty folder; run it again to
+                                     continue one that stopped
   irondrive backup remote            List the archives in the bucket
   irondrive backup fetch <archive|latest> [<dir>]
                                      Download an archive from the bucket
@@ -61,6 +66,11 @@ pub async fn main(args: &[String]) -> i32 {
         ["backup", "files"] => backup_files(false).await,
         ["backup", "files", "--take-over"] => backup_files(true).await,
         ["backup", "files", ..] => Err("usage: irondrive backup files [--take-over]".into()),
+        ["backup", "sets"] => list_sets().await,
+        ["backup", "restore", set, dir] => restore(set, Path::new(dir)).await,
+        ["backup", "sets" | "restore", ..] => {
+            Err("usage: irondrive backup sets | irondrive backup restore <latest|set> <dir>".into())
+        }
         ["backup", "decrypt", archive, output] => {
             decrypt(Path::new(archive), Path::new(output)).await
         }
@@ -194,6 +204,47 @@ async fn backup_files(take_over: bool) -> Result<(), String> {
         eprintln!("Run a data check from the admin page to see which files are damaged.");
     }
     Ok(())
+}
+
+async fn list_sets() -> Result<(), String> {
+    let config = bucket_config().await?;
+    let sets = super::files::restore::list_sets(&config)
+        .await
+        .map_err(|e| e.to_string())?;
+    if sets.is_empty() {
+        println!("No file backup sets in {}.", config.describe());
+    }
+    for set in sets {
+        println!("{set}");
+    }
+    Ok(())
+}
+
+async fn restore(set: &str, dir: &Path) -> Result<(), String> {
+    let config = bucket_config().await?;
+    let app = AppConfig::from_env_without_generating();
+    let keys = BackupConfig::from_env(&app).archive_keys(&app);
+    let restored = super::files::restore::restore(&config, keys, set, dir)
+        .await
+        .map_err(|e| e.to_string())?;
+    println!(
+        "Restored {} into {}: the database and {} files ({}).",
+        restored.set,
+        dir.display(),
+        restored.files,
+        crate::utils::format_bytes(restored.bytes),
+    );
+    println!("The secret key isn't part of a set. Next: docs/RESTORE.md, \"Configure\".");
+    if restored.problems.is_empty() {
+        return Ok(());
+    }
+    for (path, why) in &restored.problems {
+        eprintln!("  {path}: {why}");
+    }
+    Err(format!(
+        "{} paths above are missing or not as they were on the server",
+        restored.problems.len()
+    ))
 }
 
 /// The bucket saved from the admin page, or else the environment's. Without

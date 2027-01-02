@@ -7,9 +7,11 @@
 //! uploaded as they are; their names only appear in the manifest.
 //!
 //! Nothing in the bucket is ever deleted here, and a set only exists once its
-//! manifest is uploaded, which happens last.
+//! manifest is uploaded, which happens last. [`restore`] turns a set back
+//! into a database and data folder.
 
 pub mod manifest;
+pub mod restore;
 mod source;
 mod walk;
 mod writer;
